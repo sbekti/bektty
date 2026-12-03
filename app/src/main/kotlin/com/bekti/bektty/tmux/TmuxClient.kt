@@ -38,6 +38,9 @@ internal class TmuxClient(
     private var reply: MutableList<String>? = null
     private var refresh: Job? = null
     private var size: Pair<Int, Int>? = null
+    private var session: String? = null
+    private val paused = mutableSetOf<String>()
+    private var claimedAt = 0L
 
     // Output that arrives while a pane's content is loading, applied after it.
     private val loading = mutableMapOf<String, ByteArrayOutputStream>()
@@ -76,8 +79,12 @@ internal class TmuxClient(
                 if (marker > 0) output(line, text.substringAfter(' ').substringBefore(' '), start = marker + 3)
             }
 
-            token == "%pause" -> text.substringAfter(' ').takeIf { it in panes }?.let { id ->
-                load(id) { command("refresh-client -A '$id:continue'") }
+            token == "%pause" -> {
+                // tmux stopped sending this pane's output because this client fell behind. Reload the
+                // pane, then let it continue. A pane not listed yet loads and continues once it is.
+                val id = text.substringAfter(' ')
+                paused += id
+                if (id in panes) load(id)
             }
 
             token in LAYOUT_EVENTS -> queueRefresh()
@@ -105,6 +112,7 @@ internal class TmuxClient(
 
     private fun start() {
         command("refresh-client -f pause-after=$PAUSE_AFTER_SECONDS")
+        command("display-message -p '#{session_id}'") { session = it?.firstOrNull() }
         size?.let { (columns, rows) -> command("refresh-client -C ${columns}x$rows") }
         refresh()
     }
@@ -114,6 +122,24 @@ internal class TmuxClient(
         if (size == columns to rows) return
         size = columns to rows
         if (ready) command("refresh-client -C ${columns}x$rows")
+    }
+
+    /**
+     * Makes the window this client's size again after another client took it. With tmux's default
+     * window-size of latest, a window follows the client used last, but tmux only counts keys typed
+     * into a terminal, not keys sent by a control client. Switching to its own session counts. tmux
+     * resizes windows on the next size change, so the size follows.
+     */
+    private fun claimSize() {
+        val (columns, rows) = size ?: return
+        val session = session ?: return
+        val window = windows.firstOrNull { it.active }?.tree?.rect ?: return
+        if (window.columns == columns && window.rows == rows) return
+        val now = System.nanoTime()
+        if (now - claimedAt < CLAIM_INTERVAL_NS) return
+        claimedAt = now
+        command("switch-client -E -t '$session'")
+        command("refresh-client -C ${columns}x$rows")
     }
 
     private fun queueRefresh() {
@@ -133,6 +159,7 @@ internal class TmuxClient(
             val parsed = lines.mapNotNull(::parseWindow)
             val leaves = parsed.flatMap { it.tree.leaves() }.associateBy { it.id }
             panes.keys.retainAll(leaves.keys)
+            paused.retainAll(leaves.keys)
             loading.keys.retainAll(leaves.keys)
             for ((id, leaf) in leaves) {
                 val existing = panes[id]
@@ -162,22 +189,35 @@ internal class TmuxClient(
      * Loads pane [id]'s screen and history into its emulator, then its terminal modes,
      * holding back live output until both are in.
      */
-    private fun load(id: String, after: () -> Unit = {}) {
+    private fun load(id: String) {
         if (id in loading) return
         loading[id] = ByteArrayOutputStream()
+        // Paused before this load started, so what it captures is current.
+        val pausedBefore = id in paused
         command("capture-pane -p -e -J -S -$HISTORY_LINES -t $id") { primary ->
             command("display-message -p -t $id '$PANE_STATE'") { state ->
                 val fields = state?.firstOrNull()?.split(' ').orEmpty()
                 if (fields.getOrNull(STATE_ALTERNATE) == "1") {
                     command("capture-pane -a -p -e -q -J -t $id") { alternate ->
                         show(id, primary, alternate, fields)
-                        after()
+                        loaded(id, pausedBefore)
                     }
                 } else {
                     show(id, primary, null, fields)
-                    after()
+                    loaded(id, pausedBefore)
                 }
             }
+        }
+    }
+
+    /** Lets a paused pane continue, or loads it again when it paused partway through this load. */
+    private fun loaded(id: String, pausedBefore: Boolean) {
+        if (id !in paused || id !in panes) return
+        if (pausedBefore) {
+            paused -= id
+            command("refresh-client -A '$id:continue'")
+        } else {
+            load(id)
         }
     }
 
@@ -204,6 +244,7 @@ internal class TmuxClient(
     }
 
     fun sendKeys(id: String, bytes: ByteArray) {
+        claimSize()
         for (chunk in bytes.asIterable().chunked(KEYS_PER_COMMAND)) {
             command("send-keys -H -t $id " + chunk.joinToString(" ") { "%02x".format(it.toInt() and BYTE_MASK) })
         }
@@ -214,6 +255,7 @@ internal class TmuxClient(
      * for that. Sent in parts, as one command line has a size limit.
      */
     private fun paste(id: String, text: String) {
+        claimSize()
         val name = "bektty-paste"
         // One line ending each, so a part never ends between the two characters of a CRLF.
         text.replace("\r\n", "\n").chunkedByCodePoint(PASTE_CHUNK).forEachIndexed { index, part ->
@@ -296,6 +338,7 @@ internal class TmuxClient(
         const val MAX_NAME = 100
         const val PAUSE_AFTER_SECONDS = 10
         const val REFRESH_DELAY_MS = 50L
+        const val CLAIM_INTERVAL_NS = 2_000_000_000L
         val WINDOW_ID = Regex("@[0-9]+")
         val LAYOUT_EVENTS = setOf(
             "%layout-change", "%window-add", "%window-close", "%window-renamed", "%unlinked-window-add",

@@ -41,7 +41,22 @@ internal enum class ShortcutTab(@param:StringRes val title: Int) {
     ClaudeCode(R.string.panel_claude_code),
     Codex(R.string.panel_codex),
     Tmux(R.string.panel_tmux),
-    Custom(R.string.panel_custom)
+    Custom(R.string.panel_custom);
+
+    companion object {
+        /**
+         * The agent a tab runs, from its title: the tmux window name, which tmux sets to the running
+         * command, or the title a shell such as zsh with oh-my-zsh sets.
+         */
+        fun detect(title: String?): ShortcutTab? {
+            val name = title?.lowercase() ?: return null
+            return when {
+                "claude" in name -> ClaudeCode
+                "codex" in name -> Codex
+                else -> null
+            }
+        }
+    }
 }
 
 private fun command(name: String, description: Int) = AgentShortcut(name, description, "text:$name, Enter")

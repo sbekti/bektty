@@ -1,5 +1,6 @@
 // Modified for BekTTY: renders a given number of rows, can show the primary buffer
-// while an app uses the alternate screen, and draws a hollow cursor in unfocused panes.
+// while an app uses the alternate screen, draws a hollow cursor in unfocused panes, and exposes
+// where the first row starts.
 package com.termux.view;
 
 import android.graphics.Bitmap;
@@ -282,5 +283,10 @@ public final class TerminalRenderer {
 
     public int getFontLineSpacing() {
         return mFontLineSpacing;
+    }
+
+    /** How far below the top of the canvas the first row starts. Rows follow every {@link #getFontLineSpacing()}. */
+    public int getFontLineSpacingAndAscent() {
+        return mFontLineSpacingAndAscent;
     }
 }

@@ -94,7 +94,7 @@
     <string name="settings_placeholder">Choose a category</string>
     <string name="version">Version</string>
     <string name="licenses">Open-source licenses</string>
-    <string name="licenses_body">BekTTY is licensed under the Apache License 2.0. It includes the Termux terminal emulator, Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, Abseil, ConnectBot sshlib, Material Symbols, JetBrains Mono Nerd Font (SIL Open Font License), and the Catppuccin, Dracula, Gruvbox, Nord, Tokyo Night, and Solarized color schemes.</string>
+    <string name="licenses_body">BekTTY is licensed under the Apache License 2.0. It includes the Termux terminal emulator, Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, Abseil, ConnectBot sshlib, Material Symbols, JetBrains Mono Nerd Font and Noto Sans Symbols 2 (SIL Open Font License), and the Catppuccin, Dracula, Gruvbox, Nord, Tokyo Night, and Solarized color schemes.</string>
 
     <!-- Terminal -->
     <string name="new_tab">New tab</string>

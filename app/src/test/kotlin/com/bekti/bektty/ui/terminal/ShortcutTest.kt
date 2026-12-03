@@ -28,6 +28,13 @@ class ShortcutTest {
         )
     }
 
+    @Test fun detectsTheAgentFromTheTabTitle() {
+        assertEquals(ShortcutTab.ClaudeCode, ShortcutTab.detect("claude"))
+        assertEquals(ShortcutTab.Codex, ShortcutTab.detect("codex --full-auto"))
+        assertEquals(null, ShortcutTab.detect("zsh"))
+        assertEquals(null, ShortcutTab.detect(null))
+    }
+
     @Test fun defaultRowHasEveryKeyAndSkipsMissingOnes() {
         assertEquals(
             Settings.DEFAULT_EXTRA_KEYS,

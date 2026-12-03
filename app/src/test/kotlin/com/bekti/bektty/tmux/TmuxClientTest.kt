@@ -37,6 +37,22 @@ class TmuxClientTest {
         reply() // The reply to the attach itself.
     }
 
+    /** Answers the commands sent after attaching: pause-after, the session id, and the size. */
+    private fun started() {
+        reply()
+        reply("\$1")
+        reply()
+    }
+
+    /** Attaches to one window with pane %3 of [geometry], and loads the pane. */
+    private fun oneWindow(geometry: String = "100x30,0,0,3") {
+        attach()
+        started()
+        reply("@1 1 %3 ${layout(geometry)} zsh")
+        reply("history")
+        reply("0 1 0 0 0 0 0 0 0")
+    }
+
     @Test fun holdsCommandsUntilAttachedThenSizesAndListsWindows() {
         client.newWindow()
         assertTrue(sent.isEmpty())
@@ -48,8 +64,7 @@ class TmuxClientTest {
 
     @Test fun showsWindowsAsTabsAndLoadsPaneContentBeforeLiveOutput() {
         attach()
-        reply() // pause-after
-        reply() // size
+        started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} claude code")
         assertEquals(listOf("@1"), windows.map { it.id })
         assertEquals("claude code", windows[0].name)
@@ -67,8 +82,7 @@ class TmuxClientTest {
 
     @Test fun pastesThroughABufferSoTmuxCanBracketIt() {
         attach()
-        reply()
-        reply()
+        started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         sent.clear()
         client.panes.getValue("%3").paste("echo \"hi\"\r\nls")
@@ -83,13 +97,55 @@ class TmuxClientTest {
 
     @Test fun resizesASplitThroughAPaneDirectlyInIt() {
         attach()
+        started()
         // %1 on the left. On the right, %2 above %3.
-        reply()
-        reply()
         reply("@1 1 %1 ${layout("100x30,0,0{50x30,0,0,1,49x30,51,0[49x15,51,0,2,49x14,51,16,3]}")} zsh")
         val group = windows[0].tree as SplitTree.Group
         client.resize(group, 1, 40)
         assertEquals("resize-pane -t %2 -x 40", sent.last())
+    }
+
+    @Test fun continuesAPanePausedWhileItLoadedOnlyAfterLoadingItAgain() {
+        attach()
+        started()
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        line("%pause %3")
+        reply("old")
+        reply("0 1 0 0 0 0 0 0 0")
+        // The capture may predate the pause, so the pane loads again before it continues.
+        assertTrue(sent.last(), sent.last().startsWith("capture-pane"))
+        reply("new")
+        reply("0 1 0 0 0 0 0 0 0")
+        assertEquals("refresh-client -A '%3:continue'", sent.last())
+    }
+
+    @Test fun continuesAPanePausedBeforeItWasListed() {
+        attach()
+        started()
+        line("%pause %3")
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("history")
+        reply("0 1 0 0 0 0 0 0 0")
+        assertEquals("refresh-client -A '%3:continue'", sent.last())
+    }
+
+    @Test fun typingTakesTheWindowSizeBackFromAnotherClient() {
+        // Another client made the window 80x24, smaller than this client's 100x30.
+        oneWindow("80x24,0,0,3")
+        sent.clear()
+        client.sendKeys("%3", "a".toByteArray())
+        assertEquals(listOf("switch-client -E -t '\$1'", "refresh-client -C 100x30", "send-keys -H -t %3 61"), sent)
+        // Once is enough while tmux resizes.
+        sent.clear()
+        client.sendKeys("%3", "b".toByteArray())
+        assertEquals(listOf("send-keys -H -t %3 62"), sent)
+    }
+
+    @Test fun typingInAWindowOfThisSizeSendsOnlyTheKeys() {
+        oneWindow()
+        sent.clear()
+        client.sendKeys("%3", "a".toByteArray())
+        assertEquals(listOf("send-keys -H -t %3 61"), sent)
     }
 
     @Test fun sendsKeysAsHex() {

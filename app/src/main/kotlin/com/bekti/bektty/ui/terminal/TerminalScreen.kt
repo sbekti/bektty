@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.res.Configuration
-import android.graphics.Typeface
 import android.os.Build
 import android.view.KeyEvent
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -53,7 +52,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.res.ResourcesCompat
 import com.bekti.bektty.MainActivity
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
@@ -68,6 +66,7 @@ import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.TerminalScheme
 import com.bekti.bektty.terminal.TerminalView
 import com.bekti.bektty.terminal.neighbor
+import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
 import kotlinx.coroutines.launch
 
@@ -245,7 +244,10 @@ private fun TerminalContent(workspace: Workspace, settings: Settings, onFontSize
                     panelOpen = panelOpen,
                     onSend = ::send,
                     onPaste = ::paste,
-                    onPanel = { panelOpen = !panelOpen }
+                    onPanel = {
+                        if (!panelOpen) ShortcutTab.detect(workspace.selected?.title)?.let { panelTab = it }
+                        panelOpen = !panelOpen
+                    }
                 )
             }
         }
@@ -348,12 +350,7 @@ private fun TerminalArea(
     val tab = workspace.selected
     val scheme = LocalTerminalScheme.current
     val context = LocalContext.current
-    val typeface = remember(settings.font) {
-        when (settings.font) {
-            Settings.TerminalFont.JetBrainsMono -> ResourcesCompat.getFont(context, R.font.jetbrains_mono)
-            Settings.TerminalFont.System -> null
-        } ?: Typeface.MONOSPACE
-    }
+    val typeface = remember(settings.font) { terminalTypeface(context, settings.font) }
     AndroidView(
         factory = { context ->
             TerminalView(context).apply {

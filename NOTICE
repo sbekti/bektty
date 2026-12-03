@@ -16,6 +16,9 @@ This product includes software from these projects:
 - JetBrains Mono NL Nerd Font Mono, Nerd Fonts 3.5.1
   (https://github.com/ryanoasis/nerd-fonts), SIL Open Font License 1.1.
   The license ships in the app as assets/licenses/JetBrainsMono-OFL.txt.
+- Noto Sans Symbols 2 2.008 (https://github.com/notofonts/symbols),
+  SIL Open Font License 1.1. The license ships in the app as
+  assets/licenses/NotoSansSymbols2-OFL.txt.
 - Color schemes Catppuccin, Dracula, Gruvbox, Nord, Tokyo Night, and
   Solarized, MIT License, with values from iTerm2-Color-Schemes
   (https://github.com/mbadolato/iTerm2-Color-Schemes).

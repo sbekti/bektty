@@ -88,6 +88,8 @@ class TerminalView(context: Context) : View(context) {
             dividerPaint.alpha = DIVIDER_ALPHA
             draggedDividerPaint.color = value.foreground
             handlePaint.color = value.foreground
+            outsidePaint.color = value.foreground
+            outsidePaint.alpha = OUTSIDE_ALPHA
             dimPaint.color = value.background
             dimPaint.alpha = (dim * OPAQUE).roundToInt()
             invalidate()
@@ -124,6 +126,7 @@ class TerminalView(context: Context) : View(context) {
     private val draggedDividerPaint = Paint().apply { strokeWidth = density * 2 }
     private val dimPaint = Paint()
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val outsidePaint = Paint()
 
     /** What a touch or mouse drag is doing, once it is known. */
     private sealed interface Drag {
@@ -288,6 +291,21 @@ class TerminalView(context: Context) : View(context) {
         if (columns > 0 && rows > 0) onGrid(columns, rows)
     }
 
+    /**
+     * Shades the part of the view beyond the panes. With tmux, another client can make the window
+     * smaller than this view, and the shading shows its edge, as iTerm2 does.
+     */
+    private fun drawOutside(canvas: Canvas, tree: SplitTree) {
+        val right = left(tree.rect.columns)
+        val bottom = top(tree.rect.rows)
+        if (right < width - inset - cellWidth) canvas.drawRect(right, 0f, width.toFloat(), bottom, outsidePaint)
+        if (bottom <
+            height - inset - cellHeight
+        ) {
+            canvas.drawRect(0f, bottom, width.toFloat(), height.toFloat(), outsidePaint)
+        }
+    }
+
     // Drawing
 
     override fun onDraw(canvas: Canvas) {
@@ -306,12 +324,15 @@ class TerminalView(context: Context) : View(context) {
             canvas.withTranslation(left(rect.x), top(rect.y)) {
                 clipRect(0f, 0f, width, height)
                 val focused = leaf.id == focusedId
-                renderer.render(
-                    pane.emulator, this, -pane.scrollback, rect.rows,
-                    selection?.start?.row ?: NO_SELECTION, selection?.end?.row ?: NO_SELECTION,
-                    selection?.start?.column ?: 0, selection?.end?.column ?: -1,
-                    false, focused
-                )
+                // The renderer starts its first row a little below the top. Line it up with the cell grid.
+                withTranslation(y = -renderer.fontLineSpacingAndAscent.toFloat()) {
+                    renderer.render(
+                        pane.emulator, this, -pane.scrollback, rect.rows,
+                        selection?.start?.row ?: NO_SELECTION, selection?.end?.row ?: NO_SELECTION,
+                        selection?.start?.column ?: 0, selection?.end?.column ?: -1,
+                        false, focused
+                    )
+                }
                 if (!focused && leaves.size > 1) drawRect(0f, 0f, width, height, dimPaint)
             }
             if (handles && selection != null) drawHandles(canvas, leaf, pane, selection)
@@ -321,6 +342,7 @@ class TerminalView(context: Context) : View(context) {
             // Typing or pasting cleared the selection the toolbar was for.
             if (toolbarForSelection) toolbar?.finish()
         }
+        drawOutside(canvas, tree)
         drawDividers(canvas, tree)
         (drag as? Drag.Divider)?.let { drawDraggedDivider(canvas, it) }
         toolbar?.invalidateContentRect()
@@ -800,6 +822,7 @@ class TerminalView(context: Context) : View(context) {
         private const val HALF = 0.5f
         private const val OPAQUE = 255
         private const val DIVIDER_ALPHA = 64
+        private const val OUTSIDE_ALPHA = 20
         private const val DIVIDER_REACH_DP = 12
         private const val HANDLE_RADIUS_DP = 9
         private const val HANDLE_REACH_DP = 28
