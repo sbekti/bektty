@@ -26,7 +26,8 @@ data class TmuxWindow(
 internal class TmuxClient(
     private val scope: CoroutineScope,
     private val write: (ByteArray) -> Unit,
-    private val onWindows: (List<TmuxWindow>) -> Unit
+    private val onWindows: (List<TmuxWindow>) -> Unit,
+    private val onSession: (name: String) -> Unit = {}
 ) {
     val panes = mutableMapOf<String, TerminalPane>()
     var windows = emptyList<TmuxWindow>()
@@ -112,7 +113,12 @@ internal class TmuxClient(
 
     private fun start() {
         command("refresh-client -f pause-after=$PAUSE_AFTER_SECONDS")
-        command("display-message -p '#{session_id}'") { session = it?.firstOrNull() }
+        // The session's id, and its name, which a new session gets from tmux.
+        command("display-message -p '#{session_id} #{session_name}'") { reply ->
+            val line = reply?.firstOrNull() ?: return@command
+            session = line.substringBefore(' ')
+            onSession(line.substringAfter(' '))
+        }
         size?.let { (columns, rows) -> command("refresh-client -C ${columns}x$rows") }
         refresh()
     }

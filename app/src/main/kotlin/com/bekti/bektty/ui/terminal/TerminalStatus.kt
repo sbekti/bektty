@@ -105,5 +105,7 @@ private fun failureMessage(failure: ConnectFailure, host: String): String = when
     Reason.EternalTerminal -> stringResource(R.string.failure_eternal_terminal, host)
     Reason.Tmux -> stringResource(R.string.failure_tmux, host)
     Reason.Lost -> stringResource(R.string.failure_lost, host)
+    Reason.JumpHostMissing -> stringResource(R.string.failure_jump_host_missing)
+    Reason.JumpHostLoop -> stringResource(R.string.failure_jump_host_loop)
     Reason.Other -> stringResource(R.string.failure_other, host)
 }

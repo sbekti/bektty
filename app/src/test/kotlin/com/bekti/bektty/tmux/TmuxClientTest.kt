@@ -10,9 +10,13 @@ import org.junit.Test
 class TmuxClientTest {
     private val sent = mutableListOf<String>()
     private var windows = emptyList<TmuxWindow>()
-    private val client = TmuxClient(CoroutineScope(Dispatchers.Unconfined), { sent += it.decodeToString().trim() }) {
-        windows = it
-    }
+    private var sessionName: String? = null
+    private val client = TmuxClient(
+        CoroutineScope(Dispatchers.Unconfined),
+        { sent += it.decodeToString().trim() },
+        { windows = it },
+        { sessionName = it }
+    )
     private var number = 0
 
     private fun line(text: String) = client.accept(text.toByteArray())
@@ -40,7 +44,7 @@ class TmuxClientTest {
     /** Answers the commands sent after attaching: pause-after, the session id, and the size. */
     private fun started() {
         reply()
-        reply("\$1")
+        reply("\$1 work 0")
         reply()
     }
 
@@ -60,6 +64,12 @@ class TmuxClientTest {
         assertEquals("new-window", sent[0])
         assertTrue(sent.any { it == "refresh-client -C 100x30" })
         assertTrue(sent.last().startsWith("list-windows"))
+    }
+
+    @Test fun reportsTheSessionNameForReconnecting() {
+        attach()
+        started()
+        assertEquals("work 0", sessionName)
     }
 
     @Test fun showsWindowsAsTabsAndLoadsPaneContentBeforeLiveOutput() {

@@ -68,30 +68,62 @@ std::string stringValue(JNIEnv* env, jstring value) {
 }
 }  // namespace
 
+static void initialize() {
+  static std::once_flag init;
+  std::call_once(init, [] {
+    if (sodium_init() == -1) throw std::runtime_error("Cannot initialize encryption");
+    el::Configurations conf;
+    conf.setToDefault();
+    conf.setGlobally(el::ConfigurationType::Enabled, "false");
+    el::Loggers::setDefaultConfigurations(conf, true);
+    el::Loggers::reconfigureAllLoggers(conf);
+  });
+}
+
+static et::SocketEndpoint endpointOf(JNIEnv* env, jstring address, jint port) {
+  et::SocketEndpoint endpoint;
+  endpoint.set_name(stringValue(env, address));
+  endpoint.set_port(port);
+  return endpoint;
+}
+
+// Returned when the server no longer has the session, so the app starts a new one.
+constexpr jint INVALID_SESSION = -2;
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_bekti_bektty_session_EternalBridge_run(JNIEnv* env, jobject bridge, jint fd, jstring address,
-    jint port, jstring identity, jstring credential, jstring initialCommand) {
+    jint port, jstring identity, jstring credential, jstring initialCommand, jboolean resume,
+    jint disconnectTimeoutMinutes) {
   const auto console = std::make_shared<AndroidConsole>(fd, env, bridge);
   try {
-    static std::once_flag init;
-    std::call_once(init, [] {
-      if (sodium_init() == -1) throw std::runtime_error("Cannot initialize encryption");
-      el::Configurations conf;
-      conf.setToDefault();
-      conf.setGlobally(el::ConfigurationType::Enabled, "false");
-      el::Loggers::setDefaultConfigurations(conf, true);
-      el::Loggers::reconfigureAllLoggers(conf);
-    });
-    et::SocketEndpoint endpoint;
-    endpoint.set_name(stringValue(env, address));
-    endpoint.set_port(port);
-    const auto command = stringValue(env, initialCommand);
+    initialize();
+    // Resuming a session started by an earlier run of the app, as `et --attach` does.
     et::TerminalClient client(std::make_shared<et::TcpSocketHandler>(),
-        std::make_shared<et::PipeSocketHandler>(), endpoint, stringValue(env, identity),
-        stringValue(env, credential), console, false, "", "", false, "", 5, {},
-        false, "");
-    return client.run(command, false);
+        std::make_shared<et::PipeSocketHandler>(), endpointOf(env, address, port),
+        stringValue(env, identity), stringValue(env, credential), console, false, "", "", false, "", 5, {},
+        false, "", {}, "", 3, resume == JNI_TRUE, {}, {},
+        disconnectTimeoutMinutes >= 0 ? std::optional<int>(disconnectTimeoutMinutes) : std::nullopt);
+    env->CallVoidMethod(bridge, env->GetMethodID(env->GetObjectClass(bridge), "connected", "()V"));
+    return client.run(resume == JNI_TRUE ? "" : stringValue(env, initialCommand), false);
+  } catch (const std::runtime_error& error) {
+    return std::string(error.what()) == et::TerminalClient::INVALID_SESSION_CONNECT_ERROR ? INVALID_SESSION : -1;
   } catch (...) {
     return -1;
+  }
+}
+
+// Ends a session on the server, as `et --kill` does. Returns true when the server confirms.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_bekti_bektty_session_EternalBridge_00024Companion_kill(JNIEnv* env, jobject, jstring address,
+    jint port, jstring identity, jstring credential) {
+  try {
+    initialize();
+    et::TerminalClient client(std::make_shared<et::TcpSocketHandler>(),
+        std::make_shared<et::PipeSocketHandler>(), endpointOf(env, address, port),
+        stringValue(env, identity), stringValue(env, credential), nullptr, false, "", "", false, "", 5, {},
+        false, "", {}, "", 3, true);
+    return client.killSession(15) ? JNI_TRUE : JNI_FALSE;
+  } catch (...) {
+    return JNI_FALSE;
   }
 }

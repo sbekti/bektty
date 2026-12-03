@@ -273,7 +273,7 @@ private fun TerminalContent(
         }
     }
 
-    workspace.prompt?.let { PromptDialog(it, workspace.host.displayName) }
+    workspace.prompt?.let { PromptDialog(it) }
 
     when (val pending = confirm) {
         null -> Unit

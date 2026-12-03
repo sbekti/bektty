@@ -79,9 +79,9 @@ internal class SshStream private constructor(private val session: SshSession) : 
 
 internal const val TERM = "xterm-256color"
 
-/** Disconnects [client] off the main thread, even when the caller is canceled. */
-internal suspend fun disconnect(client: SshClient?) {
-    if (client != null) withContext(Dispatchers.IO + NonCancellable) { bestEffort { client.disconnect() } }
+/** Disconnects [client] off the main thread, even when the caller is canceled. See [Connector.disconnect]. */
+internal suspend fun closeClient(client: SshClient) {
+    withContext(Dispatchers.IO + NonCancellable) { bestEffort { client.disconnect() } }
 }
 
 /** Runs [block] and ignores its failure, but not cancellation. For cleanup and best-effort sends. */

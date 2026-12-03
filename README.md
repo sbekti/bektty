@@ -43,6 +43,17 @@ Custom keys send keys and text as steps separated by commas:
 For example, `C-b, c` opens a tmux window, and `text:/compact, Enter` runs
 a Claude Code command.
 
+## Connections
+
+- A host can connect through another saved host, as OpenSSH's ProxyJump does,
+  and forward an agent so git and ssh on it can use the device's keys. Each
+  host chooses which keys to offer and when to ask.
+- With tmux and no session name, connecting lists the host's sessions.
+- tmux and Eternal Terminal workspaces reopen when BekTTY restarts. Eternal
+  Terminal shells resume where they were, and BekTTY asks each server to end a
+  session left disconnected for longer than a set time, 24 hours by default.
+  Both are set by the client, so servers need no changes.
+
 ## Notifications from agents
 
 When a terminal isn't on screen, BekTTY turns notifications that programs send

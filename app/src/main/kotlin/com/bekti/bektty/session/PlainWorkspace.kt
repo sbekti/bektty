@@ -1,6 +1,8 @@
 package com.bekti.bektty.session
 
 import com.bekti.bektty.data.Host
+import com.bekti.bektty.data.SavedWorkspace
+import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.terminal.CellRect
 import com.bekti.bektty.terminal.LocalLayout
@@ -20,15 +22,18 @@ import org.connectbot.sshlib.SshClient
 
 /**
  * Shells without tmux. Each pane is its own shell: a channel on one shared SSH connection,
- * or its own Eternal Terminal session. Tabs and splits are kept on this device.
+ * or its own Eternal Terminal session, which resumes after a drop or an app restart.
+ * Tabs and splits are kept on this device.
  */
 internal class PlainWorkspace(
     host: Host,
     vault: Vault,
     scope: CoroutineScope,
     network: Flow<Unit>,
+    settings: () -> Settings,
+    saved: SavedWorkspace?,
     onEnd: (Workspace) -> Unit
-) : Workspace(host, vault, scope, network, onEnd) {
+) : Workspace(host, vault, scope, network, settings, onEnd) {
     override val keepsRunning = false
 
     private var client: SshClient? = null
@@ -37,24 +42,39 @@ internal class PlainWorkspace(
     private val readers = mutableMapOf<String, Job>()
     private val layouts = mutableMapOf<String, LocalLayout>()
 
+    // Each pane's Eternal Terminal session, which its shell resumes from.
+    private val eternal = mutableMapOf<String, EternalSession>()
+
+    // Saved Eternal Terminal session ids by pane, to resume after the app restarts. Used once.
+    private var restoring = saved?.eternal.orEmpty()
+
     // Panes whose connection dropped. Their new shell starts on a fresh line below the old screen.
     private val droppedPanes = mutableSetOf<String>()
     private var nextId = 0
 
+    init {
+        // Only Eternal Terminal shells outlive the app, so only their tabs come back.
+        val restored = saved?.tabs.orEmpty().takeIf { host.eternalTerminal }.orEmpty()
+        nextId =
+            restored.flatMap { it.panes() }.maxOfOrNull { it.removePrefix(PREFIX).toIntOrNull() ?: 0 }?.plus(1) ?: 0
+        restored.forEach(::addTab)
+        tabs.firstOrNull()?.let(::select)
+    }
+
     override suspend fun open() {
-        if (tabs.isEmpty()) select(addTab())
+        if (tabs.isEmpty()) select(addTab(LocalLayout.Pane(id())))
         // Every pane without a stream: all of them the first time, the dropped ones after that.
         for (tab in tabs.toList()) {
             for (pane in tab.panes.values) if (pane.id !in links) attach(pane)
         }
+        restoring = emptyMap()
     }
 
-    private fun addTab(): Tab {
-        val paneId = id()
+    private fun addTab(layout: LocalLayout): Tab {
         val tab = Tab(id())
-        layouts[tab.id] = LocalLayout.Pane(paneId)
+        layouts[tab.id] = layout
         tabs += tab
-        place(tab, focus = paneId)
+        place(tab, focus = layout.firstPane())
         return tab
     }
 
@@ -77,7 +97,19 @@ internal class PlainWorkspace(
         val columns = pane.emulator.mColumns
         val rows = pane.emulator.mRows
         val stream = if (host.eternalTerminal) {
-            EternalStream.open(connector, host.address, host.eternalTerminalPort, null, columns, rows)
+            val resume = eternal[pane.id] ?: savedSession(pane.id)
+            EternalStream.open(
+                connector,
+                host.eternalTerminalPort,
+                null,
+                columns,
+                rows,
+                eternalTimeoutMinutes,
+                resume
+            ).also {
+                eternal[pane.id] = it.session
+                save()
+            }
         } else {
             SshStream.open(sshClient(), columns, rows, null)
         }
@@ -100,6 +132,11 @@ internal class PlainWorkspace(
         }
     }
 
+    private suspend fun savedSession(paneId: String): EternalSession? {
+        val id = restoring[paneId] ?: return null
+        return vault.eternalPasskey(id)?.let { EternalSession(id, it) }
+    }
+
     // One connection for every pane, even when several open at once.
     private suspend fun sshClient(): SshClient = clientLock.withLock {
         client ?: connector.connect().also { client = it }
@@ -115,8 +152,15 @@ internal class PlainWorkspace(
     /** The shell in pane [paneId] ended: close the pane, its tab when empty, and the workspace when nothing is left. */
     private suspend fun exited(paneId: String) {
         detach(paneId, byReader = true)
+        eternal -= paneId
         val tab = tabs.firstOrNull { paneId in it.panes } ?: return
         removePane(tab, paneId)
+    }
+
+    /** Closes pane [paneId] and stops its shell, which an Eternal Terminal session would otherwise keep. */
+    private suspend fun stop(paneId: String) {
+        detach(paneId)
+        eternal.remove(paneId)?.let { EternalStream.kill(connector, host.eternalTerminalPort, it) }
     }
 
     private fun removePane(tab: Tab, paneId: String) {
@@ -128,6 +172,7 @@ internal class PlainWorkspace(
         }
         layouts[tab.id] = layout
         place(tab, focus = tab.focusedId.takeIf { it != paneId } ?: layout.firstPane())
+        save()
     }
 
     private fun removeTab(tab: Tab) {
@@ -136,15 +181,16 @@ internal class PlainWorkspace(
         layouts.remove(tab.id)
         if (tabs.isEmpty()) {
             end()
-        } else if (selected == tab) {
-            select(tabs[index.coerceAtMost(tabs.lastIndex)])
+        } else {
+            if (selected == tab) select(tabs[index.coerceAtMost(tabs.lastIndex)])
+            save()
         }
     }
 
     override fun layout() = tabs.forEach { place(it) }
 
     override fun newTab() {
-        val tab = addTab()
+        val tab = addTab(LocalLayout.Pane(id()))
         select(tab)
         attachLater(tab.focusedId)
     }
@@ -172,7 +218,7 @@ internal class PlainWorkspace(
 
     override fun closeTab(tab: Tab) {
         scope.launch {
-            tab.panes.keys.forEach { detach(it) }
+            tab.panes.keys.forEach { stop(it) }
             removeTab(tab)
         }
     }
@@ -181,7 +227,7 @@ internal class PlainWorkspace(
         val tab = selected ?: return
         val paneId = tab.focusedId
         scope.launch {
-            detach(paneId)
+            stop(paneId)
             removePane(tab, paneId)
         }
     }
@@ -194,13 +240,33 @@ internal class PlainWorkspace(
         val area = CellRect(columns, rows, 0, 0)
         layouts[tab.id] = layouts.getValue(tab.id).resize(area, group.rect, size)
         place(tab)
+        save()
+    }
+
+    override fun snapshot(): Pair<SavedWorkspace, Map<String, String>>? {
+        if (!host.eternalTerminal) return null
+        val saved = SavedWorkspace(
+            hostId = host.id,
+            tabs = tabs.mapNotNull { layouts[it.id] },
+            eternal = eternal.mapValues { it.value.id }
+        )
+        return saved to eternal.values.associate { it.id to it.passkey }
+    }
+
+    override suspend fun stopRemote() {
+        eternal.values.toList().forEach { EternalStream.kill(connector, host.eternalTerminalPort, it) }
+        eternal.clear()
     }
 
     override suspend fun close() = withContext(NonCancellable) {
         links.keys.toList().forEach { detach(it) }
-        disconnect(client)
+        connector.disconnect(client)
         client = null
     }
 
-    private fun id() = "p${nextId++}"
+    private fun id() = "$PREFIX${nextId++}"
+
+    private companion object {
+        const val PREFIX = "p"
+    }
 }

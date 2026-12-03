@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -16,6 +19,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -39,11 +45,74 @@ import com.bekti.bektty.session.Prompt
 
 /** Shows a connection prompt. Dismissing it answers Cancel. */
 @Composable
-internal fun PromptDialog(prompt: Prompt<*>, host: String) {
+internal fun PromptDialog(prompt: Prompt<*>) {
     when (prompt) {
-        is Prompt.TrustHost -> TrustDialog(prompt, host)
-        is Prompt.Password -> PasswordDialog(prompt, host)
-        is Prompt.Questions -> QuestionsDialog(prompt, host)
+        is Prompt.TrustHost -> TrustDialog(prompt, prompt.host)
+        is Prompt.Password -> PasswordDialog(prompt, prompt.host)
+        is Prompt.Questions -> QuestionsDialog(prompt, prompt.host)
+        is Prompt.UseKey -> UseKeyDialog(prompt)
+        is Prompt.ChooseTmuxSession -> TmuxSessionDialog(prompt)
+    }
+}
+
+/** A program on the host wants to sign with a key through agent forwarding. */
+@Composable
+private fun UseKeyDialog(prompt: Prompt.UseKey) {
+    AlertDialog(
+        onDismissRequest = { prompt.reply(null) },
+        title = { Text(stringResource(R.string.use_key_title, prompt.host, prompt.key)) },
+        text = { Text(stringResource(R.string.use_key_body, prompt.host)) },
+        confirmButton = { TextButton(onClick = { prompt.reply(Unit) }) { Text(stringResource(R.string.allow)) } },
+        dismissButton = { TextButton(onClick = { prompt.reply(null) }) { Text(stringResource(R.string.deny)) } }
+    )
+}
+
+/** Picks one of the host's tmux sessions, or a new one. */
+@Composable
+private fun TmuxSessionDialog(prompt: Prompt.ChooseTmuxSession) {
+    // The name of the chosen session, or empty for a new one.
+    var chosen by rememberSaveable { mutableStateOf(prompt.sessions.first().name) }
+    AlertDialog(
+        onDismissRequest = { prompt.reply(null) },
+        title = { Text(stringResource(R.string.choose_tmux_title, prompt.host)) },
+        text = {
+            Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
+                prompt.sessions.forEach { session ->
+                    val windows = pluralStringResource(R.plurals.tmux_windows, session.windows, session.windows)
+                    ChoiceRow(
+                        label = session.name,
+                        detail = if (session.attached) stringResource(R.string.tmux_attached, windows) else windows,
+                        selected = chosen == session.name
+                    ) { chosen = session.name }
+                }
+                ChoiceRow(stringResource(R.string.tmux_new_session), null, chosen.isEmpty()) { chosen = "" }
+            }
+        },
+        confirmButton = { TextButton(onClick = { prompt.reply(chosen) }) { Text(stringResource(R.string.attach)) } },
+        dismissButton = { TextButton(onClick = { prompt.reply(null) }) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
+@Composable
+private fun ChoiceRow(label: String, detail: String?, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column(Modifier.padding(start = 16.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            detail?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

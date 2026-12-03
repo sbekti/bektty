@@ -1,5 +1,6 @@
 package com.bekti.bektty.data
 
+import com.bekti.bektty.terminal.LocalLayout
 import java.util.UUID
 import kotlinx.serialization.Serializable
 
@@ -9,8 +10,28 @@ data class AppData(
     val hosts: List<Host> = emptyList(),
     val keys: List<SshKey> = emptyList(),
     val knownHosts: List<KnownHost> = emptyList(),
-    val settings: Settings = Settings()
+    val settings: Settings = Settings(),
+    val savedWorkspaces: List<SavedWorkspace> = emptyList()
 )
+
+/**
+ * A workspace to reopen when the app starts, because its programs kept running on the server: a tmux
+ * session to attach to again, or Eternal Terminal sessions to resume. Plain SSH shells end with the app.
+ */
+@Serializable
+data class SavedWorkspace(
+    val hostId: String,
+    /** The tmux session it was attached to. */
+    val tmuxSession: String? = null,
+    /** Each tab's split layout, for workspaces without tmux. */
+    val tabs: List<LocalLayout> = emptyList(),
+    /** Eternal Terminal session ids by pane id, or by [TMUX] with tmux. Their keys are stored as secrets. */
+    val eternal: Map<String, String> = emptyMap()
+) {
+    companion object {
+        const val TMUX = "tmux"
+    }
+}
 
 /** Preferences that apply to every host. */
 @Serializable
@@ -33,7 +54,11 @@ data class Settings(
     val extraKeys: List<String> = DEFAULT_EXTRA_KEYS,
     val customKeys: List<CustomKey> = emptyList(),
     /** tmux's prefix key, in the key sequence format of [CustomKey.sequence]. */
-    val tmuxPrefix: String = DEFAULT_TMUX_PREFIX
+    val tmuxPrefix: String = DEFAULT_TMUX_PREFIX,
+    /** Reopens tmux and Eternal Terminal workspaces that were open when the app last stopped. */
+    val reconnectOnLaunch: Boolean = true,
+    /** How long the server keeps a disconnected Eternal Terminal session, or 0 for no limit. */
+    val eternalTimeoutHours: Int = DEFAULT_ETERNAL_TIMEOUT_HOURS
 ) {
     enum class AppTheme { System, Light, Dark }
 
@@ -44,6 +69,8 @@ data class Settings(
         const val DEFAULT_SCHEME = "bektty"
         const val DEFAULT_DIM = 0.35f
         const val DEFAULT_TMUX_PREFIX = "C-b"
+        const val DEFAULT_ETERNAL_TIMEOUT_HOURS = 24
+        val ETERNAL_TIMEOUT_CHOICES = listOf(1, 24, 168, 0)
         val DEFAULT_EXTRA_KEYS = listOf(
             "shortcuts", "esc", "tab", "shift_tab", "ctrl", "alt", "ctrl_c",
             "left", "up", "down", "right", "slash", "tilde", "dash", "pipe", "paste"
@@ -70,7 +97,14 @@ data class Host(
     val eternalTerminal: Boolean = false,
     val eternalTerminalPort: Int = DEFAULT_ET_PORT,
     val tmux: Boolean = false,
-    val tmuxSession: String = DEFAULT_TMUX_SESSION
+    /** The tmux session to attach to. Empty asks each time, listing the host's sessions. */
+    val tmuxSession: String = DEFAULT_TMUX_SESSION,
+    /** A saved host to connect through, as OpenSSH's ProxyJump does. */
+    val jumpHostId: String? = null,
+    /** Lets programs on the host sign with this device's keys, as `ssh -A` does. */
+    val agentForwarding: Boolean = false,
+    val agentKeys: AgentKeys = AgentKeys.ThisKey,
+    val agentApproval: AgentApproval = AgentApproval.Session
 ) {
     val displayName: String get() = name.ifBlank { address }
 
@@ -81,6 +115,12 @@ data class Host(
     }
 
     enum class Auth { Password, Key }
+
+    /** The keys agent forwarding offers: this host's key, or every key on the device. */
+    enum class AgentKeys { ThisKey, AllKeys }
+
+    /** When agent forwarding asks before signing: never, once per session, or every time. */
+    enum class AgentApproval { Auto, Session, Ask }
 
     companion object {
         const val DEFAULT_SSH_PORT = 22

@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bekti.bektty.data.Host
+import com.bekti.bektty.data.SavedWorkspace
+import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.terminal.Alert
@@ -61,9 +63,10 @@ sealed interface Status {
  */
 abstract class Workspace internal constructor(
     val host: Host,
-    vault: Vault,
+    protected val vault: Vault,
     protected val scope: CoroutineScope,
     private val network: Flow<Unit>,
+    private val settings: () -> Settings,
     private val onEnd: (Workspace) -> Unit
 ) : Asker {
     var status: Status by mutableStateOf(Status.Connecting)
@@ -122,8 +125,26 @@ abstract class Workspace internal constructor(
         selected = tab
     }
 
-    /** Ends the workspace. With tmux, detaches and leaves the session running. */
-    open fun disconnect() = end()
+    /** Ends the workspace and stops its programs. With tmux, detaches and leaves the session running. */
+    open fun disconnect() = end(stopRemote = true)
+
+    /**
+     * How long the server keeps a disconnected Eternal Terminal session, in minutes, or 0 for no limit.
+     * Sessions resume when the app reconnects, even after it restarts.
+     */
+    protected val eternalTimeoutMinutes: Int get() = settings().eternalTimeoutHours * MINUTES_PER_HOUR
+
+    /** What to save so the workspace reopens after the app restarts, with keys by Eternal Terminal session id. */
+    protected abstract fun snapshot(): Pair<SavedWorkspace, Map<String, String>>?
+
+    /** Saves the workspace, if it can reopen after the app restarts. */
+    protected fun save() {
+        val (saved, passkeys) = snapshot() ?: return
+        scope.launch { vault.saveWorkspace(saved, passkeys) }
+    }
+
+    /** Stops programs on the server that would otherwise keep running, such as Eternal Terminal shells. */
+    protected open suspend fun stopRemote() = Unit
 
     internal fun start() = reconnect(attempts = 1)
 
@@ -183,13 +204,21 @@ abstract class Workspace internal constructor(
         }
     }
 
-    /** Closes everything and removes the workspace. */
-    protected fun end() {
+    /**
+     * Closes everything and removes the workspace, which then won't reopen when the app restarts.
+     * With [stopRemote], also stops programs that would keep running on the server.
+     */
+    protected fun end(stopRemote: Boolean = false) {
         if (ended) return
         ended = true
         prompt?.reply(null)
         scope.launch {
-            withContext(NonCancellable) { close() }
+            withContext(NonCancellable) {
+                close()
+                if (stopRemote) stopRemote()
+                connector.release()
+                vault.forgetWorkspaces(host.id)
+            }
             onEnd(this@Workspace)
             scope.cancel()
         }
@@ -210,6 +239,7 @@ abstract class Workspace internal constructor(
         const val DEFAULT_COLUMNS = 80
         const val DEFAULT_ROWS = 24
         const val MILLIS = 1_000L
+        const val MINUTES_PER_HOUR = 60
         val BACKOFF_SECONDS = listOf(0L, 1, 2, 4, 8, 15, 30)
 
         // Failures that retrying won't fix.

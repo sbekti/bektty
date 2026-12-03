@@ -99,6 +99,7 @@ fun HostsScreen(viewModel: HostsViewModel, onConnect: (Host) -> Unit, onSettings
                 initial = existing ?: remember(id) { Host() },
                 initialPassword = saved,
                 isNew = existing == null,
+                hosts = state.hosts,
                 keys = state.keys,
                 keyActions = viewModel,
                 onSave = { host, newPassword ->

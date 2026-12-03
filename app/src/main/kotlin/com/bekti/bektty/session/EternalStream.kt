@@ -11,6 +11,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -18,6 +19,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal class EternalBridge(columns: Int, rows: Int) {
     @Volatile
     private var grid = 0L
+
+    /** Completes when the client reaches the server. */
+    val reached = CompletableDeferred<Unit>()
 
     init {
         resize(columns, rows)
@@ -31,9 +35,39 @@ internal class EternalBridge(columns: Int, rows: Int) {
     @Keep
     fun windowGrid(): Long = grid
 
-    /** Runs the client until the session ends. Returns 0 when the remote shell exits, or a negative error. */
-    external fun run(fd: Int, address: String, port: Int, id: String, passkey: String, command: String): Int
+    /** Called by the native client once it reaches the server. */
+    @Keep
+    fun connected() {
+        reached.complete(Unit)
+    }
+
+    /**
+     * Runs the client until the session ends: a new session running [command], or with [resume], the
+     * session [id] that an earlier run of the app started. The server closes the session after it is
+     * disconnected for [disconnectTimeoutMinutes], or never for 0. Returns 0 when the remote shell exits,
+     * [INVALID_SESSION] when the server no longer has a session to resume, or another negative error.
+     */
+    external fun run(
+        fd: Int,
+        address: String,
+        port: Int,
+        id: String,
+        passkey: String,
+        command: String,
+        resume: Boolean,
+        disconnectTimeoutMinutes: Int
+    ): Int
+
+    companion object {
+        const val INVALID_SESSION = -2
+
+        /** Ends session [id] on the server. Returns true when the server confirms. Blocks. */
+        external fun kill(address: String, port: Int, id: String, passkey: String): Boolean
+    }
 }
+
+/** An Eternal Terminal session on the server. Its id and key resume it, even after the app restarts. */
+internal data class EternalSession(val id: String, val passkey: String)
 
 /**
  * A terminal over Eternal Terminal, which survives network changes and sleep.
@@ -42,7 +76,8 @@ internal class EternalBridge(columns: Int, rows: Int) {
 internal class EternalStream private constructor(
     private val socket: ParcelFileDescriptor,
     private val bridge: EternalBridge,
-    private val exit: CompletableDeferred<Int>
+    private val exit: CompletableDeferred<Int>,
+    val session: EternalSession
 ) : TerminalStream {
     private val input = ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(socket.fileDescriptor))
     private val output = ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(socket.fileDescriptor))
@@ -77,32 +112,76 @@ internal class EternalStream private constructor(
 
         private val library by lazy { runCatching { System.loadLibrary("terminal-et") }.isSuccess }
 
-        /** Signs in over SSH, starts the session on [port], and runs [command] in it, or the login shell. */
+        /**
+         * Resumes [saved] when the server still has it. Otherwise signs in over SSH, starts a new session
+         * on [port], and runs [command] in it, or the login shell. The server ends the session after it
+         * is disconnected for [timeoutMinutes], or never for 0.
+         */
         suspend fun open(
             connector: Connector,
-            address: String,
             port: Int,
             command: String?,
             columns: Int,
-            rows: Int
+            rows: Int,
+            timeoutMinutes: Int,
+            saved: EternalSession? = null
         ): EternalStream {
             if (!library) throw ConnectFailure(Reason.EternalTerminal, "This build has no Eternal Terminal client")
-            val (id, passkey) = login(connector)
+            val (address, etPort) = connector.eternalEndpoint(port)
+            saved?.let {
+                start(address, etPort, it, "", columns, rows, timeoutMinutes, resume = true)
+            }?.let { return it }
+            val session = login(connector)
+            return start(address, etPort, session, command.orEmpty(), columns, rows, timeoutMinutes, resume = false)
+                ?: throw ConnectFailure(Reason.EternalTerminal)
+        }
+
+        /** Ends [session] on the server, so its programs stop. */
+        suspend fun kill(connector: Connector, port: Int, session: EternalSession) {
+            if (!library) return
+            withContext(Dispatchers.IO + NonCancellable) {
+                bestEffort {
+                    val (address, etPort) = connector.eternalEndpoint(port)
+                    EternalBridge.kill(address, etPort, session.id, session.passkey)
+                }
+            }
+        }
+
+        /** Runs the client, and returns once it reaches the server, or null if the session to resume is gone. */
+        private suspend fun start(
+            address: String,
+            port: Int,
+            session: EternalSession,
+            command: String,
+            columns: Int,
+            rows: Int,
+            timeoutMinutes: Int,
+            resume: Boolean
+        ): EternalStream? {
             val (app, native) = ParcelFileDescriptor.createSocketPair()
             val bridge = EternalBridge(columns, rows)
             val exit = CompletableDeferred<Int>()
             val fd = native.detachFd()
             thread(name = "eternal-terminal", isDaemon = true) {
-                exit.complete(bridge.run(fd, address, port, id, passkey, command.orEmpty()))
+                exit.complete(
+                    bridge.run(fd, address, port, session.id, session.passkey, command, resume, timeoutMinutes)
+                )
             }
-            return EternalStream(app, bridge, exit)
+            val code = select {
+                bridge.reached.onAwait { null }
+                exit.onAwait { it }
+            }
+            if (code == null) return EternalStream(app, bridge, exit, session)
+            bestEffort { app.close() }
+            if (code == EternalBridge.INVALID_SESSION) return null
+            throw ConnectFailure(Reason.Unreachable)
         }
 
         /** Runs `etterminal` over SSH, the way the `et` command does, and returns the session id and key. */
-        private suspend fun login(connector: Connector): Pair<String, String> =
+        private suspend fun login(connector: Connector): EternalSession =
             withContext(Dispatchers.IO) { loginNow(connector) }
 
-        private suspend fun loginNow(connector: Connector): Pair<String, String> {
+        private suspend fun loginNow(connector: Connector): EternalSession {
             val client = connector.connect()
             try {
                 return withTimeoutOrNull(LOGIN_TIMEOUT_MS) {
@@ -115,7 +194,7 @@ internal class EternalStream private constructor(
                             if (reply.size() + bytes.size > MAX_LOGIN_BYTES) break
                             reply.write(bytes)
                             passkeyLine.find(reply.toString())?.let { match ->
-                                return@withTimeoutOrNull match.groupValues[1] to match.groupValues[2]
+                                return@withTimeoutOrNull EternalSession(match.groupValues[1], match.groupValues[2])
                             }
                         }
                         val stderr = generateSequence { it.stderr.tryReceive().getOrNull() }
@@ -127,7 +206,7 @@ internal class EternalStream private constructor(
                     }
                 } ?: throw ConnectFailure(Reason.EternalTerminal)
             } finally {
-                disconnect(client)
+                connector.disconnect(client)
             }
         }
 

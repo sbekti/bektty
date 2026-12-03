@@ -1,5 +1,6 @@
 package com.bekti.bektty.terminal
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -33,6 +34,13 @@ class LayoutTest {
         assertEquals(CellRect(40, 24, 0, 0), rects["a"])
         assertEquals(CellRect(40, 5, 41, 0), rects["b"])
         assertEquals(CellRect(40, 18, 41, 6), rects["c"])
+    }
+
+    @Test fun savesAndRestoresALayout() {
+        val layout = threePanes().resize(area, threePanes().place(area).rect, 30)
+        val json = Json.encodeToString(LocalLayout.serializer(), layout)
+        assertEquals(layout, Json.decodeFromString(LocalLayout.serializer(), json))
+        assertEquals(listOf("a", "b", "c"), layout.panes())
     }
 
     @Test fun removingAPaneGivesItsSpaceBack() {

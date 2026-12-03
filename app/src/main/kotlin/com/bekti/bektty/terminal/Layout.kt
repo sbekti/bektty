@@ -1,6 +1,8 @@
 package com.bekti.bektty.terminal
 
 import kotlin.math.abs
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
 /** A rectangle of character cells: its size, then its top-left cell. */
 data class CellRect(val columns: Int, val rows: Int, val x: Int, val y: Int)
@@ -63,10 +65,15 @@ fun SplitTree.neighbor(id: String, direction: Direction): String? {
 }
 
 /** How panes of a plain SSH tab are split. Placed into cells like tmux, with one-cell dividers. */
+@Serializable
 sealed interface LocalLayout {
+    @Serializable
+    @SerialName("pane")
     data class Pane(val id: String) : LocalLayout
 
     /** [first] takes [ratio] of the space that isn't the divider. */
+    @Serializable
+    @SerialName("split")
     data class Split(
         val horizontal: Boolean,
         val first: LocalLayout,
@@ -82,6 +89,12 @@ sealed interface LocalLayout {
             val (a, b) = halves(rect)
             SplitTree.Group(rect, horizontal, listOf(first.place(a), second.place(b)))
         }
+    }
+
+    /** Every pane's id, top-left first. */
+    fun panes(): List<String> = when (this) {
+        is Pane -> listOf(id)
+        is Split -> first.panes() + second.panes()
     }
 
     /** The id of the top-left pane. */
@@ -120,10 +133,10 @@ sealed interface LocalLayout {
         }
     }
 
-    private companion object {
-        const val HALF = 0.5f
+    companion object {
+        private const val HALF = 0.5f
 
-        fun Split.halves(rect: CellRect): Pair<CellRect, CellRect> {
+        private fun Split.halves(rect: CellRect): Pair<CellRect, CellRect> {
             val total = if (horizontal) rect.columns else rect.rows
             val firstSize = ((total - 1) * ratio).toInt().coerceIn(1, (total - 2).coerceAtLeast(1))
             val secondSize = (total - firstSize - 1).coerceAtLeast(1)

@@ -14,22 +14,84 @@ import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.KeyFingerprint
 import org.connectbot.sshlib.KeyboardInteractiveCallback
+import org.connectbot.sshlib.PortForwarder
 import org.connectbot.sshlib.PublicKey
 import org.connectbot.sshlib.SshClient
 import org.connectbot.sshlib.SshClientConfig
 
 /**
- * Opens signed-in SSH connections to one host. Verifies the server key against known hosts,
- * then signs in with the host's key or password, and asks the user only for what is missing.
- * A password typed here is remembered for reconnecting until the workspace closes.
+ * Opens signed-in SSH connections to one host, through its jump host if it has one. Verifies the
+ * server key against known hosts, then signs in with the host's key or password, and asks the user
+ * only for what is missing. A password typed here is remembered for reconnecting until the workspace
+ * closes. [through] lists the hosts already on the way, to catch jump hosts that form a loop.
  */
-internal class Connector(private val host: Host, private val vault: Vault, private val prompts: Asker) {
+internal class Connector(
+    private val host: Host,
+    private val vault: Vault,
+    private val prompts: Asker,
+    private val through: Set<String> = emptySet()
+) {
     private var typedPassword: String? = null
+    private val agent = if (host.agentForwarding) Agent(host, vault, prompts) else null
+
+    // The jump host's own connector, and each connection's jump connection, closed along with it.
+    private var jump: Connector? = null
+    private val jumps = mutableMapOf<SshClient, SshClient>()
+
+    // A tunnel through the jump host to the Eternal Terminal port, and the connection it runs on.
+    private var eternalTunnel: Pair<SshClient, PortForwarder>? = null
 
     /** Connects and signs in. sshlib does socket work on the calling thread, so this moves to the IO pool. */
     suspend fun connect(): SshClient = withContext(Dispatchers.IO) { connectNow() }
 
+    /** Disconnects [client], and its connection to the jump host. */
+    suspend fun disconnect(client: SshClient?) {
+        client ?: return
+        closeClient(client)
+        val via = synchronized(jumps) { jumps.remove(client) }
+        jump?.disconnect(via)
+    }
+
+    /**
+     * Where Eternal Terminal connects for [port]: the host itself, or a local tunnel through the jump
+     * host, which stays open for reconnecting until the jump connection drops.
+     */
+    suspend fun eternalEndpoint(port: Int): Pair<String, Int> {
+        val jumpHost = jumpHost() ?: return host.address to port
+        eternalTunnel?.let { (client, tunnel) ->
+            if (client.isAuthenticated && tunnel.isActive) return tunnel.boundHost to tunnel.boundPort
+            jump?.disconnect(client)
+        }
+        val via = jumpConnector(jumpHost).connect()
+        val tunnel = withContext(Dispatchers.IO) { via.localPortForward(0, host.address, port) }
+        if (tunnel == null) {
+            jump?.disconnect(via)
+            throw ConnectFailure(Reason.Lost)
+        }
+        eternalTunnel = via to tunnel
+        return tunnel.boundHost to tunnel.boundPort
+    }
+
+    /** Closes the tunnel for Eternal Terminal, when the workspace ends. */
+    suspend fun release() {
+        val (client, _) = eternalTunnel ?: return
+        eternalTunnel = null
+        jump?.disconnect(client)
+    }
+
+    private suspend fun jumpHost(): Host? {
+        val id = host.jumpHostId ?: return null
+        val jumpHost = vault.host(id) ?: throw ConnectFailure(Reason.JumpHostMissing)
+        if (jumpHost.id == host.id || jumpHost.id in through) throw ConnectFailure(Reason.JumpHostLoop)
+        return jumpHost
+    }
+
+    private fun jumpConnector(jumpHost: Host): Connector =
+        jump ?: Connector(jumpHost, vault, prompts, through + host.id).also { jump = it }
+
     private suspend fun connectNow(): SshClient {
+        val jumpHost = jumpHost()
+        val via = jumpHost?.let { jumpConnector(it).connect() }
         var changedKey: String? = null
         val verifier = object : HostKeyVerifier {
             override suspend fun verify(key: PublicKey): Boolean {
@@ -45,7 +107,8 @@ internal class Connector(private val host: Host, private val vault: Vault, priva
 
                     else -> {
                         val endpoint = KnownHost(host.address, host.port, key.type, fingerprint)
-                        prompts.ask(Prompt.TrustHost(endpoint.endpoint, key.type, fingerprint)) ?: return false
+                        prompts.ask(Prompt.TrustHost(host.displayName, endpoint.endpoint, key.type, fingerprint))
+                            ?: return false
                         vault.trustHost(endpoint)
                         true
                     }
@@ -58,6 +121,13 @@ internal class Connector(private val host: Host, private val vault: Vault, priva
             hostKeyVerifier = verifier
             keepAliveIntervalMs = KEEP_ALIVE_MS
             handshakeTimeoutMs = TIMEOUT_MS
+            if (via != null) {
+                transportFactory = via.openDirectTcpipTransport(this@Connector.host.address, this@Connector.host.port)
+                    ?: run {
+                        jump?.disconnect(via)
+                        throw ConnectFailure(Reason.Lost)
+                    }
+            }
         }.build()
         val client = SshClient(config)
         try {
@@ -79,9 +149,12 @@ internal class Connector(private val host: Host, private val vault: Vault, priva
                 is ConnectResult.ProtocolError -> throw ConnectFailure(Reason.Other, result.message)
             }
             signIn(client)
+            agent?.let(client::enableAgentForwarding)
+            if (via != null) synchronized(jumps) { jumps[client] = via }
             return client
         } catch (failure: Throwable) {
-            disconnect(client)
+            closeClient(client)
+            jump?.disconnect(via)
             if (failure is CancellationException) throw failure
             throw ConnectFailure.from(failure)
         }
@@ -112,7 +185,7 @@ internal class Connector(private val host: Host, private val vault: Vault, priva
         var retry = false
         repeat(PASSWORD_ATTEMPTS) {
             val answer = candidate?.let { PasswordAnswer(it, save = false) }
-                ?: prompts.ask(Prompt.Password(host.destination, retry))
+                ?: prompts.ask(Prompt.Password(host.displayName, host.destination, retry))
                 ?: throw ConnectFailure(Reason.Canceled)
             candidate = null
             when (val result = client.authenticatePassword(host.username, answer.password)) {
@@ -152,7 +225,14 @@ internal class Connector(private val host: Host, private val vault: Vault, priva
                     known != null && prompts.size == 1 && !prompts[0].echo -> listOf(known).also { unused = null }
 
                     else -> this@Connector.prompts.ask(
-                        Prompt.Questions(name, instruction, prompts.map { Question(it.text, it.echo) })
+                        Prompt.Questions(
+                            host.displayName,
+                            name,
+                            instruction,
+                            prompts.map {
+                                Question(it.text, it.echo)
+                            }
+                        )
                     ) ?: throw ConnectFailure(Reason.Canceled)
                 }
                 respond(answers)

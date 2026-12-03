@@ -1,5 +1,6 @@
 package com.bekti.bektty.tmux
 
+import com.bekti.bektty.session.TmuxSession
 import com.bekti.bektty.terminal.CellRect
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.leaves
@@ -9,6 +10,17 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class TmuxProtocolTest {
+    @Test fun parsesSessionList() {
+        val sessions = parseTmuxSessions("main\t3\t1\nwork 0\t1\t0\n\n")
+        assertEquals(
+            listOf(
+                TmuxSession("main", 3, attached = true),
+                TmuxSession("work 0", 1, attached = false)
+            ),
+            sessions
+        )
+    }
+
     @Test fun framesSplitOneByteAtATime() {
         val events = mutableListOf<String>()
         val framing = ControlFraming(

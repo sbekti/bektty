@@ -59,6 +59,7 @@ class Vault(context: Context) {
     }
 
     suspend fun deleteHost(id: String) {
+        forgetWorkspaces(id)
         store.updateData { data -> data.copy(hosts = data.hosts.filterNot { it.id == id }) }
         withContext(Dispatchers.IO) { secrets.delete(passwordName(id)) }
     }
@@ -151,6 +152,39 @@ class Vault(context: Context) {
     suspend fun forgetKnownHost(host: KnownHost) {
         store.updateData { data -> data.copy(knownHosts = data.knownHosts - host) }
     }
+
+    /** Saves [saved] in place of the host's earlier one, with [passkeys] by Eternal Terminal session id. */
+    suspend fun saveWorkspace(saved: SavedWorkspace, passkeys: Map<String, String>) {
+        withContext(Dispatchers.IO) {
+            for ((id, passkey) in passkeys) secrets.put(eternalName(id), passkey.toByteArray())
+        }
+        var dropped = emptyList<String>()
+        store.updateData { data ->
+            val earlier = data.savedWorkspaces.firstOrNull { it.hostId == saved.hostId }
+            dropped = earlier?.eternal?.values.orEmpty() - saved.eternal.values.toSet()
+            data.copy(savedWorkspaces = data.savedWorkspaces.filterNot { it.hostId == saved.hostId } + saved)
+        }
+        withContext(Dispatchers.IO) { dropped.forEach { secrets.delete(eternalName(it)) } }
+    }
+
+    suspend fun eternalPasskey(sessionId: String): String? = withContext(Dispatchers.IO) {
+        secrets.get(eternalName(sessionId))?.decodeToString()
+    }
+
+    /** Forgets the host's saved workspace, or every saved workspace when [hostId] is null. */
+    suspend fun forgetWorkspaces(hostId: String? = null) {
+        var forgotten = emptyList<SavedWorkspace>()
+        store.updateData { data ->
+            val (gone, kept) = data.savedWorkspaces.partition { hostId == null || it.hostId == hostId }
+            forgotten = gone
+            data.copy(savedWorkspaces = kept)
+        }
+        withContext(Dispatchers.IO) {
+            forgotten.flatMap { it.eternal.values }.forEach { secrets.delete(eternalName(it)) }
+        }
+    }
+
+    private fun eternalName(sessionId: String) = "eternal-$sessionId"
 
     private fun passwordName(hostId: String) = "password-$hostId"
 

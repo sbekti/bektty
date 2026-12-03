@@ -27,6 +27,7 @@ import com.bekti.bektty.ui.hosts.HostsScreen
 import com.bekti.bektty.ui.hosts.HostsViewModel
 import com.bekti.bektty.ui.settings.AboutScreen
 import com.bekti.bektty.ui.settings.AppearanceScreen
+import com.bekti.bektty.ui.settings.ConnectionScreen
 import com.bekti.bektty.ui.settings.KeyboardScreen
 import com.bekti.bektty.ui.settings.KeysScreen
 import com.bekti.bektty.ui.settings.KeysViewModel
@@ -36,6 +37,7 @@ import com.bekti.bektty.ui.settings.SettingsPlaceholder
 import com.bekti.bektty.ui.settings.SettingsScreen
 import com.bekti.bektty.ui.settings.TerminalSettingsScreen
 import com.bekti.bektty.ui.terminal.TerminalScreen
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -58,6 +60,8 @@ fun BekttyApp(hostToOpen: String?, onHostOpened: () -> Unit) {
     val vault = app.vault
     val sessions = app.sessions
     val settings by vault.settings.collectAsStateWithLifecycle(Settings())
+    val savedWorkspaces by remember(vault) { vault.data.map { it.savedWorkspaces.size } }
+        .collectAsStateWithLifecycle(0)
     val scope = rememberCoroutineScope()
     val backStack = rememberNavBackStack(HostsRoute)
     val windowInfo = currentWindowAdaptiveInfoV2()
@@ -153,9 +157,20 @@ fun BekttyApp(hostToOpen: String?, onHostOpened: () -> Unit) {
                 val access = SettingsAccess(settings) { change -> scope.launch { vault.updateSettings(change) } }
                 when (route.category) {
                     SettingsCategory.Appearance -> AppearanceScreen(access, onBack)
+
                     SettingsCategory.Terminal -> TerminalSettingsScreen(access, onBack)
+
                     SettingsCategory.Keyboard -> KeyboardScreen(access, onBack)
+
+                    SettingsCategory.Connection -> ConnectionScreen(
+                        access = access,
+                        saved = savedWorkspaces,
+                        onForget = { scope.launch { vault.forgetWorkspaces() } },
+                        onBack = onBack
+                    )
+
                     SettingsCategory.Keys -> KeysScreen(viewModel { KeysViewModel(vault) }, onBack)
+
                     SettingsCategory.About -> AboutScreen(onBack)
                 }
             }

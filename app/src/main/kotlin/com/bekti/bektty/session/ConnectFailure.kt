@@ -18,6 +18,8 @@ class ConnectFailure(val reason: Reason, val detail: String? = null) : Exception
         EternalTerminal,
         Tmux,
         Lost,
+        JumpHostMissing,
+        JumpHostLoop,
         Other
     }
 

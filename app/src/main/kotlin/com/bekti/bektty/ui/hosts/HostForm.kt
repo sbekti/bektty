@@ -74,6 +74,7 @@ fun HostFormDialog(
     initial: Host,
     initialPassword: String,
     isNew: Boolean,
+    hosts: List<Host>,
     keys: List<SshKey>,
     keyActions: KeyActions,
     onSave: (Host, String) -> Unit,
@@ -90,7 +91,13 @@ fun HostFormDialog(
     var keyId by rememberSaveable { mutableStateOf(initial.keyId) }
     var eternalTerminal by rememberSaveable { mutableStateOf(initial.eternalTerminal) }
     var tmux by rememberSaveable { mutableStateOf(initial.tmux) }
-    var advanced by rememberSaveable { mutableStateOf(initial.eternalTerminal || initial.tmux) }
+    var jumpHostId by rememberSaveable { mutableStateOf(initial.jumpHostId) }
+    var agentForwarding by rememberSaveable { mutableStateOf(initial.agentForwarding) }
+    var agentKeys by rememberSaveable { mutableStateOf(initial.agentKeys) }
+    var agentApproval by rememberSaveable { mutableStateOf(initial.agentApproval) }
+    var advanced by rememberSaveable {
+        mutableStateOf(initial.eternalTerminal || initial.tmux || initial.jumpHostId != null || initial.agentForwarding)
+    }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var keyError by rememberSaveable { mutableStateOf<Int?>(null) }
     val keyAdder = rememberKeyAdder(
@@ -116,8 +123,7 @@ fun HostFormDialog(
     val keyMissing = auth == Host.Auth.Key && keys.none { it.id == keyId }
     val keyProblem = if (keyMissing) stringResource(R.string.error_choose_key) else null
     val etPortProblem = if (eternalTerminal) checkPort(etPort.text) else null
-    val sessionProblem = if (tmux && tmuxSession.text.isBlank()) required else null
-    val advancedValid = etPortProblem == null && sessionProblem == null
+    val advancedValid = etPortProblem == null
     val valid = advancedValid && listOf(addressProblem, portProblem, usernameProblem, keyProblem).all { it == null }
     fun shown(problem: String?) = problem.takeIf { submitted }
 
@@ -137,7 +143,12 @@ fun HostFormDialog(
             eternalTerminal = eternalTerminal,
             eternalTerminalPort = etPort.text.toString().toIntOrNull() ?: Host.DEFAULT_ET_PORT,
             tmux = tmux,
-            tmuxSession = tmuxSession.text.toString().trim().ifEmpty { Host.DEFAULT_TMUX_SESSION }
+            tmuxSession = tmuxSession.text.toString().trim(),
+            jumpHostId = jumpHostId,
+            agentForwarding = agentForwarding,
+            // Only key sign-in has a key of its own to offer.
+            agentKeys = if (auth == Host.Auth.Key) agentKeys else Host.AgentKeys.AllKeys,
+            agentApproval = agentApproval
         )
         onSave(host, password.text.toString())
     }
@@ -248,8 +259,49 @@ fun HostFormDialog(
                         FormField(
                             state = tmuxSession,
                             label = R.string.field_tmux_session,
-                            error = shown(sessionProblem),
+                            hint = stringResource(R.string.field_tmux_session_hint),
                             keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)
+                        )
+                    }
+                    JumpHostPicker(
+                        // A host can't jump through itself.
+                        hosts = hosts.filter { it.id != initial.id },
+                        selectedId = jumpHostId,
+                        onSelect = { jumpHostId = it }
+                    )
+                    SwitchRow(R.string.agent_forwarding, R.string.agent_forwarding_hint, agentForwarding) {
+                        agentForwarding = it
+                    }
+                    if (agentForwarding) {
+                        if (auth == Host.Auth.Key) {
+                            Choices(
+                                label = R.string.agent_keys,
+                                choices = Host.AgentKeys.entries,
+                                selected = agentKeys,
+                                text = {
+                                    if (it ==
+                                        Host.AgentKeys.ThisKey
+                                    ) {
+                                        R.string.agent_this_key
+                                    } else {
+                                        R.string.agent_all_keys
+                                    }
+                                },
+                                onSelect = { agentKeys = it }
+                            )
+                        }
+                        Choices(
+                            label = R.string.agent_approval,
+                            choices = Host.AgentApproval.entries,
+                            selected = agentApproval,
+                            text = {
+                                when (it) {
+                                    Host.AgentApproval.Auto -> R.string.agent_auto
+                                    Host.AgentApproval.Session -> R.string.agent_session
+                                    Host.AgentApproval.Ask -> R.string.agent_ask
+                                }
+                            },
+                            onSelect = { agentApproval = it }
                         )
                     }
                 }
@@ -258,6 +310,64 @@ fun HostFormDialog(
     }
 
     KeyAdderDialog(keyAdder)
+}
+
+/** Picks a saved host to connect through, or none. */
+@Composable
+private fun JumpHostPicker(hosts: List<Host>, selectedId: String?, onSelect: (String?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = hosts.firstOrNull { it.id == selectedId }
+    val none = stringResource(R.string.jump_host_none)
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = selected?.displayName ?: none,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(stringResource(R.string.field_jump_host)) },
+            supportingText = { Text(selected?.destination ?: stringResource(R.string.field_jump_host_hint)) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(none) },
+                onClick = {
+                    onSelect(null)
+                    expanded = false
+                }
+            )
+            hosts.forEach { host ->
+                DropdownMenuItem(
+                    text = { Text(host.displayName) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_dns), contentDescription = null) },
+                    onClick = {
+                        onSelect(host.id)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** A labeled row of segmented buttons for one of a few [choices]. */
+@Composable
+private fun <T> Choices(label: Int, choices: List<T>, selected: T, text: (T) -> Int, onSelect: (T) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            choices.forEachIndexed { index, choice ->
+                SegmentedButton(
+                    selected = choice == selected,
+                    onClick = { onSelect(choice) },
+                    shape = SegmentedButtonDefaults.itemShape(index, choices.size)
+                ) {
+                    Text(stringResource(text(choice)))
+                }
+            }
+        }
+    }
 }
 
 @Composable

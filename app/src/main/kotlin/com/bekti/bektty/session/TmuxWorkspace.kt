@@ -1,6 +1,8 @@
 package com.bekti.bektty.session
 
 import com.bekti.bektty.data.Host
+import com.bekti.bektty.data.SavedWorkspace
+import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.terminal.SplitTree
@@ -8,27 +10,33 @@ import com.bekti.bektty.terminal.leaves
 import com.bekti.bektty.tmux.ControlFraming
 import com.bekti.bektty.tmux.TmuxClient
 import com.bekti.bektty.tmux.TmuxWindow
+import com.bekti.bektty.tmux.parseTmuxSessions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.connectbot.sshlib.SessionExit
 import org.connectbot.sshlib.SshClient
 
 /**
  * A tmux session in control mode: tmux windows are tabs and tmux panes are panes. Work keeps
- * running on the server when the connection drops, and reconnecting attaches to it again.
+ * running on the server when the connection drops, and reconnecting attaches to it again, even
+ * after the app restarts. A host without a session name lists its sessions to choose from.
  */
 internal class TmuxWorkspace(
     host: Host,
     vault: Vault,
     scope: CoroutineScope,
     network: Flow<Unit>,
+    settings: () -> Settings,
+    saved: SavedWorkspace?,
     onEnd: (Workspace) -> Unit
-) : Workspace(host, vault, scope, network, onEnd) {
+) : Workspace(host, vault, scope, network, settings, onEnd) {
     override val keepsRunning = true
 
     private var client: SshClient? = null
@@ -36,16 +44,38 @@ internal class TmuxWorkspace(
     private var reader: Job? = null
     private var tmux: TmuxClient? = null
 
+    // The session to attach to, once known: the host's, the one chosen, or the name tmux gave a new one.
+    private var session: String? = saved?.tmuxSession ?: host.tmuxSession.ifBlank { null }
+
+    // The Eternal Terminal session tmux runs in, which reconnecting resumes. Saved one first, if any.
+    private var eternal: EternalSession? = null
+    private var restoring: String? = saved?.eternal?.get(SavedWorkspace.TMUX)
+
     override suspend fun open() {
         close()
-        val command = "tmux -CC new-session -A -s ${shellQuote(host.tmuxSession)}"
+        val name = session ?: choose()
+        val command = "tmux -CC new-session" + (name?.let { " -A -s ${shellQuote(it)}" } ?: "")
         val stream = if (host.eternalTerminal) {
-            EternalStream.open(connector, host.address, host.eternalTerminalPort, command, columns, rows)
+            val resume = eternal ?: restoring?.let { id -> vault.eternalPasskey(id)?.let { EternalSession(id, it) } }
+            restoring = null
+            EternalStream.open(
+                connector,
+                host.eternalTerminalPort,
+                command,
+                columns,
+                rows,
+                eternalTimeoutMinutes,
+                resume
+            )
+                .also { eternal = it.session }
         } else {
-            SshStream.open(connector.connect().also { client = it }, columns, rows, command)
+            SshStream.open(sshClient(), columns, rows, command)
         }
         val link = Link(stream, scope)
-        val tmux = TmuxClient(scope, link::send, ::show)
+        val tmux = TmuxClient(scope, link::send, ::show) { attachedTo ->
+            session = attachedTo
+            save()
+        }
         tmux.resize(columns, rows)
         // What the shell prints before tmux starts, to explain a failure such as "tmux: not found".
         val shell = StringBuilder()
@@ -97,6 +127,55 @@ internal class TmuxWorkspace(
             ?: next.firstOrNull()
     }
 
+    /** Asks which of the host's tmux sessions to attach to. Returns null for a new session. */
+    private suspend fun choose(): String? {
+        val sessions = withContext(Dispatchers.IO) {
+            val client = sshClient()
+            parseTmuxSessions(run(client, "tmux list-sessions -F '$SESSION_FORMAT'").orEmpty())
+        }
+        // With ET, the listing connection isn't needed again.
+        if (host.eternalTerminal) closeSshClient()
+        if (sessions.isEmpty()) return null
+        val answer = ask(Prompt.ChooseTmuxSession(host.displayName, sessions)) ?: throw ConnectFailure(Reason.Canceled)
+        return answer.ifEmpty { null }
+    }
+
+    private suspend fun sshClient(): SshClient = client ?: connector.connect().also { client = it }
+
+    private suspend fun closeSshClient() {
+        connector.disconnect(client)
+        client = null
+    }
+
+    /** Runs [command] and returns what it prints, or null if it fails, as tmux does with no sessions. */
+    private suspend fun run(client: SshClient, command: String): String? {
+        val session = client.openSession() ?: throw ConnectFailure(Reason.Lost)
+        return session.use {
+            if (!it.requestExec(command)) return null
+            val output = StringBuilder()
+            for (bytes in it.stdout) {
+                if (output.length < MAX_SHELL_CHARS) output.append(bytes.decodeToString())
+            }
+            output.toString().takeIf { _ -> (it.exitInfo.await() as? SessionExit.Status)?.code == 0L }
+        }
+    }
+
+    override fun snapshot(): Pair<SavedWorkspace, Map<String, String>> {
+        val eternal = eternal
+        val saved = SavedWorkspace(
+            hostId = host.id,
+            tmuxSession = session,
+            eternal = eternal?.let { mapOf(SavedWorkspace.TMUX to it.id) }.orEmpty()
+        )
+        return saved to eternal?.let { mapOf(it.id to it.passkey) }.orEmpty()
+    }
+
+    // The Eternal Terminal session ends with the tmux client in it, but not when the connection is down.
+    override suspend fun stopRemote() {
+        eternal?.let { EternalStream.kill(connector, host.eternalTerminalPort, it) }
+        eternal = null
+    }
+
     override fun layout() {
         tmux?.resize(columns, rows)
     }
@@ -138,13 +217,13 @@ internal class TmuxWorkspace(
     override fun disconnect() {
         val tmux = tmux
         if (tmux == null || status != Status.Connected) {
-            end()
+            end(stopRemote = true)
             return
         }
         tmux.detach()
         scope.launch {
             delay(DETACH_TIMEOUT_MS)
-            end()
+            end(stopRemote = true)
         }
     }
 
@@ -154,12 +233,12 @@ internal class TmuxWorkspace(
         tmux = null
         link?.close()
         link = null
-        disconnect(client)
-        client = null
+        closeSshClient()
     }
 
     private companion object {
         const val MAX_SHELL_CHARS = 4_096
         const val DETACH_TIMEOUT_MS = 3_000L
+        const val SESSION_FORMAT = "#{session_name}\t#{session_windows}\t#{session_attached}"
     }
 }
