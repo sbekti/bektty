@@ -1,5 +1,6 @@
 package com.bekti.bektty.tmux
 
+import com.bekti.bektty.session.shellQuote
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.leaves
@@ -174,14 +175,27 @@ internal class TmuxClient(
         }
     }
 
-    /** Detaches every other client from the session, so the window takes this client's size. */
+    /**
+     * Detaches the other clients that show this session's windows, so the windows take this client's
+     * size: those attached to this session, or to another session in its group. Clients of unrelated
+     * sessions stay, unlike with `detach-client -a`, which detaches every client of the server.
+     */
     fun takeOver() {
-        command("detach-client -a")
-        claimedAt = 0
-        val (columns, rows) = size ?: return
-        session?.let { command("switch-client -E -t '$it'") }
-        command("refresh-client -C ${columns}x$rows")
-        checkLimit()
+        command("display-message -p '$CLIENT_AND_GROUP'") { own ->
+            val (name, group) = own?.firstOrNull()?.split(' ', limit = 2) ?: return@command
+            command("list-clients -F '$CLIENT_AND_GROUP'") { clients ->
+                for (client in clients.orEmpty().map { it.split(' ', limit = 2) }) {
+                    if (client.size == 2 && client[1] == group && client[0] != name) {
+                        command("detach-client -t ${shellQuote(client[0])}")
+                    }
+                }
+                claimedAt = 0
+                val (columns, rows) = size ?: return@command
+                session?.let { command("switch-client -E -t '$it'") }
+                command("refresh-client -C ${columns}x$rows")
+                checkLimit()
+            }
+        }
     }
 
     /** Sets the size of the area the panes share. tmux lays the panes out in it. */
@@ -417,6 +431,9 @@ internal class TmuxClient(
         const val MAX_NAME = 100
         const val PAUSE_AFTER_SECONDS = 10
         const val REFRESH_DELAY_MS = 50L
+
+        // A client's name, then its session group, or its session when it isn't grouped.
+        const val CLIENT_AND_GROUP = "#{client_name} #{?session_grouped,#{session_group},#{session_name}}"
         const val CLAIM_INTERVAL_NS = 2_000_000_000L
         const val LAYOUT_FIELD = 2
         const val VISIBLE_LAYOUT_FIELD = 3

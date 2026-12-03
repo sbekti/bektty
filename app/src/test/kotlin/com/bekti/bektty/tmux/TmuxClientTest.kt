@@ -93,16 +93,23 @@ class TmuxClientTest {
         assertTrue(client.limited)
     }
 
-    @Test fun takingOverDetachesTheOtherClientsAndClaimsTheSize() {
+    @Test fun takingOverDetachesOnlyClientsSharingTheSessionWindows() {
         attach()
         started(window = "80 38")
+        reply() // No windows listed.
         sent.clear()
         client.takeOver()
+        reply("/dev/pts/9 work")
+        reply("/dev/pts/9 work", "/dev/pts/2 work", "/dev/pts/0 other", "/dev/pts/4 work")
         assertEquals(
-            listOf("detach-client -a", "switch-client -E -t '\$1'", "refresh-client -C 100x30"),
-            sent.take(3)
+            listOf(
+                "detach-client -t '/dev/pts/2'",
+                "detach-client -t '/dev/pts/4'",
+                "switch-client -E -t '\$1'",
+                "refresh-client -C 100x30"
+            ),
+            sent.drop(2).take(4)
         )
-        assertTrue(sent[3].startsWith("display-message"))
     }
 
     @Test fun reportsTheSessionNameForReconnecting() {
