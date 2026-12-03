@@ -22,6 +22,32 @@ class TerminalPaneTest {
         assertEquals("b", row(-pane.scrollback))
     }
 
+    @Test fun passesOnNotificationsAndTheBell() {
+        val alerts = mutableListOf<Alert>()
+        pane.onAlert = { alerts += it }
+        pane.receive("\u001b]9;Turn complete\u0007".toByteArray())
+        pane.receive("\u001b]9;4;1;50\u0007".toByteArray()) // ConEmu progress, not a notification.
+        pane.receive("\u001b]777;notify;Codex;Needs approval\u001b\\".toByteArray())
+        pane.receive("\u0007".toByteArray())
+        assertEquals(
+            listOf(
+                Alert.Notification(null, "Turn complete"),
+                Alert.Notification("Codex", "Needs approval"),
+                Alert.Bell
+            ),
+            alerts
+        )
+    }
+
+    @Test fun reportsFocusOnlyToProgramsThatAsk() {
+        pane.focus(false)
+        assertEquals(emptyList<String>(), sent)
+        pane.receive("\u001b[?1004h".toByteArray())
+        pane.focus(false)
+        pane.focus(true)
+        assertEquals(listOf("\u001b[O", "\u001b[I"), sent)
+    }
+
     @Test fun typingReturnsToTheLiveScreen() {
         pane.receive("a\r\nb\r\nc\r\nd".toByteArray())
         pane.scrollBy(1)

@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.terminal.Alert
 import com.bekti.bektty.terminal.CellRect
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
@@ -77,6 +78,9 @@ abstract class Workspace internal constructor(
     var selected: Tab? by mutableStateOf(null)
         protected set
 
+    /** Called when a program in a pane wants attention, with the pane's tab if it has one. */
+    internal var onAlert: ((Workspace, Tab?, Alert) -> Unit)? = null
+
     /** True when work keeps running on the server after disconnecting, as tmux does. */
     abstract val keepsRunning: Boolean
 
@@ -131,6 +135,11 @@ abstract class Workspace internal constructor(
         this.columns = columns
         this.rows = rows
         layout()
+    }
+
+    /** Passes on [pane]'s alerts, with the tab it is in. */
+    protected fun alertsFrom(pane: TerminalPane) {
+        pane.onAlert = { alert -> onAlert?.invoke(this, tabs.firstOrNull { pane.id in it.panes }, alert) }
     }
 
     /** Called when a stream reports [failure]. Reconnects unless retrying can't help. */

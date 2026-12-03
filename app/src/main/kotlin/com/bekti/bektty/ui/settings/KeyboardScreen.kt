@@ -69,6 +69,11 @@ fun KeyboardScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp)
         )
+        SwitchRow(
+            stringResource(R.string.extra_keys_with_keyboard),
+            stringResource(R.string.extra_keys_with_keyboard_summary),
+            settings.extraKeysWithKeyboard
+        ) { on -> access.update { it.copy(extraKeysWithKeyboard = on) } }
         val row = ExtraKey.resolve(settings.extraKeys, settings.customKeys)
         ReorderableKeys(
             keys = row,

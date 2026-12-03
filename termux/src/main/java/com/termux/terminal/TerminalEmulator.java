@@ -1,4 +1,5 @@
-// Modified for BekTTY: adds getPrimaryBuffer(), and ignores the screen title string (ESC k title ST).
+// Modified for BekTTY: adds getPrimaryBuffer(), ignores the screen title string (ESC k title ST),
+// passes on OSC 9 and OSC 777 notifications, and sends focus events (DECSET 1004).
 package com.termux.terminal;
 
 import android.util.Base64;
@@ -201,7 +202,7 @@ public final class TerminalEmulator {
     private static final int DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE = 1 << 6;
     /** DECSET 1002 - like 1000, but report moving mouse while pressed. */
     private static final int DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT = 1 << 7;
-    /** DECSET 1004 - NOT implemented. */
+    /** DECSET 1004 - report focus changes, sent by {@link #sendFocusEvent(boolean)}. */
     private static final int DECSET_BIT_SEND_FOCUS_EVENTS = 1 << 8;
     /** DECSET 1006 - SGR-like mouse protocol (the modern sane choice). */
     private static final int DECSET_BIT_MOUSE_PROTOCOL_SGR = 1 << 9;
@@ -2783,6 +2784,15 @@ public final class TerminalEmulator {
             case 2: // Change window title to T.
                 setTitle(textParameter);
                 break;
+            case 9: // iTerm2 notification: "9;message". ConEmu uses "9;<number>;..." for other commands.
+                if (!textParameter.matches("\\d+(;.*)?")) mSession.onNotification("", textParameter);
+                break;
+            case 777: // rxvt notification: "777;notify;title;body".
+                String[] notification = textParameter.split(";", 3);
+                if (notification[0].equals("notify")) {
+                    mSession.onNotification(notification.length > 1 ? notification[1] : "", notification.length > 2 ? notification[2] : "");
+                }
+                break;
             case 4:
                 // P s = 4 ; c ; spec → Change Color Number c to the color specified by spec. This can be a name or RGB
                 // specification as per XParseColor. Any number of c name pairs may be given. The color numbers correspond
@@ -3523,6 +3533,11 @@ public final class TerminalEmulator {
         clearTerminalControlArgs();
         clearOscTypeVariables();
         mITermImage = null;
+    }
+
+    /** Tells the program that the terminal gained or lost focus, if it asked with DECSET 1004. */
+    public void sendFocusEvent(boolean focused) {
+        if (isDecsetInternalBitSet(DECSET_BIT_SEND_FOCUS_EVENTS)) mSession.write(focused ? "\033[I" : "\033[O");
     }
 
     public String getSelectedText(int x1, int y1, int x2, int y2) {

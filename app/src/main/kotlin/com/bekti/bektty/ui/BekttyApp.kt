@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -52,7 +53,7 @@ data class SettingsDetailRoute(val category: SettingsCategory) : NavKey
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-fun BekttyApp() {
+fun BekttyApp(hostToOpen: String?, onHostOpened: () -> Unit) {
     val app = LocalContext.current.applicationContext as BekttyApplication
     val vault = app.vault
     val sessions = app.sessions
@@ -86,6 +87,14 @@ fun BekttyApp() {
         pop()
     }
 
+    // A notification asked to open a host's terminal.
+    LaunchedEffect(hostToOpen) {
+        val id = hostToOpen ?: return@LaunchedEffect
+        val route = TerminalRoute(id)
+        if (sessions.workspace(id) != null && backStack.lastOrNull() != route) backStack.add(route)
+        onHostOpened()
+    }
+
     NavDisplay(
         backStack = backStack,
         // System Back. Navigation 3 calls this once for each entry of the screen it leaves.
@@ -113,10 +122,15 @@ fun BekttyApp() {
                 val workspaces by sessions.workspaces.collectAsStateWithLifecycle()
                 val workspace = workspaces.firstOrNull { it.host.id == route.hostId }
                 if (workspace != null) {
+                    // While this terminal shows, its programs' alerts don't need notifications.
+                    LifecycleResumeEffect(workspace) {
+                        sessions.showing(workspace)
+                        onPauseOrDispose { sessions.showing(null) }
+                    }
                     TerminalScreen(
                         workspace = workspace,
                         settings = settings,
-                        onFontSize = { size -> scope.launch { vault.updateSettings { it.copy(fontSize = size) } } },
+                        onSettings = { change -> scope.launch { vault.updateSettings(change) } },
                         onBack = ::back
                     )
                 } else {

@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.bekti.bektty.R
 
-/** How terminals handle the clipboard and the bell. */
+/** How terminals handle the clipboard, notifications, and the bell. */
 @Composable
 fun TerminalSettingsScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
     val settings = access.settings
@@ -25,6 +25,13 @@ fun TerminalSettingsScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
             stringResource(R.string.copy_on_select_summary),
             settings.copyOnSelect
         ) { on -> access.update { it.copy(copyOnSelect = on) } }
+
+        SectionTitle(stringResource(R.string.notifications))
+        SwitchRow(
+            stringResource(R.string.notify_programs),
+            stringResource(R.string.notify_programs_summary),
+            settings.notifications
+        ) { on -> access.update { it.copy(notifications = on) } }
 
         SectionTitle(stringResource(R.string.bell))
         SwitchRow(

@@ -1,3 +1,4 @@
+// Modified for BekTTY: adds onNotification() for notifications that programs send.
 package com.termux.terminal;
 
 import java.nio.charset.StandardCharsets;
@@ -28,5 +29,9 @@ public abstract class TerminalOutput {
     public abstract void onBell();
 
     public abstract void onColorsChanged();
+
+    /** Notify the terminal client that a program asked for a desktop notification, with OSC 9 or OSC 777. */
+    public void onNotification(String title, String body) {
+    }
 
 }

@@ -40,6 +40,9 @@ class TerminalPane(
     /** Called when the remote program rings the bell. */
     var onBell: (() -> Unit)? = null
 
+    /** Called when the remote program wants attention: a notification it sent, or the bell. */
+    var onAlert: ((Alert) -> Unit)? = null
+
     /** The colors this terminal starts from. Programs may change some of them. */
     var scheme: TerminalScheme = TerminalScheme.DEFAULT
         private set
@@ -63,6 +66,12 @@ class TerminalPane(
 
         override fun onBell() {
             onBell?.invoke()
+            onAlert?.invoke(Alert.Bell)
+        }
+
+        override fun onNotification(title: String?, body: String?) {
+            fun clean(text: String?) = text?.filterNot(Char::isISOControl)?.take(MAX_ALERT)?.ifBlank { null }
+            onAlert?.invoke(Alert.Notification(clean(title), clean(body)))
         }
 
         override fun onColorsChanged() = Unit
@@ -130,6 +139,9 @@ class TerminalPane(
         onChange?.invoke()
     }
 
+    /** Tells the program whether the user is looking at this pane, if it asked to know. */
+    fun focus(focused: Boolean) = emulator.sendFocusEvent(focused)
+
     fun applyScheme(scheme: TerminalScheme) {
         if (scheme === this.scheme) return
         this.scheme = scheme
@@ -172,10 +184,19 @@ class TerminalPane(
     private companion object {
         const val HISTORY_ROWS = 10_000
         const val MAX_TITLE = 100
+        const val MAX_ALERT = 300
         const val MIN_SIZE = 2
 
         // Reported to programs that ask for the cell size in pixels. Few do.
         const val CELL_WIDTH_PX = 8
         const val CELL_HEIGHT_PX = 16
     }
+}
+
+/** Something a program wants the user to notice. */
+sealed interface Alert {
+    /** A notification sent with OSC 9 or OSC 777, as Codex and Claude Code can send. */
+    data class Notification(val title: String?, val body: String?) : Alert
+
+    data object Bell : Alert
 }

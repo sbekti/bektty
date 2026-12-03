@@ -242,6 +242,12 @@ class TerminalView(context: Context) : View(context) {
 
     /** Shows [tree] with [panes], [focusedId] being the pane that gets input. */
     fun show(tree: SplitTree, panes: Map<String, TerminalPane>, focusedId: String) {
+        // Programs that asked to know about focus learn when it moves between panes.
+        val wasFocused = focused
+        if (hasWindowFocus() && wasFocused !== panes[focusedId]) {
+            wasFocused?.focus(false)
+            panes[focusedId]?.focus(true)
+        }
         this.panes.values.forEach(::release)
         this.tree = tree
         this.panes = panes
@@ -276,7 +282,13 @@ class TerminalView(context: Context) : View(context) {
         panes.values.forEach(::watch)
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        focused?.focus(hasWindowFocus)
+    }
+
     override fun onDetachedFromWindow() {
+        focused?.focus(false)
         panes.values.forEach(::release)
         toolbar?.finish()
         super.onDetachedFromWindow()

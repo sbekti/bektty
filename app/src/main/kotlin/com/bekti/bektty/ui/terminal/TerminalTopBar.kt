@@ -39,6 +39,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,7 +62,8 @@ internal fun TerminalTopBar(
     onCloseTab: (Tab) -> Unit,
     onClosePane: () -> Unit,
     onFind: () -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    extraKeys: ExtraKeysToggle?
 ) {
     val compact = isCompactWidth()
     val hostName = workspace.host.displayName
@@ -90,7 +92,7 @@ internal fun TerminalTopBar(
             } else {
                 TooltipIconButton(R.drawable.ic_add, stringResource(R.string.new_tab), workspace::newTab)
             }
-            TerminalMenu(workspace, onClosePane, onFind, onDisconnect)
+            TerminalMenu(workspace, onClosePane, onFind, onDisconnect, extraKeys)
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = TerminalBackground,
@@ -206,7 +208,13 @@ private fun TabSwitcher(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
 }
 
 @Composable
-private fun TerminalMenu(workspace: Workspace, onClosePane: () -> Unit, onFind: () -> Unit, onDisconnect: () -> Unit) {
+private fun TerminalMenu(
+    workspace: Workspace,
+    onClosePane: () -> Unit,
+    onFind: () -> Unit,
+    onDisconnect: () -> Unit,
+    extraKeys: ExtraKeysToggle?
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open = true })
@@ -224,6 +232,20 @@ private fun TerminalMenu(workspace: Workspace, onClosePane: () -> Unit, onFind: 
                 }
                 HorizontalDivider()
                 MenuItem(R.string.find, R.drawable.ic_search, close, onFind)
+                extraKeys?.let { toggle ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.extra_keys)) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_keyboard), contentDescription = null) },
+                        trailingIcon = {
+                            if (toggle.shown) Icon(painterResource(R.drawable.ic_check), contentDescription = null)
+                        },
+                        modifier = Modifier.semantics { selected = toggle.shown },
+                        onClick = {
+                            close()
+                            toggle.onToggle()
+                        }
+                    )
+                }
                 HorizontalDivider()
             }
             MenuItem(
@@ -235,5 +257,8 @@ private fun TerminalMenu(workspace: Workspace, onClosePane: () -> Unit, onFind: 
         }
     }
 }
+
+/** Shows or hides the extra keys while a hardware keyboard is attached. */
+internal class ExtraKeysToggle(val shown: Boolean, val onToggle: () -> Unit)
 
 private const val UNSELECTED_ALPHA = 0.7f

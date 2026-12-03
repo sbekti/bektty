@@ -25,6 +25,10 @@ data class Settings(
     val confirmPaste: Boolean = true,
     val copyOnSelect: Boolean = false,
     val vibrateOnBell: Boolean = true,
+    /** Notifies when a program in a terminal that isn't on screen sends a notification or rings the bell. */
+    val notifications: Boolean = true,
+    /** Shows the extra keys row with a hardware keyboard too. It always shows without one. */
+    val extraKeysWithKeyboard: Boolean = false,
     /** The extra keys row: built-in key ids and custom key ids, in order. */
     val extraKeys: List<String> = DEFAULT_EXTRA_KEYS,
     val customKeys: List<CustomKey> = emptyList(),

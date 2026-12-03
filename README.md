@@ -43,6 +43,19 @@ Custom keys send keys and text as steps separated by commas:
 For example, `C-b, c` opens a tmux window, and `text:/compact, Enter` runs
 a Claude Code command.
 
+## Notifications from agents
+
+When a terminal isn't on screen, BekTTY turns notifications that programs send
+(OSC 9 and OSC 777) and the bell into Android notifications. Tapping one opens
+that host. To have agents send them:
+
+- Codex: in `~/.codex/config.toml`, set `notifications = true` and
+  `notification_method = "osc9"` under `[tui]`.
+- Claude Code: set `"preferredNotifChannel": "iterm2"` in its settings.
+
+With BekTTY's tmux mode, these reach BekTTY directly. In tmux you start
+yourself, also set `set -g allow-passthrough on`.
+
 ## Requirements
 
 - Android 12 or newer on arm64

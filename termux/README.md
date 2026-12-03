@@ -4,14 +4,16 @@ The terminal emulator (`com.termux.terminal`) and renderer (`com.termux.view`)
 from [termux-app](https://github.com/termux/termux-app) at revision
 `8629e632fcb95da272221be327db653fb24befe9`, under the Apache License 2.0.
 
-Four files are modified, each marked at the top:
+Five files are modified, each marked at the top:
 
 - `view/TerminalRenderer.java` renders a given number of rows, can show the
   primary buffer while an app uses the alternate screen, draws a hollow
   cursor in unfocused panes, and exposes where the first row starts.
-- `terminal/TerminalEmulator.java` adds `getPrimaryBuffer()` and ignores the
+- `terminal/TerminalEmulator.java` adds `getPrimaryBuffer()`, ignores the
   screen title string (`ESC k title ESC \`), which shells send inside tmux and
-  tmux control mode passes on.
+  tmux control mode passes on, passes on OSC 9 and OSC 777 notifications, and
+  sends focus events to programs that ask for them (DECSET 1004).
+- `terminal/TerminalOutput.java` adds `onNotification()` for those notifications.
 - `terminal/TerminalColors.java` adds `setTheme()` for per-terminal default
   colors, the 16 ANSI colors included.
 - `terminal/TerminalBuffer.java` times bitmap cleanup with `System.nanoTime()`, so

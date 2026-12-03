@@ -64,7 +64,7 @@ internal class PlainWorkspace(
         val panes = tree.leaves().associate { leaf ->
             val pane = tab.panes[leaf.id] ?: TerminalPane(leaf.id, leaf.rect.columns, leaf.rect.rows) { bytes ->
                 links[leaf.id]?.send(bytes)
-            }
+            }.also(::alertsFrom)
             pane.resize(leaf.rect.columns, leaf.rect.rows)
             leaf.id to pane
         }

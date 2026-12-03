@@ -86,16 +86,29 @@ private sealed interface Confirm {
  * after which the screen closes.
  */
 @Composable
-fun TerminalScreen(workspace: Workspace, settings: Settings, onFontSize: (Int) -> Unit, onBack: () -> Unit) {
+fun TerminalScreen(
+    workspace: Workspace,
+    settings: Settings,
+    onSettings: ((Settings) -> Settings) -> Unit,
+    onBack: () -> Unit
+) {
     val scheme = remember(settings.colorScheme) { TerminalScheme.byId(settings.colorScheme) }
     CompositionLocalProvider(LocalTerminalScheme provides scheme) {
-        TerminalContent(workspace, settings, onFontSize, onBack)
+        TerminalContent(workspace, settings, onSettings, onBack)
     }
 }
 
 @Composable
-private fun TerminalContent(workspace: Workspace, settings: Settings, onFontSize: (Int) -> Unit, onBack: () -> Unit) {
+private fun TerminalContent(
+    workspace: Workspace,
+    settings: Settings,
+    onSettings: ((Settings) -> Settings) -> Unit,
+    onBack: () -> Unit
+) {
     val fontSize = settings.fontSize
+    val onFontSize = { size: Int -> onSettings { it.copy(fontSize = size) } }
+    val keyboard = hasHardwareKeyboard()
+    val showExtraKeys = !keyboard || settings.extraKeysWithKeyboard
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var finding by remember { mutableStateOf(false) }
     var view by remember { mutableStateOf<TerminalView?>(null) }
@@ -195,7 +208,14 @@ private fun TerminalContent(workspace: Workspace, settings: Settings, onFontSize
             onCloseTab = { confirm = Confirm.CloseTab(it) },
             onClosePane = { confirm = Confirm.ClosePane },
             onFind = { finding = true },
-            onDisconnect = { if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect }
+            onDisconnect = { if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect },
+            extraKeys = if (keyboard) {
+                ExtraKeysToggle(settings.extraKeysWithKeyboard) {
+                    onSettings { it.copy(extraKeysWithKeyboard = !it.extraKeysWithKeyboard) }
+                }
+            } else {
+                null
+            }
         )
         val status = workspace.status
         if (workspace.started) StatusBanner(workspace, status)
@@ -222,7 +242,7 @@ private fun TerminalContent(workspace: Workspace, settings: Settings, onFontSize
                 if (!workspace.started) StartingUp(workspace, status)
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             }
-            if (workspace.started && !hasHardwareKeyboard()) {
+            if (workspace.started && showExtraKeys) {
                 // tmux's own keys aren't needed when its windows are tabs here.
                 val tabs = ShortcutTab.entries.filter { it != ShortcutTab.Tmux || !workspace.keepsRunning }
                 if (panelOpen) {

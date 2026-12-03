@@ -83,6 +83,7 @@ internal class TmuxWorkspace(
                 name = window.name
                 tree = window.tree
                 panes = window.tree.leaves().mapNotNull { tmux.panes[it.id] }.associateBy { it.id }
+                panes.values.forEach(::alertsFrom)
                 focusedId = window.activePane
             }
         }
