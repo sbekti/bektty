@@ -1,6 +1,6 @@
 // Modified for BekTTY: adds getPrimaryBuffer(), ignores the screen title string (ESC k title ST),
-// passes on OSC 9 and OSC 777 notifications, sends focus events (DECSET 1004), and has a
-// default cursor style that DECSCUSR 0 returns to.
+// passes on OSC 9 and OSC 777 notifications, sends focus events (DECSET 1004), has a
+// default cursor style that DECSCUSR 0 returns to, and keeps OSC 8 hyperlinks.
 package com.termux.terminal;
 
 import android.util.Base64;
@@ -56,6 +56,9 @@ public final class TerminalEmulator {
      */
 
     /** Escape processing: Not currently in an escape sequence. */
+    /** The longest OSC 8 URI kept, as in VTE. */
+    private static final int MAX_HYPERLINK_LENGTH = 2083;
+
     private static final int ESC_NONE = 0;
     /** Escape processing: Have seen an ESC character - proceed to {@link #doEsc(int)} */
     private static final int ESC = 1;
@@ -216,6 +219,9 @@ public final class TerminalEmulator {
 
 
     private String mTitle;
+
+    /** The OSC 8 hyperlink that characters written now belong to, or null. */
+    private String mHyperlink;
     private final Stack<String> mTitleStack = new Stack<>();
 
     /** The cursor position. Between (0,0) and (mRows-1, mColumns-1). */
@@ -2798,6 +2804,11 @@ public final class TerminalEmulator {
             case 9: // iTerm2 notification: "9;message". ConEmu uses "9;<number>;..." for other commands.
                 if (!textParameter.matches("\\d+(;.*)?")) mSession.onNotification("", textParameter);
                 break;
+            case 8: // Hyperlink: "8;params;URI", and an empty URI ends it. Long URIs are ignored, as in VTE.
+                int uriStart = textParameter.indexOf(';') + 1;
+                String uri = uriStart > 0 ? textParameter.substring(uriStart) : "";
+                mHyperlink = uri.isEmpty() || uri.length() > MAX_HYPERLINK_LENGTH ? null : uri;
+                break;
             case 777: // rxvt notification: "777;notify;title;body".
                 String[] notification = textParameter.split(";", 3);
                 if (notification[0].equals("notify")) {
@@ -3453,6 +3464,7 @@ public final class TerminalEmulator {
         // TODO: Check if there are thread synchronization issues with mCursorCol and mCursorRow, possibly causing others bugs too.
         if (column < 0) column = 0;
         mScreen.setChar(column, mCursorRow, codePoint, getStyle());
+        if (mHyperlink != null) mScreen.setLink(column, mCursorRow, mHyperlink);
 
         if (autoWrap && displayWidth > 0)
             mAboutToAutoWrap = (mCursorCol == mRightMargin - displayWidth);
@@ -3512,6 +3524,7 @@ public final class TerminalEmulator {
     /** Reset terminal state so user can interact with it regardless of present state. */
     public void reset() {
         setCursorStyle();
+        mHyperlink = null;
         mArgIndex = 0;
         mContinueSequence = false;
         mEscapeState = ESC_NONE;

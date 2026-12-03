@@ -24,8 +24,14 @@ fun TerminalEmulator.text(selection: Selection): String =
 /** The word at [cell], following lines that wrapped. Null on a space. */
 fun TerminalEmulator.wordAt(cell: Cell): Selection? = span(cell) { !it.isWhitespace() && it !in WORD_BREAKS }
 
-/** The web address at [cell], if there is one. */
+/**
+ * The web address at [cell], if there is one: the OSC 8 hyperlink a program put there, or an
+ * address in the text. Only web links open, so a program can't open other apps through one.
+ */
 fun TerminalEmulator.linkAt(cell: Cell): String? {
+    screen.getLink(cell.column, cell.row)?.let { link ->
+        return link.takeIf { WEB_SCHEMES.any { scheme -> link.startsWith(scheme, ignoreCase = true) } }
+    }
     val span = span(cell) { !it.isWhitespace() } ?: return null
     val text = text(span)
     // How far into the text the cell is. Each cell holds one character of a link.
@@ -106,3 +112,5 @@ private val WORD_BREAKS = "()[]{}<>\"'`|;,".toSet()
 private val LINK = Regex("""(?:https?|ftp)://[^\s<>"'`]+""")
 private val TRAILING = ".,;:!?)]}'\"".toSet()
 private val OPENERS = mapOf(')' to '(', ']' to '[', '}' to '{')
+
+private val WEB_SCHEMES = listOf("https://", "http://")

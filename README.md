@@ -66,6 +66,13 @@ a Claude Code command.
 
 Both use their own SSH connection and change nothing on the server.
 
+## Links
+
+Tap a web address to open it in your default browser. Programs can also mark
+text as a link with OSC 8, as Claude Code does inside tmux 3.4 or later, so
+links that wrap onto several lines or show a title still open. Elsewhere,
+`FORCE_HYPERLINK=1` turns them on in Claude Code. Only web links open.
+
 ## Gestures
 
 - Drag to scroll. Dragging up at the newest line puts the touch keyboard away.

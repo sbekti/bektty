@@ -23,6 +23,34 @@ class SelectionTest {
         assertNull(emulator.linkAt(Cell(0, 0)))
     }
 
+    @Test fun opensTheHyperlinkAProgramPutOnText() {
+        // A long link broken onto two lines by the program, as Claude Code does, then plain text.
+        show("\u001b]8;;https://github.com/o/r/pull/1\u001b\\PR #1 is\nready\u001b]8;;\u001b\\ now")
+        assertEquals("https://github.com/o/r/pull/1", emulator.linkAt(Cell(0, 0)))
+        assertEquals("https://github.com/o/r/pull/1", emulator.linkAt(Cell(2, 1)))
+        assertNull(emulator.linkAt(Cell(7, 1)))
+    }
+
+    @Test fun forgetsHyperlinksOnTextThatIsErasedOrOverwritten() {
+        show("\u001b]8;;https://a.io\u001b\\abc\u001b]8;;\u001b\\")
+        show("\rx")
+        assertNull(emulator.linkAt(Cell(0, 0)))
+        assertEquals("https://a.io", emulator.linkAt(Cell(1, 0)))
+        show("\u001b[2K")
+        assertNull(emulator.linkAt(Cell(1, 0)))
+    }
+
+    @Test fun keepsHyperlinksWhenLinesReflow() {
+        show("0123456789012345\u001b]8;;https://a.io\u001b\\link\u001b]8;;\u001b\\")
+        pane.resize(10, 4)
+        assertEquals("https://a.io", emulator.linkAt(Cell(7, 1)))
+    }
+
+    @Test fun opensOnlyWebHyperlinks() {
+        show("\u001b]8;;intent://x#Intent;end\u001b\\tap\u001b]8;;\u001b\\")
+        assertNull(emulator.linkAt(Cell(0, 0)))
+    }
+
     @Test fun findsEveryMatchIgnoringCaseFromOldestToNewest() {
         show("Error one\nok\nerror two")
         val matches = emulator.find("error")

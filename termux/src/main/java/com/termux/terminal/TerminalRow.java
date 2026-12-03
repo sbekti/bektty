@@ -1,3 +1,4 @@
+// Modified for BekTTY: keeps the OSC 8 hyperlink of each cell.
 package com.termux.terminal;
 
 import java.util.Arrays;
@@ -51,6 +52,8 @@ public final class TerminalRow {
     boolean mHasNonOneWidthOrSurrogateChars;
     /** If this row has a {@link TerminalBitmap}. Used for performance only. */
     public boolean mHasTerminalBitmap;
+    /** The OSC 8 hyperlink of each cell, or null when no cell in this row has one. */
+    private String[] mLinks;
 
     /** Construct a blank row (containing only whitespace, ' ') with a specified style. */
     public TerminalRow(int columns, long style) {
@@ -67,6 +70,7 @@ public final class TerminalRow {
         final int x2 = line.findStartOfColumn(sourceX2);
         boolean startingFromSecondHalfOfWideChar = (sourceX1 > 0 && line.wideDisplayCharacterStartingAt(sourceX1 - 1));
         final char[] sourceChars = (this == line) ? Arrays.copyOf(line.mText, line.mText.length) : line.mText;
+        final String[] sourceLinks = (this == line && line.mLinks != null) ? line.mLinks.clone() : line.mLinks;
         int latestNonCombiningWidth = 0;
         for (int i = x1; i < x2; i++) {
             char sourceChar = sourceChars[i];
@@ -83,7 +87,24 @@ public final class TerminalRow {
                 latestNonCombiningWidth = w;
             }
             setChar(destinationX, codePoint, line.getStyle(sourceX1));
+            if (sourceLinks != null) setLink(destinationX, sourceLinks[sourceX1]);
         }
+    }
+
+    /** Sets the OSC 8 hyperlink of the cell at [column], or removes it with null. */
+    public void setLink(int column, String link) {
+        if (mLinks == null) {
+            if (link == null) return;
+            mLinks = new String[mColumns];
+        }
+        mLinks[column] = link;
+    }
+
+    /** The OSC 8 hyperlink of the cell at [column], including the second half of a wide character. */
+    public String getLink(int column) {
+        if (mLinks == null || column < 0 || column >= mColumns) return null;
+        if (mLinks[column] == null && column > 0 && wideDisplayCharacterStartingAt(column - 1)) return mLinks[column - 1];
+        return mLinks[column];
     }
 
     public int getSpaceUsed() {
@@ -149,6 +170,7 @@ public final class TerminalRow {
         mSpaceUsed = mColumns;
         mHasNonOneWidthOrSurrogateChars = false;
         mHasTerminalBitmap = false;
+        mLinks = null;
     }
 
     // https://github.com/steven676/Android-Terminal-Emulator/commit/9a47042620bec87617f0b4f5d50568535668fe26
@@ -157,6 +179,7 @@ public final class TerminalRow {
             throw new IllegalArgumentException("TerminalRow.setChar(): columnToSet=" + columnToSet + ", codePoint=" + codePoint + ", style=" + style);
 
         mStyle[columnToSet] = style;
+        if (mLinks != null) mLinks[columnToSet] = null;
 
         if (!mHasTerminalBitmap && TextStyle.isTerminalBitmap(style)) {
             mHasTerminalBitmap = true;

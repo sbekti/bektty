@@ -1,5 +1,5 @@
 // Modified for BekTTY: times bitmap cleanup with System.nanoTime() instead of android.os.SystemClock,
-// so the emulator runs in plain JVM tests.
+// so the emulator runs in plain JVM tests, and keeps OSC 8 hyperlinks when lines reflow.
 package com.termux.terminal;
 
 import java.util.Arrays;
@@ -364,13 +364,17 @@ public final class TerminalBuffer {
 
                 int currentOldCol = 0;
                 long styleAtCol = 0;
+                String linkAtCol = null;
                 for (int i = 0; i < lastNonSpaceIndex; i++) {
                     // Note that looping over java character, not cells.
                     char c = oldLine.mText[i];
                     int codePoint = (Character.isHighSurrogate(c)) ? Character.toCodePoint(c, oldLine.mText[++i]) : c;
                     int displayWidth = WcWidth.width(codePoint);
                     // Use the last style if this is a zero-width character:
-                    if (displayWidth > 0) styleAtCol = oldLine.getStyle(currentOldCol);
+                    if (displayWidth > 0) {
+                        styleAtCol = oldLine.getStyle(currentOldCol);
+                        linkAtCol = oldLine.getLink(currentOldCol);
+                    }
 
                     // Line wrap as necessary:
                     if (currentOutputExternalColumn + displayWidth > mColumns) {
@@ -387,6 +391,7 @@ public final class TerminalBuffer {
                     int offsetDueToCombiningChar = ((displayWidth <= 0 && currentOutputExternalColumn > 0) ? 1 : 0);
                     int outputColumn = currentOutputExternalColumn - offsetDueToCombiningChar;
                     setChar(outputColumn, currentOutputExternalRow, codePoint, styleAtCol);
+                    if (linkAtCol != null) setLink(outputColumn, currentOutputExternalRow, linkAtCol);
 
                     if (displayWidth > 0) {
                         if (oldCursorRow == externalOldRow && oldCursorColumn == currentOldCol) {
@@ -520,6 +525,16 @@ public final class TerminalBuffer {
 
     public TerminalRow allocateFullLineIfNecessary(int row) {
         return (mLines[row] == null) ? (mLines[row] = new TerminalRow(mColumns, 0)) : mLines[row];
+    }
+
+    /** Sets the OSC 8 hyperlink of a cell, or removes it with null. */
+    public void setLink(int column, int row, String link) {
+        allocateFullLineIfNecessary(externalToInternalRow(row)).setLink(column, link);
+    }
+
+    /** The OSC 8 hyperlink of a cell, or null. */
+    public String getLink(int column, int row) {
+        return allocateFullLineIfNecessary(externalToInternalRow(row)).getLink(column);
     }
 
     public void setChar(int column, int row, int codePoint, long style) {
