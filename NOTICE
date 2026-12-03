@@ -19,8 +19,9 @@ This product includes software from these projects:
 - Noto Sans Symbols 2 2.008 (https://github.com/notofonts/symbols),
   SIL Open Font License 1.1. The license ships in the app as
   assets/licenses/NotoSansSymbols2-OFL.txt.
-- Color schemes Catppuccin, Dracula, Gruvbox, Nord, Tokyo Night, and
-  Solarized, MIT License, with values from iTerm2-Color-Schemes
+- Color schemes Catppuccin, Dracula, GitHub, Gruvbox, Kanagawa, Nord,
+  One Dark, Rosé Pine, Solarized, and Tokyo Night, MIT License, with values
+  from iTerm2-Color-Schemes
   (https://github.com/mbadolato/iTerm2-Color-Schemes).
 
 The APK links Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, and

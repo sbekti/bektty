@@ -27,9 +27,16 @@ class TerminalScheme(
             ansi = TerminalColors.COLOR_SCHEME.mDefaultColors.copyOfRange(0, 16)
         )
 
-        /** Popular schemes, with values from iTerm2-Color-Schemes. */
+        /** BekTTY's colors, then popular schemes by name, with values from iTerm2-Color-Schemes. */
         val ALL: List<TerminalScheme> = listOf(
             DEFAULT,
+            scheme(
+                "catppuccin_latte",
+                "Catppuccin Latte",
+                "#4c4f69 #eff1f5 #dc8a78",
+                "#bcc0cc #d20f39 #40a02b #df8e1d #1e66f5 #ea76cb #179299 #5c5f77",
+                "#acb0be #e7103f #46b02f #e49931 #3878f6 #ef95d7 #19a1a8 #6c6f85"
+            ),
             scheme(
                 "catppuccin_mocha",
                 "Catppuccin Mocha",
@@ -45,11 +52,39 @@ class TerminalScheme(
                 "#6272a4 #ff6e6e #69ff94 #ffffa5 #d6acff #ff92df #a4ffff #ffffff"
             ),
             scheme(
+                "github_dark",
+                "GitHub Dark",
+                "#e6edf3 #0d1117 #2f81f7",
+                "#484f58 #ff7b72 #3fb950 #d29922 #58a6ff #bc8cff #39c5cf #b1bac4",
+                "#6e7681 #ffa198 #56d364 #e3b341 #79c0ff #d2a8ff #56d4dd #ffffff"
+            ),
+            scheme(
+                "github_light",
+                "GitHub Light",
+                "#1f2328 #ffffff #0969da",
+                "#24292f #cf222e #116329 #4d2d00 #0969da #8250df #1b7c83 #6e7781",
+                "#57606a #a40e26 #1a7f37 #633c01 #218bff #a475f9 #3192aa #8c959f"
+            ),
+            scheme(
                 "gruvbox_dark",
                 "Gruvbox Dark",
                 "#ebdbb2 #282828 #ebdbb2",
                 "#282828 #cc241d #98971a #d79921 #458588 #b16286 #689d6a #a89984",
                 "#928374 #fb4934 #b8bb26 #fabd2f #83a598 #d3869b #8ec07c #ebdbb2"
+            ),
+            scheme(
+                "gruvbox_light",
+                "Gruvbox Light",
+                "#3c3836 #fbf1c7 #3c3836",
+                "#fbf1c7 #cc241d #98971a #d79921 #458588 #b16286 #689d6a #7c6f64",
+                "#928374 #9d0006 #79740e #b57614 #076678 #8f3f71 #427b58 #3c3836"
+            ),
+            scheme(
+                "kanagawa",
+                "Kanagawa",
+                "#dcd7ba #1f1f28 #dcd7ba",
+                "#090618 #c34043 #76946a #c0a36e #7e9cd8 #957fb8 #6a9589 #c8c093",
+                "#727169 #e82424 #98bb6c #e6c384 #7fb4ca #938aa9 #7aa89f #dcd7ba"
             ),
             scheme(
                 "nord",
@@ -59,11 +94,18 @@ class TerminalScheme(
                 "#596377 #bf616a #a3be8c #ebcb8b #81a1c1 #b48ead #8fbcbb #eceff4"
             ),
             scheme(
-                "tokyo_night",
-                "Tokyo Night",
-                "#c0caf5 #1a1b26 #c0caf5",
-                "#15161e #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #a9b1d6",
-                "#414868 #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #c0caf5"
+                "one_dark",
+                "One Dark",
+                "#abb2bf #21252b #528bff",
+                "#21252b #e06c75 #98c379 #e5c07b #61afef #c678dd #56b6c2 #abb2bf",
+                "#767676 #e06c75 #98c379 #e5c07b #61afef #c678dd #56b6c2 #abb2bf"
+            ),
+            scheme(
+                "rose_pine",
+                "Rosé Pine",
+                "#e0def4 #191724 #e0def4",
+                "#26233a #eb6f92 #31748f #f6c177 #9ccfd8 #c4a7e7 #ebbcba #e0def4",
+                "#6e6a86 #eb6f92 #31748f #f6c177 #9ccfd8 #c4a7e7 #ebbcba #e0def4"
             ),
             scheme(
                 "solarized_dark",
@@ -78,6 +120,13 @@ class TerminalScheme(
                 "#657b83 #fdf6e3 #657b83",
                 "#073642 #dc322f #859900 #b58900 #268bd2 #d33682 #2aa198 #bbb5a2",
                 "#002b36 #cb4b16 #586e75 #657b83 #839496 #6c71c4 #93a1a1 #fdf6e3"
+            ),
+            scheme(
+                "tokyo_night",
+                "Tokyo Night",
+                "#c0caf5 #1a1b26 #c0caf5",
+                "#15161e #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #a9b1d6",
+                "#414868 #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #c0caf5"
             )
         )
 

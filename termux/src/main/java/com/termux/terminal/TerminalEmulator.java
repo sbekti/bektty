@@ -1,5 +1,6 @@
 // Modified for BekTTY: adds getPrimaryBuffer(), ignores the screen title string (ESC k title ST),
-// passes on OSC 9 and OSC 777 notifications, and sends focus events (DECSET 1004).
+// passes on OSC 9 and OSC 777 notifications, sends focus events (DECSET 1004), and has a
+// default cursor style that DECSCUSR 0 returns to.
 package com.termux.terminal;
 
 import android.util.Base64;
@@ -242,6 +243,8 @@ public final class TerminalEmulator {
 
     /** The terminal cursor styles. */
     private int mCursorStyle = DEFAULT_TERMINAL_CURSOR_STYLE;
+    /** The style for programs that ask for the default with DECSCUSR 0, set by the user. */
+    private int mDefaultCursorStyle = DEFAULT_TERMINAL_CURSOR_STYLE;
 
 
     /** The normal screen buffer. Stores the characters that appear on the screen of the emulated terminal. */
@@ -636,9 +639,15 @@ public final class TerminalEmulator {
             cursorStyle = mClient.getTerminalCursorStyle();
 
         if (cursorStyle == null || !Arrays.asList(TERMINAL_CURSOR_STYLES_LIST).contains(cursorStyle))
-            mCursorStyle = DEFAULT_TERMINAL_CURSOR_STYLE;
+            mCursorStyle = mDefaultCursorStyle;
         else
             mCursorStyle = cursorStyle;
+    }
+
+    /** Sets the user's cursor style, which applies now and whenever a program asks for the default. */
+    public void setDefaultCursorStyle(int style) {
+        mDefaultCursorStyle = style;
+        mCursorStyle = style;
     }
 
     public boolean isReverseVideo() {
@@ -1101,7 +1110,9 @@ public final class TerminalEmulator {
                         switch (b) {
                             case 'q': // "${CSI}${STYLE} q" - set cursor style (http://www.vt100.net/docs/vt510-rm/DECSCUSR).
                                 switch (arg) {
-                                    case 0: // Blinking block.
+                                    case 0: // The user's default.
+                                        mCursorStyle = mDefaultCursorStyle;
+                                        break;
                                     case 1: // Blinking block.
                                     case 2: // Steady block.
                                         mCursorStyle = TERMINAL_CURSOR_STYLE_BLOCK;

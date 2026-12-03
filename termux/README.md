@@ -11,8 +11,9 @@ Five files are modified, each marked at the top:
   cursor in unfocused panes, and exposes where the first row starts.
 - `terminal/TerminalEmulator.java` adds `getPrimaryBuffer()`, ignores the
   screen title string (`ESC k title ESC \`), which shells send inside tmux and
-  tmux control mode passes on, passes on OSC 9 and OSC 777 notifications, and
-  sends focus events to programs that ask for them (DECSET 1004).
+  tmux control mode passes on, passes on OSC 9 and OSC 777 notifications,
+  sends focus events to programs that ask for them (DECSET 1004), and has a
+  default cursor style that `CSI 0 q` returns to.
 - `terminal/TerminalOutput.java` adds `onNotification()` for those notifications.
 - `terminal/TerminalColors.java` adds `setTheme()` for per-terminal default
   colors, the 16 ANSI colors included.

@@ -42,6 +42,14 @@ data class Settings(
     val fontSize: Int = DEFAULT_FONT_SIZE,
     /** How much inactive panes fade, from 0 (not at all) to 1 (fully). */
     val dimInactive: Float = DEFAULT_DIM,
+    val cursorStyle: CursorStyle = CursorStyle.Block,
+    val cursorBlink: Boolean = false,
+    /** Two fingers swiped sideways switch tabs. */
+    val swipeTabs: Boolean = true,
+    val doubleTapPaste: Boolean = true,
+    val pinchToZoom: Boolean = true,
+    /** Scrolling down past the newest line hides the touch keyboard. */
+    val scrollHidesKeyboard: Boolean = true,
     val remoteCopy: Boolean = true,
     val confirmPaste: Boolean = true,
     val copyOnSelect: Boolean = false,
@@ -63,6 +71,8 @@ data class Settings(
     enum class AppTheme { System, Light, Dark }
 
     enum class TerminalFont { JetBrainsMono, System }
+
+    enum class CursorStyle { Block, Bar, Underline }
 
     companion object {
         const val DEFAULT_FONT_SIZE = 14
