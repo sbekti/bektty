@@ -89,6 +89,9 @@ abstract class Workspace internal constructor(
 
     internal val connector = Connector(host, vault, this)
 
+    /** Ports and image uploads, over a connection of their own. */
+    val tools = RemoteTools(connector)
+
     /** The size of the terminal area in cells, shared by all tabs. */
     protected var columns = DEFAULT_COLUMNS
         private set
@@ -215,6 +218,7 @@ abstract class Workspace internal constructor(
         scope.launch {
             withContext(NonCancellable) {
                 close()
+                tools.close()
                 if (stopRemote) stopRemote()
                 connector.release()
                 vault.forgetWorkspaces(host.id)

@@ -1,5 +1,7 @@
 package com.bekti.bektty.terminal
 
+import android.net.Uri
+import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.view.KeyCharacterMap
@@ -8,6 +10,7 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import com.termux.terminal.KeyHandler
 import kotlinx.coroutines.delay
 
@@ -19,6 +22,12 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
     /** Ctrl and Alt from the extra keys row. */
     var modifiers = StickyModifiers()
 
+    /**
+     * Called when the touch keyboard inserts an image, such as one from its clipboard.
+     * Call done once the image is read, to give back the permission to read it.
+     */
+    var onImage: ((Uri, done: () -> Unit) -> Unit)? = null
+
     private var connection: Connection? = null
     private var deadKey = 0
 
@@ -28,6 +37,7 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_NONE
+        outAttrs.contentMimeTypes = arrayOf(IMAGES)
         return Connection(view).also { connection = it }
     }
 
@@ -115,6 +125,20 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
 
     /** A touch keyboard's connection. Text it is still composing reaches the terminal before later keys. */
     private inner class Connection(view: View) : BaseInputConnection(view, true) {
+        override fun commitContent(info: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
+            val handle = onImage ?: return false
+            if (!info.description.hasMimeType(IMAGES)) return false
+            if (flags and InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION != 0) {
+                try {
+                    info.requestPermission()
+                } catch (_: SecurityException) {
+                    return false
+                }
+            }
+            handle(info.contentUri) { info.releasePermission() }
+            return true
+        }
+
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             super.commitText(text, newCursorPosition)
             flush()
@@ -167,3 +191,4 @@ internal fun typed(char: Int, modifiers: Int): String {
 
 private val CONTROL_RANGE = 64..127
 private const val CONTROL_MASK = 31
+private const val IMAGES = "image/*"

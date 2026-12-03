@@ -20,7 +20,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.connectbot.sshlib.SessionExit
 import org.connectbot.sshlib.SshClient
 
 /**
@@ -131,7 +130,7 @@ internal class TmuxWorkspace(
     private suspend fun choose(): String? {
         val sessions = withContext(Dispatchers.IO) {
             val client = sshClient()
-            parseTmuxSessions(run(client, "tmux list-sessions -F '$SESSION_FORMAT'").orEmpty())
+            parseTmuxSessions(client.exec("tmux list-sessions -F '$SESSION_FORMAT'").orEmpty())
         }
         // With ET, the listing connection isn't needed again.
         if (host.eternalTerminal) closeSshClient()
@@ -148,18 +147,6 @@ internal class TmuxWorkspace(
     }
 
     /** Runs [command] and returns what it prints, or null if it fails, as tmux does with no sessions. */
-    private suspend fun run(client: SshClient, command: String): String? {
-        val session = client.openSession() ?: throw ConnectFailure(Reason.Lost)
-        return session.use {
-            if (!it.requestExec(command)) return null
-            val output = StringBuilder()
-            for (bytes in it.stdout) {
-                if (output.length < MAX_SHELL_CHARS) output.append(bytes.decodeToString())
-            }
-            output.toString().takeIf { _ -> (it.exitInfo.await() as? SessionExit.Status)?.code == 0L }
-        }
-    }
-
     override fun snapshot(): Pair<SavedWorkspace, Map<String, String>> {
         val eternal = eternal
         val saved = SavedWorkspace(

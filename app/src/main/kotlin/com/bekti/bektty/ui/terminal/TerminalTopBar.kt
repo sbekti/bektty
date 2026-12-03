@@ -62,6 +62,8 @@ internal fun TerminalTopBar(
     onCloseTab: (Tab) -> Unit,
     onClosePane: () -> Unit,
     onFind: () -> Unit,
+    onPasteImage: () -> Unit,
+    onPorts: () -> Unit,
     onDisconnect: () -> Unit,
     extraKeys: ExtraKeysToggle?
 ) {
@@ -92,7 +94,7 @@ internal fun TerminalTopBar(
             } else {
                 TooltipIconButton(R.drawable.ic_add, stringResource(R.string.new_tab), workspace::newTab)
             }
-            TerminalMenu(workspace, onClosePane, onFind, onDisconnect, extraKeys)
+            TerminalMenu(workspace, onClosePane, onFind, onPasteImage, onPorts, onDisconnect, extraKeys)
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = TerminalBackground,
@@ -212,6 +214,8 @@ private fun TerminalMenu(
     workspace: Workspace,
     onClosePane: () -> Unit,
     onFind: () -> Unit,
+    onPasteImage: () -> Unit,
+    onPorts: () -> Unit,
     onDisconnect: () -> Unit,
     extraKeys: ExtraKeysToggle?
 ) {
@@ -232,6 +236,8 @@ private fun TerminalMenu(
                 }
                 HorizontalDivider()
                 MenuItem(R.string.find, R.drawable.ic_search, close, onFind)
+                MenuItem(R.string.paste_image, R.drawable.ic_image, close, onPasteImage)
+                MenuItem(R.string.open_port, R.drawable.ic_open_in_browser, close, onPorts)
                 extraKeys?.let { toggle ->
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.extra_keys)) },

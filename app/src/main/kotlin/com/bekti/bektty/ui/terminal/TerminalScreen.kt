@@ -4,11 +4,16 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.view.KeyEvent
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -45,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -52,11 +59,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import com.bekti.bektty.MainActivity
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.session.Images
+import com.bekti.bektty.session.ListeningPort
 import com.bekti.bektty.session.Status
 import com.bekti.bektty.session.Tab
 import com.bekti.bektty.session.Workspace
@@ -69,6 +79,7 @@ import com.bekti.bektty.terminal.neighbor
 import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
 import com.termux.terminal.TerminalEmulator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** A confirmation for an action that stops programs. */
@@ -122,9 +133,12 @@ private fun TerminalContent(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
     val hostName = workspace.host.displayName
     val copiedMessage = stringResource(R.string.remote_copied, hostName)
+    val uploadingMessage = stringResource(R.string.image_uploading)
+    var showPorts by remember { mutableStateOf(false) }
     DarkSystemBars(LocalTerminalScheme.current.dark)
 
     fun send(sequence: KeySequence) {
@@ -132,9 +146,57 @@ private fun TerminalContent(
         scope.launch { input.play(sequence) }
     }
 
+    // Uploads the image, then types its path, as dropping a file on a desktop terminal does.
+    fun pasteImage(uri: Uri, done: () -> Unit = {}) {
+        val pane = workspace.selected?.focused ?: return done()
+        scope.launch {
+            val uploading = launch { snackbar.showSnackbar(uploadingMessage, duration = SnackbarDuration.Indefinite) }
+            val failure = try {
+                val image = try {
+                    context.readImage(uri)
+                } finally {
+                    done()
+                }
+                pane.paste(Images.quote(workspace.tools.uploadImage(image.bytes, image.extension)) + " ")
+                null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                error
+            } finally {
+                uploading.cancel()
+            }
+            failure?.let {
+                snackbar.showSnackbar(resources.getString(R.string.image_failed, resources.toolFailure(it, hostName)))
+            }
+        }
+    }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { pasteImage(it) }
+    }
+
+    fun openPort(port: ListeningPort) {
+        showPorts = false
+        scope.launch {
+            try {
+                val local = workspace.tools.forward(port)
+                CustomTabsIntent.Builder().build().launchUrl(context, "http://$LOOPBACK:$local/".toUri())
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                val reason = resources.toolFailure(error, hostName)
+                snackbar.showSnackbar(resources.getString(R.string.port_failed, port.port, reason))
+            }
+        }
+    }
+
     fun paste() {
         val pane = workspace.selected?.focused ?: return
-        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+        val clip = clipboard.primaryClip?.takeIf { it.itemCount > 0 } ?: return
+        val image = clip.getItemAt(0).uri?.takeIf { clip.description.hasMimeType("image/*") }
+        if (image != null) return pasteImage(image)
+        val text = clip.getItemAt(0).coerceToText(context)?.toString()
         if (text.isNullOrEmpty()) return
         val lines = text.contains('\n') || text.contains('\r')
         if (lines && settings.confirmPaste) confirm = Confirm.Paste(pane, text) else pane.paste(text)
@@ -209,6 +271,10 @@ private fun TerminalContent(
             onCloseTab = { confirm = Confirm.CloseTab(it) },
             onClosePane = { confirm = Confirm.ClosePane },
             onFind = { finding = true },
+            onPasteImage = {
+                pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onPorts = { showPorts = true },
             onDisconnect = { if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect },
             extraKeys = if (keyboard) {
                 ExtraKeysToggle(settings.extraKeysWithKeyboard) {
@@ -237,6 +303,7 @@ private fun TerminalContent(
                     onView = { view = it },
                     onShortcut = ::shortcutKey,
                     onPaste = ::paste,
+                    onImage = ::pasteImage,
                     onCopy = ::copy,
                     onFontSize = onFontSize
                 )
@@ -275,6 +342,7 @@ private fun TerminalContent(
     }
 
     workspace.prompt?.let { PromptDialog(it) }
+    if (showPorts) PortsDialog(workspace, ::openPort) { showPorts = false }
 
     when (val pending = confirm) {
         null -> Unit
@@ -365,6 +433,7 @@ private fun TerminalArea(
     onView: (TerminalView) -> Unit,
     onShortcut: (KeyEvent) -> Boolean,
     onPaste: () -> Unit,
+    onImage: (Uri, () -> Unit) -> Unit,
     onCopy: (String, Boolean) -> Unit,
     onFontSize: (Int) -> Unit
 ) {
@@ -405,6 +474,7 @@ private fun TerminalArea(
             }
             view.onShortcut = onShortcut
             view.onPaste = onPaste
+            view.input.onImage = onImage
             view.onCopy = onCopy
             view.onFontSize = onFontSize
             if (tab == null) return@AndroidView
@@ -428,3 +498,5 @@ private fun DarkSystemBars(dark: Boolean) {
         onDispose { controller?.setSystemBarsAppearance(previous and light, light) }
     }
 }
+
+private const val LOOPBACK = "127.0.0.1"

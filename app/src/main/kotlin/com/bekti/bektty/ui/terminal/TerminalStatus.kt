@@ -1,5 +1,6 @@
 package com.bekti.bektty.ui.terminal
 
+import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -80,7 +82,7 @@ internal fun StatusBanner(workspace: Workspace, status: Status) {
 @Composable
 private fun FailureText(failure: ConnectFailure, host: String, align: TextAlign) {
     Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(failureMessage(failure, host), color = TerminalForeground, textAlign = align)
+        Text(LocalResources.current.failureMessage(failure, host), color = TerminalForeground, textAlign = align)
         // What the server or library said, for the cases where it helps.
         failure.detail?.takeIf { failure.reason != Reason.HostKeyChanged }?.let {
             Text(
@@ -93,19 +95,19 @@ private fun FailureText(failure: ConnectFailure, host: String, align: TextAlign)
     }
 }
 
-@Composable
-private fun failureMessage(failure: ConnectFailure, host: String): String = when (failure.reason) {
-    Reason.HostNotFound -> stringResource(R.string.failure_host_not_found, host)
-    Reason.Refused -> stringResource(R.string.failure_refused, host)
-    Reason.Unreachable -> stringResource(R.string.failure_unreachable, host)
-    Reason.HostKeyChanged -> stringResource(R.string.failure_host_key_changed, host)
-    Reason.KeyMissing -> stringResource(R.string.failure_key_missing)
-    Reason.SignInRejected -> stringResource(R.string.failure_sign_in, host)
-    Reason.Canceled -> stringResource(R.string.failure_canceled)
-    Reason.EternalTerminal -> stringResource(R.string.failure_eternal_terminal, host)
-    Reason.Tmux -> stringResource(R.string.failure_tmux, host)
-    Reason.Lost -> stringResource(R.string.failure_lost, host)
-    Reason.JumpHostMissing -> stringResource(R.string.failure_jump_host_missing)
-    Reason.JumpHostLoop -> stringResource(R.string.failure_jump_host_loop)
-    Reason.Other -> stringResource(R.string.failure_other, host)
+/** Says in plain words why connecting to [host] failed. */
+internal fun Resources.failureMessage(failure: ConnectFailure, host: String): String = when (failure.reason) {
+    Reason.HostNotFound -> getString(R.string.failure_host_not_found, host)
+    Reason.Refused -> getString(R.string.failure_refused, host)
+    Reason.Unreachable -> getString(R.string.failure_unreachable, host)
+    Reason.HostKeyChanged -> getString(R.string.failure_host_key_changed, host)
+    Reason.KeyMissing -> getString(R.string.failure_key_missing)
+    Reason.SignInRejected -> getString(R.string.failure_sign_in, host)
+    Reason.Canceled -> getString(R.string.failure_canceled)
+    Reason.EternalTerminal -> getString(R.string.failure_eternal_terminal, host)
+    Reason.Tmux -> getString(R.string.failure_tmux, host)
+    Reason.Lost -> getString(R.string.failure_lost, host)
+    Reason.JumpHostMissing -> getString(R.string.failure_jump_host_missing)
+    Reason.JumpHostLoop -> getString(R.string.failure_jump_host_loop)
+    Reason.Other -> getString(R.string.failure_other, host)
 }

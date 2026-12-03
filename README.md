@@ -54,6 +54,18 @@ a Claude Code command.
   session left disconnected for longer than a set time, 24 hours by default.
   Both are set by the client, so servers need no changes.
 
+## Images and ports
+
+- Paste an image from the clipboard, the keyboard, or Paste image in the menu.
+  BekTTY uploads it over SFTP to `~/.cache/bektty/images`, readable only by
+  you, and types its path, which Claude Code and Codex read as an image. Each
+  upload deletes BekTTY's images there that are older than a week.
+- Open port lists the TCP ports programs listen on, except SSH, and opens one
+  in the browser through the SSH connection. It uses the same port number on
+  this device when that's free, so links between local servers keep working.
+
+Both use their own SSH connection and change nothing on the server.
+
 ## Gestures
 
 - Drag to scroll. Dragging up at the newest line puts the touch keyboard away.

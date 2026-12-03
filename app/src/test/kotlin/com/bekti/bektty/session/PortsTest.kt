@@ -1,0 +1,55 @@
+package com.bekti.bektty.session
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class PortsTest {
+    @Test fun readsSsOutput() {
+        val output = """
+            LISTEN 0      511    127.0.0.1:8080  0.0.0.0:* users:(("node",pid=993,fd=22))
+            LISTEN 0      128      0.0.0.0:22    0.0.0.0:*
+            LISTEN 0      4096           *:3000        *:*
+            LISTEN 0      4096       [::1]:5432     [::]:* users:(("postgres",pid=7,fd=5))
+            LISTEN 0      4096   127.0.0.53%lo:53  0.0.0.0:*
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                ListeningPort(53, "127.0.0.53", null),
+                ListeningPort(3000, "*", null),
+                ListeningPort(5432, "::1", "postgres"),
+                ListeningPort(8080, "127.0.0.1", "node")
+            ),
+            parseListeningPorts(output)
+        )
+    }
+
+    @Test fun readsMacNetstatOutput() {
+        val output = """
+            Active Internet connections (including servers)
+            Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
+            tcp4       0      0  192.168.1.5.52344      17.57.146.20.5223      ESTABLISHED
+            tcp46      0      0  *.3000                 *.*                    LISTEN
+            tcp4       0      0  127.0.0.1.8080         *.*                    LISTEN
+            tcp4       0      0  *.22                   *.*                    LISTEN
+        """.trimIndent()
+        assertEquals(
+            listOf(ListeningPort(3000, "*", null), ListeningPort(8080, "127.0.0.1", null)),
+            parseListeningPorts(output)
+        )
+    }
+
+    @Test fun keepsOnePortListenedOnTwice() {
+        val output = """
+            LISTEN 0 511 0.0.0.0:3000 0.0.0.0:*
+            LISTEN 0 511    [::]:3000    [::]:* users:(("vite",pid=1,fd=2))
+        """.trimIndent()
+        assertEquals(listOf(ListeningPort(3000, "::", "vite")), parseListeningPorts(output))
+    }
+
+    @Test fun reachesWildcardsThroughLoopback() {
+        assertEquals("127.0.0.1", ListeningPort(3000, "*", null).target)
+        assertEquals("127.0.0.1", ListeningPort(3000, "0.0.0.0", null).target)
+        assertEquals("::1", ListeningPort(3000, "::1", null).target)
+        assertEquals("10.0.0.5", ListeningPort(3000, "10.0.0.5", null).target)
+    }
+}
