@@ -71,19 +71,24 @@ internal class TmuxWorkspace(
             SshStream.open(sshClient(), columns, rows, command)
         }
         val link = Link(stream, scope)
-        val tmux = TmuxClient(scope, link::send, ::show) { attachedTo ->
-            session = attachedTo
-            save()
-        }
+        val tmux =
+            TmuxClient(scope, link::send, ::show, { columns, rows -> limitedTo = columns to rows }) { attachedTo ->
+                session = attachedTo
+                save()
+            }
         tmux.resize(columns, rows)
+        // A resumed Eternal Terminal session still runs the tmux client this one replaces.
+        val resumed = (stream as? EternalStream)?.resumed == true
+        if (resumed) tmux.resume()
         // What the shell prints before tmux starts, to explain a failure such as "tmux: not found".
         val shell = StringBuilder()
-        var attached = false
+        var attached = resumed
         val framing = ControlFraming(
             shell = { if (!attached && shell.length < MAX_SHELL_CHARS) shell.append(it.decodeToString()) },
             enter = { attached = true },
             line = tmux::accept,
-            leave = {}
+            leave = {},
+            inControlMode = resumed
         )
         this.link = link
         this.tmux = tmux
@@ -103,9 +108,14 @@ internal class TmuxWorkspace(
         }
     }
 
+    override fun takeOver() {
+        tmux?.takeOver()
+    }
+
     /** Shows tmux's windows as tabs, keeping each tab's identity, and selects new windows. */
     private fun show(windows: List<TmuxWindow>) {
         val tmux = tmux ?: return
+        if (!tmux.limited) limitedTo = null
         val existing = tabs.associateBy { it.id }
         val next = windows.map { window ->
             (existing[window.id] ?: Tab(window.id)).apply {

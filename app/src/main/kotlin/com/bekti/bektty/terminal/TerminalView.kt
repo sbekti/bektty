@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.GestureDetector
@@ -518,7 +519,7 @@ class TerminalView(context: Context) : View(context) {
     // performClick runs from the tap gesture in onSingleTapUp.
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return onMouse(event)
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return touchpadGesture(event) ?: onMouse(event)
         if (pinchToZoom) pinch.onTouchEvent(event)
         if (swipeTabs) swipe(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -598,6 +599,38 @@ class TerminalView(context: Context) : View(context) {
     }
 
     // Mouse
+
+    // Where the fingers were in a touchpad swipe, and the part of a row it moved that is left over.
+    private var swipeY = 0f
+    private var swipeRemainder = 0f
+
+    /**
+     * Handles a touchpad gesture, which Android reports as a drag from the mouse: two fingers scroll,
+     * as dragging does on a touch screen, and a pinch resizes the text. Returns null for other events.
+     */
+    private fun touchpadGesture(event: MotionEvent): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        when (event.classification) {
+            MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    swipeY = event.y
+                    swipeRemainder = 0f
+                    return true
+                }
+                swipeRemainder += (swipeY - event.y) / cellHeight
+                swipeY = event.y
+                val rows = swipeRemainder.toInt()
+                swipeRemainder -= rows
+                val pane = panes[paneAt(event.x, event.y) ?: return true] ?: return true
+                if (rows != 0) scroll(pane, rows, event.x, event.y)
+            }
+
+            MotionEvent.CLASSIFICATION_PINCH -> if (pinchToZoom) pinch.onTouchEvent(event)
+
+            else -> return null
+        }
+        return true
+    }
 
     private fun onMouse(event: MotionEvent): Boolean {
         val x = event.x
@@ -679,12 +712,17 @@ class TerminalView(context: Context) : View(context) {
         return true
     }
 
+    private var wheelRemainder = 0f
+
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_SCROLL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
             val pane = panes[paneAt(event.x, event.y) ?: return true] ?: return true
-            val ticks = event.getAxisValue(MotionEvent.AXIS_VSCROLL).roundToInt()
-            // A positive wheel value means up, toward older lines.
-            if (ticks != 0) scroll(pane, -ticks * WHEEL_ROWS, event.x, event.y)
+            // A positive wheel value means up, toward older lines. Precise wheels and touchpads send
+            // parts of a step, which add up.
+            wheelRemainder += event.getAxisValue(MotionEvent.AXIS_VSCROLL) * WHEEL_ROWS
+            val rows = wheelRemainder.toInt()
+            wheelRemainder -= rows
+            if (rows != 0) scroll(pane, -rows, event.x, event.y)
             return true
         }
         return super.onGenericMotionEvent(event)

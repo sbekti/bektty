@@ -49,6 +49,9 @@ a Claude Code command.
   and forward an agent so git and ssh on it can use the device's keys. Each
   host chooses which keys to offer and when to ask.
 - With tmux and no session name, connecting lists the host's sessions.
+- When another tmux client keeps a window smaller than this screen, as iTerm2
+  does with the size of its tabs, a banner offers to take over: BekTTY
+  detaches the other clients and the window takes its size.
 - tmux and Eternal Terminal workspaces reopen when BekTTY restarts. Eternal
   Terminal shells resume where they were, and BekTTY asks each server to end a
   session left disconnected for longer than a set time, 24 hours by default.
@@ -75,7 +78,8 @@ links that wrap onto several lines or show a title still open. Elsewhere,
 
 ## Gestures
 
-- Drag to scroll. Dragging up at the newest line puts the touch keyboard away.
+- Drag to scroll, or swipe with two fingers on a touchpad. Dragging up at the
+  newest line puts the touch keyboard away.
 - Swipe sideways with two fingers to switch tabs: left for the next tab.
 - Double-tap to paste, and pinch to resize text.
 

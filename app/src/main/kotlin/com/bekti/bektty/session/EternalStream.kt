@@ -77,7 +77,9 @@ internal class EternalStream private constructor(
     private val socket: ParcelFileDescriptor,
     private val bridge: EternalBridge,
     private val exit: CompletableDeferred<Int>,
-    val session: EternalSession
+    val session: EternalSession,
+    /** True when this continues a session that was running, rather than starting one. */
+    val resumed: Boolean
 ) : TerminalStream {
     private val input = ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(socket.fileDescriptor))
     private val output = ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(socket.fileDescriptor))
@@ -171,7 +173,7 @@ internal class EternalStream private constructor(
                 bridge.reached.onAwait { null }
                 exit.onAwait { it }
             }
-            if (code == null) return EternalStream(app, bridge, exit, session)
+            if (code == null) return EternalStream(app, bridge, exit, session, resume)
             bestEffort { app.close() }
             if (code == EternalBridge.INVALID_SESSION) return null
             throw ConnectFailure(Reason.Unreachable)

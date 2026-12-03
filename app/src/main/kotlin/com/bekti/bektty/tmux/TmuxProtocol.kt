@@ -10,13 +10,15 @@ internal class ControlFraming(
     private val shell: (ByteArray) -> Unit,
     private val enter: () -> Unit,
     private val line: (ByteArray) -> Unit,
-    private val leave: () -> Unit
+    private val leave: () -> Unit,
+    /** True for a stream that is already in control mode, such as a resumed one. */
+    inControlMode: Boolean = false
 ) {
     private val open = "\u001bP1000p".toByteArray()
     private val close = byteArrayOf(27, 92)
     private val buffer = ByteArrayOutputStream()
     private var matched = 0
-    private var active = false
+    private var active = inControlMode
 
     fun receive(bytes: ByteArray) {
         for (byte in bytes) {

@@ -52,7 +52,10 @@ internal fun StartingUp(workspace: Workspace, status: Status) {
     }
 }
 
-/** A slim line under the top bar while reconnecting, or after reconnecting failed. */
+/**
+ * A slim line under the top bar while reconnecting, after reconnecting failed, or while another
+ * tmux client holds the window smaller than this screen.
+ */
 @Composable
 internal fun StatusBanner(workspace: Workspace, status: Status) {
     when (status) {
@@ -73,6 +76,21 @@ internal fun StatusBanner(workspace: Workspace, status: Status) {
             Box(Modifier.weight(1f)) { FailureText(status.failure, workspace.host.displayName, TextAlign.Start) }
             TextButton(onClick = workspace::disconnect) { Text(stringResource(R.string.close)) }
             TextButton(onClick = workspace::retry) { Text(stringResource(R.string.try_again)) }
+        }
+
+        Status.Connected -> workspace.limitedTo?.let { (columns, rows) ->
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(R.string.size_limited, columns, rows),
+                    color = TerminalForeground,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = workspace::takeOver) { Text(stringResource(R.string.take_over)) }
+            }
         }
 
         else -> Unit

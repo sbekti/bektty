@@ -11,11 +11,13 @@ class TmuxClientTest {
     private val sent = mutableListOf<String>()
     private var windows = emptyList<TmuxWindow>()
     private var sessionName: String? = null
+    private var limitedTo: Pair<Int, Int>? = null
     private val client = TmuxClient(
         CoroutineScope(Dispatchers.Unconfined),
-        { sent += it.decodeToString().trim() },
-        { windows = it },
-        { sessionName = it }
+        write = { sent += it.decodeToString().trim() },
+        onWindows = { windows = it },
+        onLimited = { columns, rows -> limitedTo = columns to rows },
+        onSession = { sessionName = it }
     )
     private var number = 0
 
@@ -41,11 +43,12 @@ class TmuxClientTest {
         reply() // The reply to the attach itself.
     }
 
-    /** Answers the commands sent after attaching: pause-after, the session id, and the size. */
-    private fun started() {
+    /** Answers the commands sent after attaching: pause-after, the session id, the size, and the window's size. */
+    private fun started(window: String = "100 30") {
         reply()
         reply("\$1 work 0")
         reply()
+        reply(window)
     }
 
     /** Attaches to one window with pane %3 of [geometry], and loads the pane. */
@@ -64,6 +67,42 @@ class TmuxClientTest {
         assertEquals("new-window", sent[0])
         assertTrue(sent.any { it == "refresh-client -C 100x30" })
         assertTrue(sent.last().startsWith("list-windows"))
+    }
+
+    @Test fun takesOverARunningClientAfterItsMarkerAndContinuesItsPanes() {
+        client.resize(100, 30)
+        client.resume()
+        val marker = sent.single().substringAfter("'").substringBefore("'")
+        // A reply and output meant for the previous app, then the marker.
+        reply("@1 1 %3 old 0")
+        line("%output %3 old")
+        assertEquals(1, sent.size)
+        reply(marker)
+        assertTrue(sent[1].startsWith("refresh-client -f pause-after"))
+        started()
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("history")
+        reply("0 1 0 0 0 0 0 0 0")
+        assertTrue(sent.contains("refresh-client -A '%3:continue'"))
+    }
+
+    @Test fun reportsAnotherClientHoldingTheWindowSmaller() {
+        attach()
+        started(window = "80 38")
+        assertEquals(80 to 38, limitedTo)
+        assertTrue(client.limited)
+    }
+
+    @Test fun takingOverDetachesTheOtherClientsAndClaimsTheSize() {
+        attach()
+        started(window = "80 38")
+        sent.clear()
+        client.takeOver()
+        assertEquals(
+            listOf("detach-client -a", "switch-client -E -t '\$1'", "refresh-client -C 100x30"),
+            sent.take(3)
+        )
+        assertTrue(sent[3].startsWith("display-message"))
     }
 
     @Test fun reportsTheSessionNameForReconnecting() {
@@ -144,7 +183,15 @@ class TmuxClientTest {
         oneWindow("80x24,0,0,3")
         sent.clear()
         client.sendKeys("%3", "a".toByteArray())
-        assertEquals(listOf("switch-client -E -t '\$1'", "refresh-client -C 100x30", "send-keys -H -t %3 61"), sent)
+        assertEquals(
+            listOf(
+                "switch-client -E -t '\$1'",
+                "refresh-client -C 100x30",
+                "display-message -p '#{window_width} #{window_height}'",
+                "send-keys -H -t %3 61"
+            ),
+            sent
+        )
         // Once is enough while tmux resizes.
         sent.clear()
         client.sendKeys("%3", "b".toByteArray())

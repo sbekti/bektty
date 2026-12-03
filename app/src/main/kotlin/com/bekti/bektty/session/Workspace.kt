@@ -84,6 +84,13 @@ abstract class Workspace internal constructor(
     /** Called when a program in a pane wants attention, with the pane's tab if it has one. */
     internal var onAlert: ((Workspace, Tab?, Alert) -> Unit)? = null
 
+    /** The columns and rows another tmux client holds the window to, while smaller than this screen. */
+    var limitedTo: Pair<Int, Int>? by mutableStateOf(null)
+        protected set
+
+    /** Detaches tmux's other clients, so the window takes this screen's size. */
+    open fun takeOver() = Unit
+
     /** True when work keeps running on the server after disconnecting, as tmux does. */
     abstract val keepsRunning: Boolean
 

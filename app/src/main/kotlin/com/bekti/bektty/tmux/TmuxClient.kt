@@ -27,8 +27,13 @@ internal class TmuxClient(
     private val scope: CoroutineScope,
     private val write: (ByteArray) -> Unit,
     private val onWindows: (List<TmuxWindow>) -> Unit,
+    private val onLimited: (columns: Int, rows: Int) -> Unit = { _, _ -> },
     private val onSession: (name: String) -> Unit = {}
 ) {
+    /** True while another client holds the window smaller than this one, as reported to [onLimited]. */
+    var limited = false
+        private set
+
     val panes = mutableMapOf<String, TerminalPane>()
     var windows = emptyList<TmuxWindow>()
         private set
@@ -42,6 +47,11 @@ internal class TmuxClient(
     private var session: String? = null
     private val paused = mutableSetOf<String>()
     private var claimedAt = 0L
+
+    // After taking over a running client: the reply that marks where this client's commands start,
+    // and whether its panes may have been paused while no one read them.
+    private var syncMarker: String? = null
+    private var resumed = false
 
     // Output that arrives while a pane's content is loading, applied after it.
     private val loading = mutableMapOf<String, ByteArrayOutputStream>()
@@ -59,9 +69,14 @@ internal class TmuxClient(
                 val lines = inReply.orEmpty()
                 reply = null
                 if (!ready) {
-                    // The first reply answers the command that attached this client.
-                    ready = true
-                    start()
+                    // The first reply answers the command that attached this client. A resumed client
+                    // attached long ago, so its first reply of ours is the one with the marker.
+                    val marker = syncMarker
+                    if (marker == null || marker in lines) {
+                        syncMarker = null
+                        ready = true
+                        start()
+                    }
                 } else {
                     waiting.removeFirstOrNull()?.done?.invoke(if (token == "%end") lines else null)
                 }
@@ -120,6 +135,18 @@ internal class TmuxClient(
 
     private fun ByteArray.indexOf(byte: Byte, from: Int): Int = (from until size).firstOrNull { this[it] == byte } ?: -1
 
+    /**
+     * Takes over a control-mode client that kept running in a resumed Eternal Terminal session, as
+     * after the app restarts. Replies and output meant for the previous app are skipped until tmux
+     * answers this marker.
+     */
+    fun resume() {
+        val marker = "bektty-sync-${System.nanoTime()}"
+        syncMarker = marker
+        resumed = true
+        write("display-message -p '$marker'\n".toByteArray())
+    }
+
     private fun start() {
         command("refresh-client -f pause-after=$PAUSE_AFTER_SECONDS")
         // The session's id, and its name, which a new session gets from tmux.
@@ -129,7 +156,32 @@ internal class TmuxClient(
             onSession(line.substringAfter(' '))
         }
         size?.let { (columns, rows) -> command("refresh-client -C ${columns}x$rows") }
+        checkLimit()
         refresh()
+    }
+
+    /**
+     * Asks tmux for the window's size, which this client has just claimed. When it is still smaller,
+     * another client limits it: one that set a size for this window, as iTerm2 does for its tabs.
+     */
+    private fun checkLimit() {
+        val (columns, rows) = size ?: return
+        command("display-message -p '#{window_width} #{window_height}'") { reply ->
+            val window = reply?.firstOrNull()?.split(' ')?.mapNotNull(String::toIntOrNull) ?: return@command
+            if (window.size != 2) return@command
+            limited = window[0] < columns || window[1] < rows
+            if (limited) onLimited(window[0], window[1])
+        }
+    }
+
+    /** Detaches every other client from the session, so the window takes this client's size. */
+    fun takeOver() {
+        command("detach-client -a")
+        claimedAt = 0
+        val (columns, rows) = size ?: return
+        session?.let { command("switch-client -E -t '$it'") }
+        command("refresh-client -C ${columns}x$rows")
+        checkLimit()
     }
 
     /** Sets the size of the area the panes share. tmux lays the panes out in it. */
@@ -155,6 +207,7 @@ internal class TmuxClient(
         claimedAt = now
         command("switch-client -E -t '$session'")
         command("refresh-client -C ${columns}x$rows")
+        checkLimit()
     }
 
     private fun resizePanes(layout: String) {
@@ -183,6 +236,9 @@ internal class TmuxClient(
             loading.keys.retainAll(leaves.keys)
             for ((id, leaf) in leaves) {
                 val existing = panes[id]
+                // tmux may have paused a resumed client's panes while no one read them. Continuing a
+                // pane that isn't paused does nothing.
+                if (existing == null && resumed) paused += id
                 if (existing == null) {
                     panes[id] = TerminalPane(id, leaf.rect.columns, leaf.rect.rows, { paste(id, it) }) {
                         sendKeys(id, it)
@@ -192,7 +248,10 @@ internal class TmuxClient(
                     existing.resize(leaf.rect.columns, leaf.rect.rows)
                 }
             }
+            resumed = false
             windows = parsed
+            val window = parsed.firstOrNull { it.active }?.tree?.rect
+            if (limited && window != null && size == window.columns to window.rows) limited = false
             onWindows(parsed)
         }
     }
