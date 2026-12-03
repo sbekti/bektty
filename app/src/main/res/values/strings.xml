@@ -127,7 +127,7 @@
     <string name="appearance">Appearance</string>
     <string name="appearance_summary">Theme, colors, font, and text size</string>
     <string name="terminal">Terminal</string>
-    <string name="terminal_summary">Clipboard, notifications, and bell</string>
+    <string name="terminal_summary">Clipboard, notifications, gestures, and bell</string>
     <string name="keyboard">Keyboard</string>
     <string name="keyboard_summary">Extra keys, custom keys, and tmux</string>
     <string name="app_theme">App theme</string>
@@ -139,6 +139,18 @@
     <string name="font">Font</string>
     <string name="font_jetbrains_mono">JetBrains Mono Nerd Font</string>
     <string name="font_system">System monospace</string>
+    <string name="cursor">Cursor</string>
+    <string name="cursor_block">Block</string>
+    <string name="cursor_bar">Bar</string>
+    <string name="cursor_underline">Underline</string>
+    <string name="cursor_blink">Blink</string>
+    <string name="gestures">Gestures</string>
+    <string name="gesture_swipe_tabs">Swipe with two fingers to switch tabs</string>
+    <string name="gesture_swipe_tabs_summary">Left for the next tab, right for the previous one.</string>
+    <string name="gesture_double_tap">Double-tap to paste</string>
+    <string name="gesture_pinch">Pinch to resize text</string>
+    <string name="gesture_hide_keyboard">Scroll past the bottom to hide the keyboard</string>
+    <string name="gesture_hide_keyboard_summary">Drag up at the newest line to put the touch keyboard away.</string>
     <string name="text_size">Text size</string>
     <string name="text_size_value">%1$d sp</string>
     <string name="dim_inactive">Dim inactive panes</string>

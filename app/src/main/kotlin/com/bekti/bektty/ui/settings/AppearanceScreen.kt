@@ -100,6 +100,23 @@ fun AppearanceScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
             }
         }
 
+        SectionTitle(stringResource(R.string.cursor))
+        val styles = Settings.CursorStyle.entries
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            styles.forEachIndexed { index, style ->
+                SegmentedButton(
+                    selected = settings.cursorStyle == style,
+                    onClick = { access.update { it.copy(cursorStyle = style) } },
+                    shape = SegmentedButtonDefaults.itemShape(index, styles.size)
+                ) {
+                    Text(stringResource(style.label()))
+                }
+            }
+        }
+        SwitchRow(stringResource(R.string.cursor_blink), null, settings.cursorBlink) { on ->
+            access.update { it.copy(cursorBlink = on) }
+        }
+
         SectionTitle(stringResource(R.string.text_size))
         // Moving the slider previews the size, and letting go saves it.
         var size by remember(settings.fontSize) { mutableFloatStateOf(settings.fontSize.toFloat()) }
@@ -205,6 +222,12 @@ private fun Settings.AppTheme.label(): Int = when (this) {
     Settings.AppTheme.System -> R.string.theme_system
     Settings.AppTheme.Light -> R.string.theme_light
     Settings.AppTheme.Dark -> R.string.theme_dark
+}
+
+private fun Settings.CursorStyle.label(): Int = when (this) {
+    Settings.CursorStyle.Block -> R.string.cursor_block
+    Settings.CursorStyle.Bar -> R.string.cursor_bar
+    Settings.CursorStyle.Underline -> R.string.cursor_underline
 }
 
 private fun Settings.TerminalFont.label(): Int = when (this) {

@@ -1,5 +1,6 @@
 package com.bekti.bektty.terminal
 
+import com.termux.terminal.TerminalEmulator
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -46,6 +47,18 @@ class TerminalPaneTest {
         pane.focus(false)
         pane.focus(true)
         assertEquals(listOf("\u001b[O", "\u001b[I"), sent)
+    }
+
+    @Test fun programsCanChangeTheCursorAndReturnToTheUsersStyle() {
+        pane.applyCursorStyle(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR)
+        assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
+        pane.receive("\u001b[2 q".toByteArray())
+        assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK, pane.emulator.cursorStyle)
+        pane.receive("\u001b[0 q".toByteArray())
+        assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
+        // tmux reloads start a new emulator, which keeps the user's style.
+        pane.reset(20, 3)
+        assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
     }
 
     @Test fun typingReturnsToTheLiveScreen() {

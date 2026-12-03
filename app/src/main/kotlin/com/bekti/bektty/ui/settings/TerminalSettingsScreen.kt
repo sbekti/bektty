@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.bekti.bektty.R
 
-/** How terminals handle the clipboard, notifications, and the bell. */
+/** How terminals handle the clipboard, notifications, gestures, and the bell. */
 @Composable
 fun TerminalSettingsScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
     val settings = access.settings
@@ -32,6 +32,26 @@ fun TerminalSettingsScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
             stringResource(R.string.notify_programs_summary),
             settings.notifications
         ) { on -> access.update { it.copy(notifications = on) } }
+
+        SectionTitle(stringResource(R.string.gestures))
+        SwitchRow(
+            stringResource(R.string.gesture_swipe_tabs),
+            stringResource(R.string.gesture_swipe_tabs_summary),
+            settings.swipeTabs
+        ) { on ->
+            access.update { it.copy(swipeTabs = on) }
+        }
+        SwitchRow(stringResource(R.string.gesture_double_tap), null, settings.doubleTapPaste) { on ->
+            access.update { it.copy(doubleTapPaste = on) }
+        }
+        SwitchRow(stringResource(R.string.gesture_pinch), null, settings.pinchToZoom) { on ->
+            access.update { it.copy(pinchToZoom = on) }
+        }
+        SwitchRow(
+            stringResource(R.string.gesture_hide_keyboard),
+            stringResource(R.string.gesture_hide_keyboard_summary),
+            settings.scrollHidesKeyboard
+        ) { on -> access.update { it.copy(scrollHidesKeyboard = on) } }
 
         SectionTitle(stringResource(R.string.bell))
         SwitchRow(

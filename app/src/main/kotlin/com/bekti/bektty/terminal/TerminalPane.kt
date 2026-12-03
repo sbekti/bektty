@@ -47,6 +47,10 @@ class TerminalPane(
     var scheme: TerminalScheme = TerminalScheme.DEFAULT
         private set
 
+    /** The user's cursor style, one of TerminalEmulator's TERMINAL_CURSOR_STYLE values. Programs may change it. */
+    var cursorStyle = TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE
+        private set
+
     /** Called after the grid size changes, to tell the server. */
     var onResize: ((columns: Int, rows: Int) -> Unit)? = null
 
@@ -83,6 +87,7 @@ class TerminalPane(
     private fun newEmulator(columns: Int, rows: Int) =
         TerminalEmulator(output, columns, rows, CELL_WIDTH_PX, CELL_HEIGHT_PX, HISTORY_ROWS, null).apply {
             mColors.setTheme(scheme.ansi, scheme.foreground, scheme.background, scheme.cursor)
+            setDefaultCursorStyle(this@TerminalPane.cursorStyle)
         }
 
     val history: Int get() = emulator.screen.activeTranscriptRows
@@ -141,6 +146,13 @@ class TerminalPane(
 
     /** Tells the program whether the user is looking at this pane, if it asked to know. */
     fun focus(focused: Boolean) = emulator.sendFocusEvent(focused)
+
+    fun applyCursorStyle(style: Int) {
+        if (style == cursorStyle) return
+        cursorStyle = style
+        emulator.setDefaultCursorStyle(style)
+        onChange?.invoke()
+    }
 
     fun applyScheme(scheme: TerminalScheme) {
         if (scheme === this.scheme) return

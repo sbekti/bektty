@@ -68,6 +68,7 @@ import com.bekti.bektty.terminal.TerminalView
 import com.bekti.bektty.terminal.neighbor
 import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
+import com.termux.terminal.TerminalEmulator
 import kotlinx.coroutines.launch
 
 /** A confirmation for an action that stops programs. */
@@ -387,6 +388,21 @@ private fun TerminalArea(
             view.dim = settings.dimInactive
             view.copyOnSelect = settings.copyOnSelect
             view.vibrateOnBell = settings.vibrateOnBell
+            view.cursorStyle = when (settings.cursorStyle) {
+                Settings.CursorStyle.Block -> TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK
+                Settings.CursorStyle.Bar -> TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR
+                Settings.CursorStyle.Underline -> TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE
+            }
+            view.cursorBlink = settings.cursorBlink
+            view.swipeTabs = settings.swipeTabs
+            view.doubleTapPaste = settings.doubleTapPaste
+            view.pinchToZoom = settings.pinchToZoom
+            view.scrollHidesKeyboard = settings.scrollHidesKeyboard
+            view.onSwipeTab = { next ->
+                val tabs = workspace.tabs
+                val index = tabs.indexOf(workspace.selected)
+                if (tabs.size > 1) workspace.select(tabs[(index + if (next) 1 else tabs.size - 1) % tabs.size])
+            }
             view.onShortcut = onShortcut
             view.onPaste = onPaste
             view.onCopy = onCopy

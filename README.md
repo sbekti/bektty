@@ -54,6 +54,14 @@ a Claude Code command.
   session left disconnected for longer than a set time, 24 hours by default.
   Both are set by the client, so servers need no changes.
 
+## Gestures
+
+- Drag to scroll. Dragging up at the newest line puts the touch keyboard away.
+- Swipe sideways with two fingers to switch tabs: left for the next tab.
+- Double-tap to paste, and pinch to resize text.
+
+Each gesture has a switch under Settings, Terminal, Gestures.
+
 ## Notifications from agents
 
 When a terminal isn't on screen, BekTTY turns notifications that programs send

@@ -109,6 +109,30 @@ class TerminalView(context: Context) : View(context) {
     /** Vibrates when a program on screen rings the bell. */
     var vibrateOnBell = true
 
+    /** The user's cursor style, one of TerminalEmulator's TERMINAL_CURSOR_STYLE values. */
+    var cursorStyle = TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** Blinks the focused pane's cursor. */
+    var cursorBlink = false
+        set(value) {
+            if (value == field) return
+            field = value
+            restartBlink()
+        }
+
+    /** Called when two fingers swipe sideways: true for the next tab, false for the previous one. */
+    var onSwipeTab: (next: Boolean) -> Unit = {}
+
+    // Gestures the user can turn off.
+    var swipeTabs = true
+    var doubleTapPaste = true
+    var pinchToZoom = true
+    var scrollHidesKeyboard = true
+
     private var tree: SplitTree? = null
     private var panes: Map<String, TerminalPane> = emptyMap()
     private var focusedId = ""
@@ -194,14 +218,24 @@ class TerminalView(context: Context) : View(context) {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             }
 
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!doubleTapPaste) return false
+                onPaste()
+                return true
+            }
+
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-                if (pinch.isInProgress) return true
+                // Two fingers pinch or switch tabs rather than scroll.
+                if (pinch.isInProgress || e2.pointerCount > 1) return true
                 val pane = panes[scrollPane ?: return false] ?: return false
                 scrollRemainder += distanceY / cellHeight
                 val rows = scrollRemainder.toInt()
                 scrollRemainder -= rows
                 // Dragging down shows older lines, like dragging a page.
-                if (rows != 0) scroll(pane, rows, e2.x, e2.y)
+                if (rows != 0) {
+                    if (rows > 0 && scrollHidesKeyboard && pane.atNewestLine()) hideKeyboard()
+                    scroll(pane, rows, e2.x, e2.y)
+                }
                 return true
             }
         }
@@ -280,6 +314,7 @@ class TerminalView(context: Context) : View(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         panes.values.forEach(::watch)
+        restartBlink()
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -288,6 +323,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(blink)
         focused?.focus(false)
         panes.values.forEach(::release)
         toolbar?.finish()
@@ -329,6 +365,9 @@ class TerminalView(context: Context) : View(context) {
         for (leaf in leaves) {
             val pane = panes[leaf.id] ?: continue
             pane.applyScheme(scheme)
+            pane.applyCursorStyle(cursorStyle)
+            // Only the focused pane's cursor blinks.
+            pane.emulator.setCursorBlinkingEnabled(cursorBlink && leaf.id == focusedId)
             val rect = leaf.rect
             val width = rect.columns * cellWidth
             val height = (rect.rows * cellHeight).toFloat()
@@ -483,7 +522,8 @@ class TerminalView(context: Context) : View(context) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return onMouse(event)
-        pinch.onTouchEvent(event)
+        if (pinchToZoom) pinch.onTouchEvent(event)
+        if (swipeTabs) swipe(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             drag = handleAt(event.x, event.y) ?: dividerAt(event.x, event.y, DIVIDER_REACH_DP * density)
             if (drag != null) {
@@ -691,6 +731,15 @@ class TerminalView(context: Context) : View(context) {
         }
     }
 
+    /** At the newest line of a plain screen, where dragging up has nothing more to show. */
+    private fun TerminalPane.atNewestLine() =
+        scrollback == 0 && !emulator.isMouseTrackingActive && !emulator.isAlternateBufferActive
+
+    /** Puts the touch keyboard away, to see more of the screen. */
+    private fun hideKeyboard() {
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+    }
+
     override fun performClick(): Boolean {
         super.performClick()
         return true
@@ -809,8 +858,59 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection = input.connect(this, outAttrs)
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        onShortcut(event) || input.keyDown(keyCode, event) || super.onKeyDown(keyCode, event)
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // The cursor shows while typing, then blinks again.
+        restartBlink()
+        return onShortcut(event) || input.keyDown(keyCode, event) || super.onKeyDown(keyCode, event)
+    }
+
+    private var blinkOn = true
+    private val blink = object : Runnable {
+        override fun run() {
+            blinkOn = !blinkOn
+            focused?.emulator?.setCursorBlinkState(blinkOn)
+            invalidate()
+            postDelayed(this, BLINK_MS)
+        }
+    }
+
+    private fun restartBlink() {
+        removeCallbacks(blink)
+        blinkOn = true
+        focused?.emulator?.setCursorBlinkState(true)
+        if (cursorBlink && isAttachedToWindow) postDelayed(blink, BLINK_MS)
+        invalidate()
+    }
+
+    // Where two fingers started, and whether this gesture already switched tabs.
+    private var swipeStart = 0f
+    private var swipeSpan = 0f
+    private var swiped = false
+
+    /** Switches tabs when two fingers move sideways together, without pinching. */
+    private fun swipe(event: MotionEvent) {
+        if (event.pointerCount != 2) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) swiped = false
+            return
+        }
+        val x = (event.getX(0) + event.getX(1)) / 2
+        val span = abs(event.getX(0) - event.getX(1)) + abs(event.getY(0) - event.getY(1))
+        when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                swipeStart = x
+                swipeSpan = span
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val dx = x - swipeStart
+                if (!swiped && abs(dx) > SWIPE_DP * density && abs(span - swipeSpan) < abs(dx) / 2) {
+                    swiped = true
+                    // Swiping left brings the next tab, as pages turn.
+                    onSwipeTab(dx < 0)
+                }
+            }
+        }
+    }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
@@ -840,6 +940,8 @@ class TerminalView(context: Context) : View(context) {
         private const val HANDLE_REACH_DP = 28
         private const val MIN_PANE = 2
         private const val PINCH_STEP = 1.1f
+        private const val BLINK_MS = 500L
+        private const val SWIPE_DP = 80
         private const val NO_SELECTION = Int.MIN_VALUE
         private const val WHEEL_ROWS = 3
         private const val COPY = 1
