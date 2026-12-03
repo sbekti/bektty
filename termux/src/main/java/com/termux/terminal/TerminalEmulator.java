@@ -1,4 +1,4 @@
-// Modified for BekTTY: adds getPrimaryBuffer().
+// Modified for BekTTY: adds getPrimaryBuffer(), and ignores the screen title string (ESC k title ST).
 package com.termux.terminal;
 
 import android.util.Base64;
@@ -2097,6 +2097,7 @@ public final class TerminalEmulator {
             case '>': // DECKPNM
                 setDecsetinternalBit(DECSET_BIT_APPLICATION_KEYPAD, false);
                 break;
+            case 'k': // Screen's title string, ESC k title ST, sent inside tmux. Ignored like APC.
             case '_': // APC - Application Program Command.
                 clearTerminalControlArgs();
                 continueSequence(ESC_APC);

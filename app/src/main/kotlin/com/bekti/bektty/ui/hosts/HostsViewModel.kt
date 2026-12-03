@@ -6,26 +6,35 @@ import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.KeyImport
 import com.bekti.bektty.data.SshKey
 import com.bekti.bektty.data.Vault
+import com.bekti.bektty.session.Sessions
+import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.ui.keys.KeyActions
 import java.util.UUID
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class HostsState(
     val hosts: List<Host> = emptyList(),
     val keys: List<SshKey> = emptyList(),
+    /** Open workspaces by host id. */
+    val open: Map<String, Workspace> = emptyMap(),
     val loaded: Boolean = false
 )
 
-class HostsViewModel(private val vault: Vault) :
+class HostsViewModel(private val vault: Vault, private val sessions: Sessions) :
     ViewModel(),
     KeyActions {
-    val state: StateFlow<HostsState> = vault.data
-        .map { data -> HostsState(data.hosts.sortedBy { it.displayName.lowercase() }, data.keys, loaded = true) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), HostsState())
+    val state: StateFlow<HostsState> = combine(vault.data, sessions.workspaces) { data, workspaces ->
+        HostsState(
+            hosts = data.hosts.sortedBy { it.displayName.lowercase() },
+            keys = data.keys,
+            open = workspaces.associateBy { it.host.id },
+            loaded = true
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), HostsState())
 
     suspend fun password(hostId: String): String = vault.password(hostId).orEmpty()
 
@@ -34,6 +43,7 @@ class HostsViewModel(private val vault: Vault) :
     }
 
     fun delete(host: Host) {
+        sessions.disconnect(host.id)
         viewModelScope.launch { vault.deleteHost(host.id) }
     }
 

@@ -1,0 +1,268 @@
+package com.bekti.bektty.tmux
+
+import com.bekti.bektty.terminal.SplitTree
+import com.bekti.bektty.terminal.TerminalPane
+import com.bekti.bektty.terminal.leaves
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** A tmux window: one tab. [activePane] is the pane tmux has selected in it. */
+data class TmuxWindow(
+    val id: String,
+    val name: String,
+    val tree: SplitTree,
+    val activePane: String,
+    val active: Boolean
+)
+
+/**
+ * Drives a tmux control-mode client (`tmux -CC`). Reads its notifications line by line from [accept],
+ * keeps a [TerminalPane] for each tmux pane, and reports windows through [onWindows].
+ * Commands are written to [write] as they come and answered in order.
+ */
+internal class TmuxClient(
+    private val scope: CoroutineScope,
+    private val write: (ByteArray) -> Unit,
+    private val onWindows: (List<TmuxWindow>) -> Unit
+) {
+    val panes = mutableMapOf<String, TerminalPane>()
+    var windows = emptyList<TmuxWindow>()
+        private set
+
+    private var ready = false
+    private val queued = ArrayDeque<Command>()
+    private val waiting = ArrayDeque<Command>()
+    private var reply: MutableList<String>? = null
+    private var refresh: Job? = null
+    private var size: Pair<Int, Int>? = null
+
+    // Output that arrives while a pane's content is loading, applied after it.
+    private val loading = mutableMapOf<String, ByteArrayOutputStream>()
+
+    private class Command(val text: String, val done: (List<String>?) -> Unit)
+
+    fun accept(line: ByteArray) {
+        val text = line.decodeToString()
+        val token = text.substringBefore(' ')
+        val inReply = reply
+        when {
+            token == "%begin" -> reply = mutableListOf()
+
+            token == "%end" || token == "%error" -> {
+                val lines = inReply.orEmpty()
+                reply = null
+                if (!ready) {
+                    // The first reply answers the command that attached this client.
+                    ready = true
+                    start()
+                } else {
+                    waiting.removeFirstOrNull()?.done?.invoke(if (token == "%end") lines else null)
+                }
+            }
+
+            inReply != null -> {
+                check(inReply.size < MAX_REPLY_LINES) { "A tmux reply was too long" }
+                inReply += text
+            }
+
+            token == "%output" -> output(line, text.substringAfter(' ').substringBefore(' '), skipFields = 2)
+
+            token == "%extended-output" -> {
+                // %extended-output %id age ... : data
+                val marker = text.indexOf(" : ")
+                if (marker > 0) output(line, text.substringAfter(' ').substringBefore(' '), start = marker + 3)
+            }
+
+            token == "%pause" -> text.substringAfter(' ').takeIf { it in panes }?.let { id ->
+                load(id) { command("refresh-client -A '$id:continue'") }
+            }
+
+            token in LAYOUT_EVENTS -> queueRefresh()
+        }
+    }
+
+    private fun output(line: ByteArray, id: String, skipFields: Int = 0, start: Int = -1) {
+        var offset = start
+        if (skipFields > 0) {
+            offset = 0
+            repeat(skipFields) { offset = line.indexOf(SPACE, offset) + 1 }
+        }
+        if (offset <= 0) return
+        val bytes = decodeTmuxOutput(line, offset)
+        val pending = loading[id]
+        if (pending != null) {
+            check(pending.size() + bytes.size <= MAX_LOADING_BYTES) { "Too much tmux output while loading a pane" }
+            pending.write(bytes)
+        } else {
+            panes[id]?.receive(bytes)
+        }
+    }
+
+    private fun ByteArray.indexOf(byte: Byte, from: Int): Int = (from until size).firstOrNull { this[it] == byte } ?: -1
+
+    private fun start() {
+        command("refresh-client -f pause-after=$PAUSE_AFTER_SECONDS")
+        size?.let { (columns, rows) -> command("refresh-client -C ${columns}x$rows") }
+        refresh()
+    }
+
+    /** Sets the size of the area the panes share. tmux lays the panes out in it. */
+    fun resize(columns: Int, rows: Int) {
+        if (size == columns to rows) return
+        size = columns to rows
+        if (ready) command("refresh-client -C ${columns}x$rows")
+    }
+
+    private fun queueRefresh() {
+        if (refresh?.isActive == true) return
+        refresh = scope.launch {
+            // Layout events come in bursts. One refresh covers them.
+            delay(REFRESH_DELAY_MS)
+            refresh()
+        }
+    }
+
+    private fun refresh() {
+        command(
+            "list-windows -F '#{window_id} #{window_active} #{pane_id} #{window_visible_layout} #{window_name}'"
+        ) { lines ->
+            if (lines == null) return@command
+            val parsed = lines.mapNotNull(::parseWindow)
+            val leaves = parsed.flatMap { it.tree.leaves() }.associateBy { it.id }
+            panes.keys.retainAll(leaves.keys)
+            loading.keys.retainAll(leaves.keys)
+            for ((id, leaf) in leaves) {
+                val existing = panes[id]
+                if (existing == null) {
+                    panes[id] = TerminalPane(id, leaf.rect.columns, leaf.rect.rows) { sendKeys(id, it) }
+                    load(id)
+                } else {
+                    existing.resize(leaf.rect.columns, leaf.rect.rows)
+                }
+            }
+            windows = parsed
+            onWindows(parsed)
+        }
+    }
+
+    private fun parseWindow(line: String): TmuxWindow? {
+        val fields = line.split(' ', limit = 5)
+        if (fields.size < 4 || !fields[0].matches(WINDOW_ID)) return null
+        val tree = runCatching { parseTmuxLayout(fields[3]) }.getOrNull() ?: return null
+        val name = fields.getOrElse(4) { "" }.filterNot(Char::isISOControl).take(MAX_NAME)
+        return TmuxWindow(fields[0], name, tree, fields[2], fields[1] == "1")
+    }
+
+    /**
+     * Loads pane [id]'s screen and history into its emulator, then its terminal modes,
+     * holding back live output until both are in.
+     */
+    private fun load(id: String, after: () -> Unit = {}) {
+        if (id in loading) return
+        loading[id] = ByteArrayOutputStream()
+        command("capture-pane -p -e -J -S -$HISTORY_LINES -t $id") { primary ->
+            command("display-message -p -t $id '$PANE_STATE'") { state ->
+                val fields = state?.firstOrNull()?.split(' ').orEmpty()
+                if (fields.getOrNull(STATE_ALTERNATE) == "1") {
+                    command("capture-pane -a -p -e -q -J -t $id") { alternate ->
+                        show(id, primary, alternate, fields)
+                        after()
+                    }
+                } else {
+                    show(id, primary, null, fields)
+                    after()
+                }
+            }
+        }
+    }
+
+    private fun show(id: String, primary: List<String>?, alternate: List<String>?, state: List<String>) {
+        val pane = panes[id] ?: return
+        val columns = pane.emulator.mColumns
+        val rows = pane.emulator.mRows
+        pane.reset(columns, rows)
+        val screen = StringBuilder("\u001b[?7h")
+        screen.append(primary.orEmpty().joinToString("\r\n"))
+        if (alternate != null) {
+            screen.append("\u001b[?1049h\u001b[H")
+            screen.append(alternate.takeLast(rows).joinToString("\r\n"))
+        }
+        screen.append("\u001b[0m")
+        val x = state.getOrNull(STATE_CURSOR_X)?.toIntOrNull() ?: 0
+        val y = state.getOrNull(STATE_CURSOR_Y)?.toIntOrNull() ?: 0
+        screen.append("\u001b[${y + 1};${x + 1}H")
+        MODES.forEachIndexed { index, mode ->
+            if (state.getOrNull(STATE_MODES + index) == "1") screen.append(mode)
+        }
+        pane.receive(screen.toString().toByteArray())
+        loading.remove(id)?.toByteArray()?.let { if (it.isNotEmpty()) pane.receive(it) }
+    }
+
+    fun sendKeys(id: String, bytes: ByteArray) {
+        for (chunk in bytes.asIterable().chunked(KEYS_PER_COMMAND)) {
+            command("send-keys -H -t $id " + chunk.joinToString(" ") { "%02x".format(it.toInt() and BYTE_MASK) })
+        }
+    }
+
+    fun newWindow() = command("new-window")
+
+    fun selectWindow(id: String) = command("select-window -t $id")
+
+    fun killWindow(id: String) = command("kill-window -t $id")
+
+    fun split(paneId: String, horizontal: Boolean) =
+        command("split-window ${if (horizontal) "-h" else "-v"} -t $paneId")
+
+    fun selectPane(id: String) = command("select-pane -t $id")
+
+    fun killPane(id: String) = command("kill-pane -t $id")
+
+    fun detach() = command("detach-client")
+
+    private fun command(text: String, done: (List<String>?) -> Unit = {}) {
+        val command = Command(text, done)
+        if (!ready) {
+            queued += command
+            return
+        }
+        while (queued.isNotEmpty()) send(queued.removeFirst())
+        send(command)
+    }
+
+    private fun send(command: Command) {
+        check(waiting.size < MAX_WAITING) { "tmux stopped answering" }
+        waiting += command
+        write((command.text + "\n").toByteArray())
+    }
+
+    private companion object {
+        const val SPACE: Byte = 32
+        const val BYTE_MASK = 0xFF
+        const val KEYS_PER_COMMAND = 128
+        const val HISTORY_LINES = 5_000
+        const val MAX_REPLY_LINES = HISTORY_LINES * 2
+        const val MAX_LOADING_BYTES = 4 * 1024 * 1024
+        const val MAX_WAITING = 4_096
+        const val MAX_NAME = 100
+        const val PAUSE_AFTER_SECONDS = 10
+        const val REFRESH_DELAY_MS = 50L
+        val WINDOW_ID = Regex("@[0-9]+")
+        val LAYOUT_EVENTS = setOf(
+            "%layout-change", "%window-add", "%window-close", "%window-renamed", "%unlinked-window-add",
+            "%unlinked-window-close", "%window-pane-changed", "%session-window-changed", "%session-changed"
+        )
+
+        // Cursor position, alternate screen, then the terminal modes in MODES order. Pastes go through
+        // tmux, which knows itself whether the program wants bracketed paste.
+        const val PANE_STATE = "#{cursor_x} #{cursor_y} #{alternate_on} #{mouse_standard_flag} #{mouse_button_flag} " +
+            "#{mouse_any_flag} #{mouse_sgr_flag} #{keypad_cursor_flag} #{keypad_flag}"
+        const val STATE_CURSOR_X = 0
+        const val STATE_CURSOR_Y = 1
+        const val STATE_ALTERNATE = 2
+        const val STATE_MODES = 3
+        val MODES = listOf("\u001b[?1000h", "\u001b[?1002h", "\u001b[?1003h", "\u001b[?1006h", "\u001b[?1h", "\u001b=")
+    }
+}

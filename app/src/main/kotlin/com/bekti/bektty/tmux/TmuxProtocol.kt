@@ -1,5 +1,7 @@
 package com.bekti.bektty.tmux
 
+import com.bekti.bektty.terminal.CellRect
+import com.bekti.bektty.terminal.SplitTree
 import java.io.ByteArrayOutputStream
 
 /** Switches a PTY between ordinary terminal bytes and the framed tmux -CC stream. */
@@ -79,21 +81,6 @@ internal fun decodeTmuxOutput(bytes: ByteArray, offset: Int): ByteArray {
         }
     }
     return result.toByteArray()
-}
-
-internal enum class Direction { Left, Right, Up, Down }
-
-internal data class CellRect(val columns: Int, val rows: Int, val x: Int, val y: Int)
-internal sealed interface SplitTree {
-    val rect: CellRect
-
-    data class Leaf(override val rect: CellRect, val id: String) : SplitTree
-    data class Group(override val rect: CellRect, val horizontal: Boolean, val children: List<SplitTree>) : SplitTree
-}
-
-internal fun SplitTree.leaves(): List<SplitTree.Leaf> = when (this) {
-    is SplitTree.Leaf -> listOf(this)
-    is SplitTree.Group -> children.flatMap { it.leaves() }
 }
 
 internal fun parseTmuxLayout(value: String): SplitTree {

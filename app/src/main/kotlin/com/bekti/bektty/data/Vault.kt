@@ -60,6 +60,12 @@ class Vault(context: Context) {
         secrets.get(passwordName(hostId))?.decodeToString()
     }
 
+    /** Saves the password typed when connecting, if the host still exists. */
+    suspend fun savePassword(hostId: String, password: String) {
+        if (host(hostId) == null) return
+        withContext(Dispatchers.IO) { secrets.put(passwordName(hostId), password.toByteArray()) }
+    }
+
     suspend fun host(id: String): Host? = data.first().hosts.firstOrNull { it.id == id }
 
     suspend fun generateKey(name: String): SshKey = addKey(
@@ -120,6 +126,19 @@ class Vault(context: Context) {
 
     suspend fun privateKey(id: String): String? = withContext(Dispatchers.IO) {
         secrets.get(privateKeyName(id))?.decodeToString()
+    }
+
+    suspend fun knownHost(address: String, port: Int): KnownHost? =
+        data.first().knownHosts.firstOrNull { it.address.equals(address, ignoreCase = true) && it.port == port }
+
+    /** Trusts [host], replacing any key saved for the same address and port. */
+    suspend fun trustHost(host: KnownHost) {
+        store.updateData { data ->
+            data.copy(
+                knownHosts =
+                    data.knownHosts.filterNot { it.endpoint.equals(host.endpoint, ignoreCase = true) } + host
+            )
+        }
     }
 
     suspend fun forgetKnownHost(host: KnownHost) {

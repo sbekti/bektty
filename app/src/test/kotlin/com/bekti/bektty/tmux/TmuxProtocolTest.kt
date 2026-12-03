@@ -1,5 +1,8 @@
 package com.bekti.bektty.tmux
 
+import com.bekti.bektty.terminal.CellRect
+import com.bekti.bektty.terminal.SplitTree
+import com.bekti.bektty.terminal.leaves
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows

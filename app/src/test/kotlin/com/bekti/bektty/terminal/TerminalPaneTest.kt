@@ -1,0 +1,32 @@
+package com.bekti.bektty.terminal
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class TerminalPaneTest {
+    private val sent = mutableListOf<String>()
+    private val pane = TerminalPane("p", columns = 20, rows = 3) { sent += it.decodeToString() }
+
+    private fun row(index: Int) = pane.emulator.screen.getSelectedText(0, index, 19, index).trimEnd()
+
+    @Test fun ignoresTheScreenTitleStringThatShellsSendInsideTmux() {
+        pane.receive("\u001bkseq\u001b\\1\r\n".toByteArray())
+        assertEquals("1", row(0))
+    }
+
+    @Test fun keepsTheSameLinesInViewWhileScrolledBack() {
+        pane.receive("a\r\nb\r\nc\r\nd\r\ne".toByteArray())
+        pane.scrollBy(1)
+        assertEquals("b", row(-pane.scrollback))
+        pane.receive("\r\nf".toByteArray())
+        assertEquals("b", row(-pane.scrollback))
+    }
+
+    @Test fun typingReturnsToTheLiveScreen() {
+        pane.receive("a\r\nb\r\nc\r\nd".toByteArray())
+        pane.scrollBy(1)
+        pane.type("x")
+        assertEquals(0, pane.scrollback)
+        assertEquals(listOf("x"), sent)
+    }
+}

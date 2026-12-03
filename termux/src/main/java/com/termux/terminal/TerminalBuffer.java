@@ -1,3 +1,5 @@
+// Modified for BekTTY: times bitmap cleanup with System.nanoTime() instead of android.os.SystemClock,
+// so the emulator runs in plain JVM tests.
 package com.termux.terminal;
 
 import java.util.Arrays;
@@ -8,7 +10,6 @@ import java.util.HashMap;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 
-import android.os.SystemClock;
 
 /**
  * A circular buffer of {@link TerminalRow}:s which keeps notes about what is visible on a logical screen and the scroll
@@ -92,7 +93,7 @@ public final class TerminalBuffer {
 
         blockSet(0, 0, columns, screenRows, ' ', TextStyle.NORMAL);
         mTerminalBitmaps = new HashMap<>();
-        mTerminalBitmapsLastGC = SystemClock.uptimeMillis();
+        mTerminalBitmapsLastGC = uptimeMillis();
     }
 
 
@@ -737,8 +738,13 @@ public final class TerminalBuffer {
         }
     }
 
+    /** Milliseconds from a monotonic clock, like SystemClock.uptimeMillis(). */
+    private static long uptimeMillis() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
     public synchronized void doTerminalBitmapsGC(int timeDelta) {
-        if (mTerminalBitmaps.isEmpty() || mTerminalBitmapsLastGC + timeDelta > SystemClock.uptimeMillis()) {
+        if (mTerminalBitmaps.isEmpty() || mTerminalBitmapsLastGC + timeDelta > uptimeMillis()) {
             return;
         }
 
@@ -763,7 +769,7 @@ public final class TerminalBuffer {
             }
         }
 
-        mTerminalBitmapsLastGC = SystemClock.uptimeMillis();
+        mTerminalBitmapsLastGC = uptimeMillis();
     }
 
 }

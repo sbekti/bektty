@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher's prompt mark, "&gt;_", cropped for the status bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <group
+        android:translateX="-30.5"
+        android:translateY="-29">
+        <path
+            android:pathData="M38,40 L51,53 L38,66"
+            android:strokeColor="@android:color/white"
+            android:strokeWidth="6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M57,66 L71,66"
+            android:strokeColor="@android:color/white"
+            android:strokeWidth="6"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

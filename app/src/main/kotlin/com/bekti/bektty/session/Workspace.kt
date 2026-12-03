@@ -1,0 +1,248 @@
+package com.bekti.bektty.session
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.bekti.bektty.data.Host
+import com.bekti.bektty.data.Vault
+import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.terminal.CellRect
+import com.bekti.bektty.terminal.SplitTree
+import com.bekti.bektty.terminal.TerminalPane
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** A tab: terminal panes laid out in a grid of character cells. */
+class Tab internal constructor(val id: String) {
+    var tree: SplitTree by mutableStateOf(SplitTree.Leaf(CellRect(1, 1, 0, 0), ""))
+        internal set
+    var panes: Map<String, TerminalPane> by mutableStateOf(emptyMap())
+        internal set
+    var focusedId by mutableStateOf("")
+        internal set
+
+    /** The tmux window name. Plain tabs take the title of their focused pane. */
+    var name: String? by mutableStateOf(null)
+        internal set
+
+    val focused: TerminalPane? get() = panes[focusedId]
+    val title: String? get() = name ?: focused?.title
+}
+
+sealed interface Status {
+    data object Connecting : Status
+
+    data object Connected : Status
+
+    /** The connection dropped and BekTTY is trying again. */
+    data object Reconnecting : Status
+
+    data class Failed(val failure: ConnectFailure) : Status
+}
+
+/**
+ * Everything open on one host: its tabs and panes, and the connection behind them.
+ * Lives in [Sessions], so it outlives the terminal screen. Runs on the main thread.
+ */
+abstract class Workspace internal constructor(
+    val host: Host,
+    vault: Vault,
+    protected val scope: CoroutineScope,
+    private val network: Flow<Unit>,
+    private val onEnd: (Workspace) -> Unit
+) : Asker {
+    var status: Status by mutableStateOf(Status.Connecting)
+        private set
+    var prompt: Prompt<*>? by mutableStateOf(null)
+        private set
+
+    /** True once the terminals have opened. Before that, the screen shows progress or why it failed. */
+    var started by mutableStateOf(false)
+        private set
+    val tabs = mutableStateListOf<Tab>()
+    var selected: Tab? by mutableStateOf(null)
+        protected set
+
+    /** True when work keeps running on the server after disconnecting, as tmux does. */
+    abstract val keepsRunning: Boolean
+
+    internal val connector = Connector(host, vault, this)
+
+    /** The size of the terminal area in cells, shared by all tabs. */
+    protected var columns = DEFAULT_COLUMNS
+        private set
+    protected var rows = DEFAULT_ROWS
+        private set
+
+    private val prompts = Mutex()
+    private var connecting: Job? = null
+    private var ended = false
+
+    /** Opens the terminals, or reopens those whose connection dropped. Panes keep their screens. */
+    protected abstract suspend fun open()
+
+    /** Closes every stream. */
+    protected abstract suspend fun close()
+
+    /** Lays out the tabs for a new terminal area size. */
+    protected abstract fun layout()
+
+    abstract fun newTab()
+
+    abstract fun closeTab(tab: Tab)
+
+    abstract fun split(horizontal: Boolean)
+
+    abstract fun closePane()
+
+    abstract fun focus(tab: Tab, paneId: String)
+
+    open fun select(tab: Tab) {
+        selected = tab
+    }
+
+    /** Ends the workspace. With tmux, detaches and leaves the session running. */
+    open fun disconnect() = end()
+
+    internal fun start() = reconnect(attempts = 1)
+
+    /** Tries again now, after a failure. */
+    fun retry() = reconnect(attempts = BACKOFF_SECONDS.size)
+
+    fun resize(columns: Int, rows: Int) {
+        if (columns < 1 || rows < 1 || (columns == this.columns && rows == this.rows)) return
+        this.columns = columns
+        this.rows = rows
+        layout()
+    }
+
+    /** Called when a stream reports [failure]. Reconnects unless retrying can't help. */
+    protected fun dropped(failure: ConnectFailure) {
+        if (ended || connecting?.isActive == true) return
+        if (failure.reason in FINAL) {
+            status = Status.Failed(failure)
+            return
+        }
+        reconnect(attempts = BACKOFF_SECONDS.size)
+    }
+
+    private fun reconnect(attempts: Int) {
+        connecting?.cancel()
+        connecting = scope.launch {
+            val first = !started
+            var failure: ConnectFailure? = null
+            for (attempt in 0 until attempts) {
+                status = if (first) Status.Connecting else Status.Reconnecting
+                if (attempt > 0) {
+                    // Wait out the backoff, or less if the device joins a network.
+                    withTimeoutOrNull(BACKOFF_SECONDS[attempt] * MILLIS) { network.first() }
+                }
+                try {
+                    open()
+                    started = true
+                    status = Status.Connected
+                    return@launch
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    failure = ConnectFailure.from(error)
+                    if (failure.reason == Reason.Canceled && first) {
+                        end()
+                        return@launch
+                    }
+                    if (failure.reason in FINAL) break
+                }
+            }
+            status = Status.Failed(failure ?: ConnectFailure(Reason.Other))
+        }
+    }
+
+    /** Closes everything and removes the workspace. */
+    protected fun end() {
+        if (ended) return
+        ended = true
+        prompt?.reply(null)
+        scope.launch {
+            withContext(NonCancellable) { close() }
+            onEnd(this@Workspace)
+            scope.cancel()
+        }
+    }
+
+    override suspend fun <T> ask(prompt: Prompt<T>): T? = withContext(Dispatchers.Main.immediate) {
+        prompts.withLock {
+            this@Workspace.prompt = prompt
+            try {
+                prompt.answer.await()
+            } finally {
+                this@Workspace.prompt = null
+            }
+        }
+    }
+
+    private companion object {
+        const val DEFAULT_COLUMNS = 80
+        const val DEFAULT_ROWS = 24
+        const val MILLIS = 1_000L
+        val BACKOFF_SECONDS = listOf(0L, 1, 2, 4, 8, 15, 30)
+
+        // Failures that retrying won't fix.
+        val FINAL = setOf(
+            Reason.HostKeyChanged,
+            Reason.KeyMissing,
+            Reason.SignInRejected,
+            Reason.Canceled,
+            Reason.Tmux
+        )
+    }
+}
+
+/** A stream with writes kept in order and resizes coalesced. */
+internal class Link(private val stream: TerminalStream, private val scope: CoroutineScope) {
+    private val writes = Channel<ByteArray>(Channel.UNLIMITED)
+    private val writer = scope.launch {
+        // A failed write means the connection dropped, which the reader reports.
+        bestEffort { for (bytes in writes) stream.write(bytes) }
+    }
+    private var resizing: Job? = null
+
+    fun send(bytes: ByteArray) {
+        writes.trySend(bytes)
+    }
+
+    fun resize(columns: Int, rows: Int) {
+        resizing?.cancel()
+        resizing = scope.launch {
+            delay(RESIZE_DELAY_MS)
+            bestEffort { stream.resize(columns, rows) }
+        }
+    }
+
+    suspend fun read(): ByteArray? = stream.read()
+
+    suspend fun close() {
+        writes.close()
+        writer.cancel()
+        resizing?.cancel()
+        withContext(NonCancellable) { bestEffort { stream.close() } }
+    }
+
+    private companion object {
+        // Window drags resize many times a second. The server needs only the last size.
+        const val RESIZE_DELAY_MS = 100L
+    }
+}

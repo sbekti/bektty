@@ -1,5 +1,10 @@
 package com.bekti.bektty.ui.hosts
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +19,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -28,11 +34,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -43,7 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Host
+import com.bekti.bektty.session.Status
+import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.ui.components.ConfirmDialog
+import com.bekti.bektty.ui.components.MenuItem
 import com.bekti.bektty.ui.components.TooltipIconButton
 import com.bekti.bektty.ui.components.onSecondaryClick
 import com.bekti.bektty.ui.theme.BekttyTheme
@@ -57,10 +68,12 @@ fun HostsScreen(viewModel: HostsViewModel, onConnect: (Host) -> Unit, onSettings
     // The host being edited: its id, NEW_HOST for a new one, or null when the form is closed.
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var disconnecting by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val connect = rememberConnect(state.hosts, onConnect)
     HostsContent(
         state = state,
-        onConnect = onConnect,
+        onConnect = connect,
         onSettings = onSettings,
         onAdd = { editing = NEW_HOST },
         onEdit = { editing = it.id },
@@ -69,7 +82,12 @@ fun HostsScreen(viewModel: HostsViewModel, onConnect: (Host) -> Unit, onSettings
                 editing = viewModel.duplicate(host, resources.getString(R.string.host_copy_name, host.displayName)).id
             }
         },
-        onDelete = { deleting = it.id }
+        onDelete = { deleting = it.id },
+        onDisconnect = { host ->
+            val workspace = state.open[host.id]
+            // Detaching from tmux stops nothing, so it needs no confirmation.
+            if (workspace?.keepsRunning == true) workspace.disconnect() else disconnecting = host.id
+        }
     )
 
     editing?.let { id ->
@@ -102,9 +120,49 @@ fun HostsScreen(viewModel: HostsViewModel, onConnect: (Host) -> Unit, onSettings
             onDismiss = { deleting = null }
         )
     }
+
+    disconnecting?.let { id ->
+        val workspace = state.open[id] ?: return@let
+        ConfirmDialog(
+            title = stringResource(R.string.disconnect_title, workspace.host.displayName),
+            text = stringResource(R.string.disconnect_body),
+            confirmLabel = stringResource(R.string.disconnect),
+            onConfirm = workspace::disconnect,
+            onDismiss = { disconnecting = null }
+        )
+    }
 }
 
 private const val NEW_HOST = "new"
+
+/** What connecting needs: the local network (Android 17 and later) and the notification for open sessions. */
+private val connectPermissions = buildList {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+}
+
+/** Connects after asking for any [connectPermissions] not granted yet. Connects either way. */
+@Composable
+private fun rememberConnect(hosts: List<Host>, onConnect: (Host) -> Unit): (Host) -> Unit {
+    val context = LocalContext.current
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentHosts by rememberUpdatedState(hosts)
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        currentHosts.firstOrNull { it.id == pending }?.let(onConnect)
+        pending = null
+    }
+    return { host ->
+        val missing = connectPermissions.filter {
+            context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            onConnect(host)
+        } else {
+            pending = host.id
+            ask.launch(missing.toTypedArray())
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,7 +173,8 @@ private fun HostsContent(
     onAdd: () -> Unit,
     onEdit: (Host) -> Unit,
     onDuplicate: (Host) -> Unit,
-    onDelete: (Host) -> Unit
+    onDelete: (Host) -> Unit,
+    onDisconnect: (Host) -> Unit
 ) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
@@ -154,10 +213,12 @@ private fun HostsContent(
                 items(state.hosts, key = Host::id) { host ->
                     HostRow(
                         host = host,
+                        workspace = state.open[host.id],
                         onClick = { onConnect(host) },
                         onEdit = { onEdit(host) },
                         onDuplicate = { onDuplicate(host) },
-                        onDelete = { onDelete(host) }
+                        onDelete = { onDelete(host) },
+                        onDisconnect = { onDisconnect(host) }
                     )
                 }
             }
@@ -168,13 +229,24 @@ private fun HostsContent(
 @Composable
 private fun HostRow(
     host: Host,
+    workspace: Workspace?,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onDisconnect: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
+    val connected = workspace?.status == Status.Connected
+    val status = when (workspace?.status) {
+        null -> null
+        Status.Connected -> R.string.connected
+        Status.Connecting -> R.string.connecting
+        Status.Reconnecting -> R.string.reconnecting_short
+        is Status.Failed -> R.string.disconnected
+    }
     val features = listOfNotNull(
+        status?.let { stringResource(it) },
         stringResource(R.string.tag_eternal_terminal).takeIf { host.eternalTerminal },
         stringResource(R.string.tag_tmux).takeIf { host.tmux }
     )
@@ -189,7 +261,7 @@ private fun HostRow(
                     Text(
                         features.joinToString(", "),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.run { if (connected) primary else onSurfaceVariant }
                     )
                 }
             }
@@ -197,7 +269,7 @@ private fun HostRow(
         leadingContent = {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
+                color = MaterialTheme.colorScheme.run { if (connected) primary else secondaryContainer },
                 modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -213,6 +285,15 @@ private fun HostRow(
                     MenuItem(R.string.edit, R.drawable.ic_edit, close, onEdit)
                     MenuItem(R.string.duplicate, R.drawable.ic_content_copy, close, onDuplicate)
                     MenuItem(R.string.delete, R.drawable.ic_delete, close, onDelete)
+                    if (workspace != null) {
+                        HorizontalDivider()
+                        MenuItem(
+                            if (workspace.keepsRunning) R.string.detach else R.string.disconnect,
+                            R.drawable.ic_link_off,
+                            close,
+                            onDisconnect
+                        )
+                    }
                 }
             }
         },
@@ -220,18 +301,6 @@ private fun HostRow(
     ) {
         Text(host.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-}
-
-@Composable
-private fun MenuItem(label: Int, icon: Int, close: () -> Unit, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(stringResource(label)) },
-        leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
-        onClick = {
-            close()
-            onClick()
-        }
-    )
 }
 
 @Composable
@@ -276,7 +345,8 @@ private fun HostsPreview() {
             onAdd = {},
             onEdit = {},
             onDuplicate = {},
-            onDelete = {}
+            onDelete = {},
+            onDisconnect = {}
         )
     }
 }

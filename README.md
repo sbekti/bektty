@@ -31,21 +31,9 @@ install updates over an existing app.
 
 ## Test
 
-Unit tests run with every build. Connection tests run on an emulator against a
-disposable host with OpenSSH, tmux, and Eternal Terminal:
-
-```sh
-export BEKTTY_TEST_PASSWORD=...   # any throwaway value
-test/run-fixture
-scripts/emulator start
-scripts/build-apk debug x86_64
-scripts/gradle-docker -Pabi=x86_64 :app:assembleDebugAndroidTest
-scripts/emulator adb install -r /project/app/build/outputs/apk/debug/app-debug.apk
-scripts/emulator adb install -r /project/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-test/emulator-fixture ssh
-test/emulator-fixture et
-python3 test/et-link-test.py      # ET survives a dropped connection
-```
+Unit tests run with every build and cover SSH keys, the tmux control-mode
+client, pane layout, and the terminal emulator changes. Connections are tested
+by hand on a device against SSH, tmux, and Eternal Terminal hosts.
 
 ## Layout
 
@@ -54,8 +42,7 @@ python3 test/et-link-test.py      # ET survives a dropped connection
 | `app/` | The Android app |
 | `termux/` | Termux terminal emulator, vendored (see its README) |
 | `native/` | Eternal Terminal client build and its JNI bridge |
-| `scripts/` | Build, deploy, and emulator scripts |
-| `test/` | Test host and emulator connection tests |
+| `scripts/` | Build and deploy scripts |
 
 ## License
 

@@ -3,6 +3,7 @@ package com.bekti.bektty.ui.components
 import android.content.ClipData
 import android.os.Build
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +67,19 @@ fun TooltipIconButton(@DrawableRes icon: Int, label: String, onClick: () -> Unit
             Icon(painterResource(icon), contentDescription = label)
         }
     }
+}
+
+/** A dropdown menu item with an icon. Runs [close], then [onClick]. */
+@Composable
+fun MenuItem(@StringRes label: Int, @DrawableRes icon: Int, close: () -> Unit, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(stringResource(label)) },
+        leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
+        onClick = {
+            close()
+            onClick()
+        }
+    )
 }
 
 /** A confirmation for an action that can't be undone. */

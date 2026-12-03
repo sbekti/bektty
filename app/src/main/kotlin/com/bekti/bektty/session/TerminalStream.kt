@@ -1,0 +1,93 @@
+package com.bekti.bektty.session
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import org.connectbot.sshlib.SshClient
+import org.connectbot.sshlib.SshSession
+
+/** The byte stream of one remote terminal. */
+internal interface TerminalStream {
+    /**
+     * Returns the next output, or null when the remote program ended.
+     * Throws [ConnectFailure] with [ConnectFailure.Reason.Lost] when the connection dropped.
+     */
+    suspend fun read(): ByteArray?
+
+    suspend fun write(bytes: ByteArray)
+
+    suspend fun resize(columns: Int, rows: Int)
+
+    /** Closes the stream. Safe to call more than once. */
+    suspend fun close()
+}
+
+/** A terminal on an SSH session channel. Several can share one [SshClient]. */
+internal class SshStream private constructor(private val session: SshSession) : TerminalStream {
+    override suspend fun read(): ByteArray? {
+        val bytes = try {
+            session.read()
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConnectFailure(ConnectFailure.Reason.Lost, failure.message)
+        }
+        // A channel that closes without an exit status went down with the connection. sshlib then
+        // completes the exit status exceptionally, which isCancelled reports.
+        val exit = session.exitInfo
+        if (bytes == null && (!exit.isCompleted || exit.isCancelled)) throw ConnectFailure(ConnectFailure.Reason.Lost)
+        return bytes
+    }
+
+    // sshlib writes to the socket on the calling thread.
+    override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) { session.write(bytes) }
+
+    override suspend fun resize(columns: Int, rows: Int) {
+        withContext(Dispatchers.IO) { session.resizeTerminal(columns, rows, 0, 0) }
+    }
+
+    override suspend fun close() = withContext(Dispatchers.IO + NonCancellable) { session.close() }
+
+    companion object {
+        /** Opens a terminal running the login shell, or [command] when given. */
+        suspend fun open(client: SshClient, columns: Int, rows: Int, command: String?): SshStream =
+            withContext(Dispatchers.IO) { openNow(client, columns, rows, command) }
+
+        private suspend fun openNow(client: SshClient, columns: Int, rows: Int, command: String?): SshStream {
+            val session = client.openSession() ?: throw ConnectFailure(ConnectFailure.Reason.Lost)
+            try {
+                check(session.requestPty(TERM, columns, rows)) { "The server refused a terminal" }
+                check(if (command == null) session.requestShell() else session.requestExec(command)) {
+                    "The server refused to start the shell"
+                }
+            } catch (failure: Throwable) {
+                session.close()
+                if (failure is CancellationException) throw failure
+                throw ConnectFailure.from(failure)
+            }
+            return SshStream(session)
+        }
+    }
+}
+
+internal const val TERM = "xterm-256color"
+
+/** Disconnects [client] off the main thread, even when the caller is canceled. */
+internal suspend fun disconnect(client: SshClient?) {
+    if (client != null) withContext(Dispatchers.IO + NonCancellable) { bestEffort { client.disconnect() } }
+}
+
+/** Runs [block] and ignores its failure, but not cancellation. For cleanup and best-effort sends. */
+internal inline fun bestEffort(block: () -> Unit) {
+    try {
+        block()
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (ignored: Exception) {
+        // The caller doesn't need the outcome.
+    }
+}
+
+/** Quotes [value] as one POSIX shell word. */
+internal fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"

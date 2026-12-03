@@ -6,11 +6,12 @@ import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -19,8 +20,6 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.bekti.bektty.BekttyApplication
-import com.bekti.bektty.data.Host
-import com.bekti.bektty.data.Vault
 import com.bekti.bektty.ui.hosts.HostsScreen
 import com.bekti.bektty.ui.hosts.HostsViewModel
 import com.bekti.bektty.ui.settings.AboutScreen
@@ -47,7 +46,9 @@ data class SettingsDetailRoute(val category: SettingsCategory) : NavKey
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun BekttyApp() {
-    val vault = (LocalContext.current.applicationContext as BekttyApplication).vault
+    val app = LocalContext.current.applicationContext as BekttyApplication
+    val vault = app.vault
+    val sessions = app.sessions
     val backStack = rememberNavBackStack(HostsRoute)
     val windowInfo = currentWindowAdaptiveInfoV2()
     val directive = remember(windowInfo) {
@@ -82,8 +83,11 @@ fun BekttyApp() {
         entryProvider = entryProvider {
             entry<HostsRoute> {
                 HostsScreen(
-                    viewModel = viewModel { HostsViewModel(vault) },
-                    onConnect = { host -> backStack.add(TerminalRoute(host.id)) },
+                    viewModel = viewModel { HostsViewModel(vault, sessions) },
+                    onConnect = { host ->
+                        sessions.open(host)
+                        backStack.add(TerminalRoute(host.id))
+                    },
                     onSettings = {
                         backStack.add(SettingsRoute)
                         if (twoPane) backStack.add(SettingsDetailRoute(SettingsCategory.entries.first()))
@@ -91,7 +95,14 @@ fun BekttyApp() {
                 )
             }
             entry<TerminalRoute> { route ->
-                TerminalScreen(host = rememberHost(vault, route.hostId), onBack = ::back)
+                val workspaces by sessions.workspaces.collectAsStateWithLifecycle()
+                val workspace = workspaces.firstOrNull { it.host.id == route.hostId }
+                if (workspace != null) {
+                    TerminalScreen(workspace, onBack = ::back)
+                } else {
+                    // The workspace ended, or didn't survive the app being stopped.
+                    LaunchedEffect(route) { if (backStack.lastOrNull() == route) backStack.removeLastOrNull() }
+                }
             }
             entry<SettingsRoute>(
                 metadata = ListDetailSceneStrategy.listPane(detailPlaceholder = { SettingsPlaceholder() })
@@ -112,10 +123,4 @@ fun BekttyApp() {
             }
         }
     )
-}
-
-@Composable
-private fun rememberHost(vault: Vault, id: String): Host? {
-    val host by produceState<Host?>(null, id) { value = vault.host(id) }
-    return host
 }
