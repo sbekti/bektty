@@ -210,6 +210,17 @@ internal class TmuxWorkspace(
         tmux?.selectWindow(tab.id)
     }
 
+    // tmux reports the new name and order, which the tabs then show.
+    override fun rename(tab: Tab, name: String) {
+        tmux?.renameWindow(tab.id, name.trim())
+    }
+
+    override fun move(tab: Tab, right: Boolean) {
+        val index = tabs.indexOf(tab)
+        val other = tabs.getOrNull(index + if (right) 1 else -1) ?: return
+        tmux?.swapWindows(tab.id, other.id)
+    }
+
     /** Detaches, leaving the session running. Ends without waiting if tmux doesn't answer. */
     override fun disconnect() {
         val tmux = tmux

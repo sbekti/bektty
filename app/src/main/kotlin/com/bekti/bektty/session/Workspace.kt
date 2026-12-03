@@ -38,12 +38,26 @@ class Tab internal constructor(val id: String) {
     var focusedId by mutableStateOf("")
         internal set
 
-    /** The tmux window name. Plain tabs take the title of their focused pane. */
+    /** The tmux window name, or a name the user gave. Otherwise tabs take the title of their focused pane. */
     var name: String? by mutableStateOf(null)
+        internal set
+
+    /** What happened in this tab while it was in the background, until it is selected. */
+    var activity by mutableStateOf(Activity.None)
         internal set
 
     val focused: TerminalPane? get() = panes[focusedId]
     val title: String? get() = name ?: focused?.title
+}
+
+enum class Activity {
+    None,
+
+    /** A program printed. */
+    Output,
+
+    /** A program rang the bell or sent a notification, as coding agents do when they need you. */
+    Attention
 }
 
 sealed interface Status {
@@ -133,6 +147,20 @@ abstract class Workspace internal constructor(
 
     open fun select(tab: Tab) {
         selected = tab
+        tab.activity = Activity.None
+    }
+
+    /** Names [tab], or gives it back its automatic name when [name] is blank. */
+    open fun rename(tab: Tab, name: String) {
+        tab.name = name.trim().ifEmpty { null }
+    }
+
+    /** Moves [tab] one place left, or right when [right]. */
+    open fun move(tab: Tab, right: Boolean) {
+        val index = tabs.indexOf(tab)
+        val target = index + if (right) 1 else -1
+        if (index < 0 || target !in tabs.indices) return
+        tabs.add(target, tabs.removeAt(index))
     }
 
     /** Ends the workspace and stops its programs. With tmux, detaches and leaves the session running. */
@@ -170,7 +198,16 @@ abstract class Workspace internal constructor(
 
     /** Passes on [pane]'s alerts, with the tab it is in. */
     protected fun alertsFrom(pane: TerminalPane) {
-        pane.onAlert = { alert -> onAlert?.invoke(this, tabs.firstOrNull { pane.id in it.panes }, alert) }
+        fun tab() = tabs.firstOrNull { pane.id in it.panes }
+        pane.onAlert = { alert ->
+            val tab = tab()
+            if (tab != null && tab !== selected) tab.activity = Activity.Attention
+            onAlert?.invoke(this, tab, alert)
+        }
+        pane.onOutput = {
+            val tab = tab()
+            if (tab != null && tab !== selected && tab.activity == Activity.None) tab.activity = Activity.Output
+        }
     }
 
     /** Called when a stream reports [failure]. Reconnects unless retrying can't help. */

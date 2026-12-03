@@ -25,6 +25,8 @@ still reach the shell. Android lists them when you press Meta+/.
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy, paste |
 | Ctrl+Shift+F | Find |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, default text size |
+| Ctrl+Shift+Page Up, Ctrl+Shift+Page Down | Move the tab left, right |
+| F11 | Full screen, which Back also leaves |
 | Ctrl+Shift+H | Show hosts |
 | Shift+Enter | New line in Claude Code, Codex, and similar prompts |
 
@@ -77,6 +79,14 @@ Tap a web address to open it in your default browser. Programs can also mark
 text as a link with OSC 8, as Claude Code does inside tmux 3.4 or later, so
 links that wrap onto several lines or show a title still open. Elsewhere,
 `FORCE_HYPERLINK=1` turns them on in Claude Code. Only web links open.
+
+## Tabs
+
+- A faint dot on a tab in the background means new output. An amber dot means
+  a program rang the bell or sent a notification, as coding agents do when
+  they need you.
+- Right-click or long-press a tab to rename or move it, or long-press and drag
+  it. With tmux, this renames and moves the tmux window.
 
 ## Gestures
 

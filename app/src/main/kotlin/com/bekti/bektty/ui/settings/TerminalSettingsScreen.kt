@@ -33,6 +33,14 @@ fun TerminalSettingsScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
             settings.notifications
         ) { on -> access.update { it.copy(notifications = on) } }
 
+        SwitchRow(
+            stringResource(R.string.keep_screen_on),
+            stringResource(R.string.keep_screen_on_summary),
+            settings.keepScreenOn
+        ) { on ->
+            access.update { it.copy(keepScreenOn = on) }
+        }
+
         SectionTitle(stringResource(R.string.gestures))
         SwitchRow(
             stringResource(R.string.gesture_swipe_tabs),

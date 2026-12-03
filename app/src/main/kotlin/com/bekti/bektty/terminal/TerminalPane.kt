@@ -57,6 +57,9 @@ class TerminalPane(
 
     private fun changed() = viewers.forEach(Viewer::changed)
 
+    /** Called when the remote program prints, for activity on tabs in the background. */
+    var onOutput: (() -> Unit)? = null
+
     /** Called when the remote program wants attention: a notification it sent, or the bell. */
     var onAlert: ((Alert) -> Unit)? = null
 
@@ -111,6 +114,7 @@ class TerminalPane(
 
     fun receive(bytes: ByteArray) {
         emulator.append(bytes, bytes.size)
+        onOutput?.invoke()
         // Keep the same lines in view while scrolled back.
         val scrolled = emulator.scrollCounter
         if (scrollback > 0) scrollback = (scrollback + scrolled).coerceAtMost(history)

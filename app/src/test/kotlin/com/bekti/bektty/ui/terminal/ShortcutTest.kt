@@ -62,5 +62,7 @@ class ShortcutTest {
         assertEquals(null, Shortcut.of(KeyEvent.KEYCODE_1, ctrl = true, shift = true))
         assertEquals("Ctrl+Shift+T", Shortcut.keys(Shortcut.NewTab))
         assertEquals("Ctrl+3", Shortcut.keys(Shortcut.GoToTab(2)))
+        assertEquals(Shortcut.MoveTabLeft, Shortcut.of(KeyEvent.KEYCODE_PAGE_UP, ctrl = true, shift = true))
+        assertEquals(Shortcut.FullScreen, Shortcut.of(KeyEvent.KEYCODE_F11, ctrl = false, shift = false))
     }
 }

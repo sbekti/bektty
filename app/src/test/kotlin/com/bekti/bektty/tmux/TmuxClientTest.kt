@@ -86,6 +86,29 @@ class TmuxClientTest {
         assertTrue(sent.contains("refresh-client -A '%3:continue'"))
     }
 
+    @Test fun renamesAndSwapsWindows() {
+        attach()
+        started()
+        reply() // No windows listed.
+        sent.clear()
+        client.renameWindow("@1", "build it")
+        client.renameWindow("@1", "")
+        client.swapWindows("@1", "@2")
+        reply()
+        reply()
+        reply()
+        assertEquals(
+            listOf(
+                "rename-window -t @1 'build it'",
+                "set-window-option -t @1 automatic-rename on",
+                "swap-window -d -s @1 -t @2"
+            ),
+            sent.take(3)
+        )
+        // tmux doesn't announce a swap, so the windows are listed again.
+        assertTrue(sent[3].startsWith("list-windows"))
+    }
+
     @Test fun reportsAnotherClientHoldingTheWindowSmaller() {
         attach()
         started(window = "80 38")

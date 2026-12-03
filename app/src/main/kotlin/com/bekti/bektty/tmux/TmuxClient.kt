@@ -392,6 +392,20 @@ internal class TmuxClient(
 
     fun selectWindow(id: String) = command("select-window -t $id")
 
+    /** Names window [id], or turns tmux's automatic naming back on for a blank [name]. */
+    fun renameWindow(id: String, name: String) = command(
+        if (name.isBlank()) {
+            "set-window-option -t $id automatic-rename on"
+        } else {
+            "rename-window -t $id ${shellQuote(
+                name
+            )}"
+        }
+    )
+
+    /** Swaps windows [id] and [other], keeping the current window. */
+    fun swapWindows(id: String, other: String) = command("swap-window -d -s $id -t $other") { refresh() }
+
     fun killWindow(id: String) = command("kill-window -t $id")
 
     fun split(paneId: String, horizontal: Boolean) =

@@ -28,6 +28,14 @@ sealed interface Shortcut {
     /** The last tab, as Ctrl+9 in Chrome. */
     data object LastTab : Shortcut
 
+    /** Moves the tab left, as Ctrl+Shift+Page Up in Chrome. */
+    data object MoveTabLeft : Shortcut
+
+    data object MoveTabRight : Shortcut
+
+    /** Hides the top bar and the system bars, as F11 in other terminals. */
+    data object FullScreen : Shortcut
+
     data object SplitRight : Shortcut
 
     data object SplitDown : Shortcut
@@ -55,6 +63,7 @@ sealed interface Shortcut {
 
         /** The shortcut that [key] presses with these modifiers, if any. */
         internal fun of(key: Int, ctrl: Boolean, shift: Boolean, altOrMeta: Boolean = false): Shortcut? {
+            if (key == KeyEvent.KEYCODE_F11 && !ctrl && !shift && !altOrMeta) return FullScreen
             if (!ctrl || altOrMeta) return null
             BY_KEY.firstOrNull { it.key == key && it.shift == shift }?.let { return it.shortcut }
             if (!shift && key == KeyEvent.KEYCODE_9) return LastTab
@@ -81,6 +90,7 @@ sealed interface Shortcut {
                 )
             }
             items += KeyboardShortcutInfo(context.getString(R.string.shortcut_last_tab), KeyEvent.KEYCODE_9, ctrl)
+            items += KeyboardShortcutInfo(context.getString(R.string.full_screen), KeyEvent.KEYCODE_F11, 0)
             items += KeyboardShortcutInfo(
                 context.getString(R.string.shortcut_new_line),
                 KeyEvent.KEYCODE_ENTER,
@@ -93,6 +103,7 @@ sealed interface Shortcut {
         fun keys(shortcut: Shortcut): String? {
             if (shortcut is GoToTab) return "Ctrl+${shortcut.index + 1}"
             if (shortcut == LastTab) return "Ctrl+9"
+            if (shortcut == FullScreen) return "F11"
             val entry = BY_KEY.firstOrNull { it.shortcut == shortcut } ?: return null
             return (if (entry.shift) "Ctrl+Shift+" else "Ctrl+") + keyName(entry.key)
         }
@@ -123,6 +134,8 @@ sealed interface Shortcut {
             Entry(KeyEvent.KEYCODE_TAB, true, PreviousTab, R.string.shortcut_previous_tab),
             Entry(KeyEvent.KEYCODE_PAGE_DOWN, false, NextTab, R.string.shortcut_next_tab),
             Entry(KeyEvent.KEYCODE_PAGE_UP, false, PreviousTab, R.string.shortcut_previous_tab),
+            Entry(KeyEvent.KEYCODE_PAGE_UP, true, MoveTabLeft, R.string.move_tab_left),
+            Entry(KeyEvent.KEYCODE_PAGE_DOWN, true, MoveTabRight, R.string.move_tab_right),
             Entry(KeyEvent.KEYCODE_D, true, SplitRight, R.string.split_right),
             Entry(KeyEvent.KEYCODE_E, true, SplitDown, R.string.split_down),
             Entry(KeyEvent.KEYCODE_DPAD_LEFT, true, FocusPane(Direction.Left), R.string.shortcut_pane_left),

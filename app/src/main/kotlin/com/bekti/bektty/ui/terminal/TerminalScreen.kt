@@ -10,6 +10,7 @@ import android.os.Build
 import android.view.KeyEvent
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -40,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.bekti.bektty.MainActivity
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
@@ -125,6 +130,7 @@ private fun TerminalContent(
     val showExtraKeys = !keyboard || settings.extraKeysWithKeyboard
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var finding by remember { mutableStateOf(false) }
+    var fullScreen by rememberSaveable { mutableStateOf(false) }
     var view by remember { mutableStateOf<TerminalView?>(null) }
     val modifiers = remember { StickyModifiers() }
     var panelOpen by remember { mutableStateOf(false) }
@@ -256,6 +262,12 @@ private fun TerminalContent(
             Shortcut.DefaultSize -> onFontSize(Settings.DEFAULT_FONT_SIZE)
 
             Shortcut.Hosts -> onBack()
+
+            Shortcut.MoveTabLeft -> tab?.let { workspace.move(it, right = false) }
+
+            Shortcut.MoveTabRight -> tab?.let { workspace.move(it, right = true) }
+
+            Shortcut.FullScreen -> fullScreen = !fullScreen
         }
     }
 
@@ -268,27 +280,35 @@ private fun TerminalContent(
 
     KeyboardShortcuts()
 
+    FullScreen(fullScreen) { fullScreen = false }
+    val fullScreenHint = stringResource(R.string.full_screen_hint)
+    LaunchedEffect(fullScreen) { if (fullScreen) snackbar.showSnackbar(fullScreenHint) }
+    KeepScreenOn(settings.keepScreenOn && workspace.status == Status.Connected)
+
     Column(Modifier.fillMaxSize().background(TerminalBackground)) {
-        TerminalTopBar(
-            workspace = workspace,
-            onBack = onBack,
-            onCloseTab = { confirm = Confirm.CloseTab(it) },
-            onClosePane = { confirm = Confirm.ClosePane },
-            onFind = { finding = true },
-            onPasteImage = {
-                pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onPorts = { showPorts = true },
-            onSettings = onOpenSettings,
-            onDisconnect = { if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect },
-            extraKeys = if (keyboard) {
-                ExtraKeysToggle(settings.extraKeysWithKeyboard) {
-                    onSettings { it.copy(extraKeysWithKeyboard = !it.extraKeysWithKeyboard) }
+        if (!fullScreen) {
+            TerminalTopBar(
+                workspace = workspace,
+                onBack = onBack,
+                onCloseTab = { confirm = Confirm.CloseTab(it) },
+                onClosePane = { confirm = Confirm.ClosePane },
+                onFind = { finding = true },
+                onPasteImage = {
+                    pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPorts = { showPorts = true },
+                onSettings = onOpenSettings,
+                onFullScreen = { fullScreen = true },
+                onDisconnect = { if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect },
+                extraKeys = if (keyboard) {
+                    ExtraKeysToggle(settings.extraKeysWithKeyboard) {
+                        onSettings { it.copy(extraKeysWithKeyboard = !it.extraKeysWithKeyboard) }
+                    }
+                } else {
+                    null
                 }
-            } else {
-                null
-            }
-        )
+            )
+        }
         val status = workspace.status
         if (workspace.started) StatusBanner(workspace, status)
         if (finding && workspace.started) FindBar(workspace.selected?.focused, ::shortcutKey, ::closeFind)
@@ -489,6 +509,35 @@ private fun TerminalArea(
         },
         modifier = Modifier.fillMaxSize()
     )
+}
+
+/**
+ * Hides the system bars while [on], which a swipe from the edge shows for a moment. Back leaves full
+ * screen, so touch screens without F11 can.
+ */
+@Composable
+private fun FullScreen(on: Boolean, onLeave: () -> Unit) {
+    val view = LocalView.current
+    DisposableEffect(view, on) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (on) {
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    BackHandler(enabled = on, onBack = onLeave)
+}
+
+/** Keeps the screen awake while [on], as for watching a long build. */
+@Composable
+private fun KeepScreenOn(on: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, on) {
+        view.keepScreenOn = on
+        onDispose { view.keepScreenOn = false }
+    }
 }
 
 /** Status and navigation bar icons that show over the terminal's background, restored on leaving. */

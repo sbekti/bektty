@@ -50,6 +50,8 @@ data class Settings(
     val pinchToZoom: Boolean = true,
     /** Scrolling down past the newest line hides the touch keyboard. */
     val scrollHidesKeyboard: Boolean = true,
+    /** Keeps the screen awake while a host is connected. */
+    val keepScreenOn: Boolean = false,
     val remoteCopy: Boolean = true,
     val confirmPaste: Boolean = true,
     val copyOnSelect: Boolean = false,
