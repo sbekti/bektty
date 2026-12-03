@@ -1,3 +1,4 @@
+// Modified for BekTTY: adds setTheme() for per-terminal default colors.
 package com.termux.terminal;
 
 import android.graphics.Color;

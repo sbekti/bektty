@@ -1,11 +1,10 @@
-// Every build is signed with the BekTTY key (scripts/gradle-docker mounts it), so a debug
-// build and a release build are the same app and replace each other on a device.
+// Every build is signed with the BekTTY key when scripts/gradle-docker provides it, so a
+// debug build and a release build are the same app and replace each other on a device.
 val signingDir = providers.environmentVariable("BEKTTY_SIGNING").orNull?.let(::File)
 
 plugins {
-    id("com.android.application") version "9.1.1"
-    id("org.jetbrains.kotlin.android") version "2.4.20"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
 }
 
 android {
@@ -16,10 +15,10 @@ android {
         applicationId = "com.bekti.bektty"
         minSdk = 31
         targetSdk = 36
-        testInstrumentationRunner = "com.bekti.bektty.FixtureInstrumentation"
         versionCode = 1
         versionName = "0.1.0"
-        ndk.abiFilters.add(providers.gradleProperty("abi").orElse("arm64-v8a").get())
+        testInstrumentationRunner = "com.bekti.bektty.FixtureInstrumentation"
+        ndk.abiFilters += providers.gradleProperty("abi").orElse("arm64-v8a").get()
     }
 
     signingConfigs {
@@ -34,13 +33,14 @@ android {
 
     buildTypes {
         signingConfigs.findByName("bektty")?.let { key ->
-            debug { signingConfig = key }
-            release { signingConfig = key }
+            getByName("debug").signingConfig = key
+            getByName("release").signingConfig = key
         }
     }
 
     buildFeatures { compose = true }
-    sourceSets["main"].jniLibs.srcDir("../build/native-libs")
+    // The Eternal Terminal client library, built by native/build-et.
+    sourceSets.getByName("main").jniLibs.directories += "../build/native-libs"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -48,16 +48,15 @@ android {
     }
 }
 
-kotlin { jvmToolchain(17) }
-
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
-    implementation("androidx.activity:activity-compose:1.12.4")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.ui:ui")
-    implementation("org.connectbot.sshlib:sshlib:0.5.0")
-    implementation("org.conscrypt:conscrypt-android:2.10.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    testImplementation("junit:junit:4.13.2")
+    implementation(project(":termux"))
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.connectbot.sshlib)
+    implementation(libs.conscrypt.android)
+    testImplementation(libs.junit)
 }

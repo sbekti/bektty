@@ -1,3 +1,5 @@
+// Modified for BekTTY: renders a given number of rows, can show the primary buffer
+// while an app uses the alternate screen, and draws a hollow cursor in unfocused panes.
 package com.termux.view;
 
 import android.graphics.Bitmap;

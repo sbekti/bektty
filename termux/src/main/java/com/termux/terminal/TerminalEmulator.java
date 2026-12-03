@@ -1,3 +1,4 @@
+// Modified for BekTTY: adds getPrimaryBuffer().
 package com.termux.terminal;
 
 import android.util.Base64;

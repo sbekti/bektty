@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "BekTTY"
-include(":app")
+include(":app", ":termux")
