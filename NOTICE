@@ -1,0 +1,17 @@
+BekTTY
+Copyright 2026 Samudra Bekti
+
+This product includes software from these projects:
+
+- Termux terminal emulator (https://github.com/termux/termux-app),
+  Apache License 2.0. Vendored in termux/, see termux/README.md.
+- Eternal Terminal 7.1.1 (https://github.com/MisterTea/EternalTerminal),
+  Apache License 2.0, with its bundled third-party libraries.
+- OpenSSL 3.5 (https://www.openssl.org), Apache License 2.0.
+- libsodium 1.0.20 (https://libsodium.org), ISC License.
+- Protocol Buffers 21.12 (https://protobuf.dev), BSD 3-Clause License.
+- ConnectBot sshlib (https://github.com/connectbot/sshlib), Apache License 2.0.
+- Conscrypt (https://github.com/google/conscrypt), Apache License 2.0.
+
+The APK links Eternal Terminal, OpenSSL, libsodium, and Protocol Buffers
+statically into libterminal-et.so.
