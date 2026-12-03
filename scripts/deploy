@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds a release APK, installs it as the only BekTTY on the device, and opens it.
 # Removes every other com.bekti.* package (earlier names and test APKs).
-# Uses the tablet's wireless debugging connection. Set ANDROID_SERIAL if more
-# than one device is connected.
+# Needs adb from Android platform-tools on PATH, or set ADB. Set ANDROID_SERIAL
+# when more than one device is connected.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-adb="${ADB:-$HOME/.cache/google-plain/sdk/platform-tools/adb}"
+adb="${ADB:-adb}"
 app=com.bekti.bektty
 scripts/build-apk release
 for old in $("$adb" shell pm list packages com.bekti. | sed 's/^package://'); do

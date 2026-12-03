@@ -31,7 +31,7 @@ async def proxy(reader, writer):
 async def main():
     global blocked
     server = await asyncio.start_server(proxy, "127.0.0.1", 12023)
-    password = subprocess.check_output(["docker", "exec", "bektty-fixture", "printenv", "TERMINAL_TEST_PASSWORD"], text=True).strip()
+    password = subprocess.check_output(["docker", "exec", "bektty-fixture", "printenv", "BEKTTY_TEST_PASSWORD"], text=True).strip()
     fingerprint = subprocess.check_output(["docker", "exec", "bektty-fixture", "ssh-keygen",
         "-lf", "/etc/ssh/ssh_host_ed25519_key.pub"], text=True).split()[1]
     async with server:

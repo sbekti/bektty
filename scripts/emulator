@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Runs a headless Android tablet emulator in Docker (needs /dev/kvm).
+# Usage: scripts/emulator start | adb ARGS... | stop
 set -euo pipefail
 cd "$(dirname "$0")/.."
 container=bektty-emulator
@@ -7,11 +9,11 @@ case "${1:-}" in
         if ! docker image inspect bektty-build:1 >/dev/null 2>&1; then
             docker build -t bektty-build:1 .
         fi
-        if ! docker image inspect bektty-emulator:1 >/dev/null 2>&1; then
-            docker build -t bektty-emulator:1 -f test/emulator.Dockerfile .
+        if ! docker image inspect bektty-emulator:2 >/dev/null 2>&1; then
+            docker build -t bektty-emulator:2 -f test/emulator.Dockerfile .
         fi
         docker run -d --rm --name "$container" --device /dev/kvm --network host \
-            -v "$PWD:/project:ro" bektty-emulator:1
+            -v "$PWD:/project:ro" bektty-emulator:2
         ;;
     adb)
         shift

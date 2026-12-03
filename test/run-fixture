@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
+# Starts a disposable SSH, Eternal Terminal, and tmux host on 127.0.0.1:10022
+# (SSH) and 127.0.0.1:12022 (ET) for the emulator tests. User: terminal.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if ! docker image inspect bektty-fixture:1 >/dev/null 2>&1; then
-    docker build -t bektty-fixture:1 -f test/fixture.Dockerfile .
+if ! docker image inspect bektty-fixture:2 >/dev/null 2>&1; then
+    docker build -t bektty-fixture:2 -f test/fixture.Dockerfile .
 fi
-: "${TERMINAL_TEST_PASSWORD:?Set a disposable password for the test user terminal}"
+: "${BEKTTY_TEST_PASSWORD:?Set a disposable password for the test user terminal}"
 docker run -d --rm --name bektty-fixture \
     -p 127.0.0.1:10022:22 -p 127.0.0.1:12022:2022 \
-    -e TERMINAL_TEST_PASSWORD bektty-fixture:1
+    -e BEKTTY_TEST_PASSWORD bektty-fixture:2
