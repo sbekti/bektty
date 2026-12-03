@@ -9,15 +9,17 @@ BekTTY is under active development and not yet released.
 
 ## Keyboard shortcuts
 
-Shortcuts use Ctrl+Shift, as in other terminals, so Ctrl alone still reaches
-the shell. Android lists them when you press Meta+/.
+Shortcuts follow Chrome where its keys don't take ones the shell needs. The
+rest use Ctrl+Shift, as in other terminals, so Ctrl+T, Ctrl+W, and Ctrl+F
+still reach the shell. Android lists them when you press Meta+/.
 
 | Shortcut | Action |
 |---|---|
 | Ctrl+Shift+T | New tab |
 | Ctrl+Shift+W | Close pane, or its tab when it is the last one |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
-| Ctrl+Shift+1 to 9 | Go to a tab |
+| Ctrl+Page Down, Ctrl+Page Up | Next tab, previous tab |
+| Ctrl+1 to 8, Ctrl+9 | Go to a tab, go to the last tab |
 | Ctrl+Shift+D, Ctrl+Shift+E | Split right, split down |
 | Ctrl+Shift+Arrow | Go to the pane in that direction |
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy, paste |

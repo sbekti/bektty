@@ -310,6 +310,7 @@
     <string name="shortcut_next_tab">Next tab</string>
     <string name="shortcut_previous_tab">Previous tab</string>
     <string name="shortcut_tab">Go to tab %1$d</string>
+    <string name="shortcut_last_tab">Go to the last tab</string>
     <string name="shortcut_pane_left">Go to the pane on the left</string>
     <string name="shortcut_pane_right">Go to the pane on the right</string>
     <string name="shortcut_pane_up">Go to the pane above</string>

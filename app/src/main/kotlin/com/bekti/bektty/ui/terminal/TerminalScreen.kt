@@ -234,6 +234,8 @@ private fun TerminalContent(
 
             is Shortcut.GoToTab -> workspace.tabs.getOrNull(shortcut.index)?.let(workspace::select)
 
+            Shortcut.LastTab -> workspace.tabs.lastOrNull()?.let(workspace::select)
+
             Shortcut.SplitRight -> workspace.split(horizontal = true)
 
             Shortcut.SplitDown -> workspace.split(horizontal = false)

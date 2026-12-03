@@ -1,5 +1,6 @@
 package com.bekti.bektty.ui.terminal
 
+import android.view.KeyEvent
 import com.bekti.bektty.data.CustomKey
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.terminal.KeySequence
@@ -49,5 +50,17 @@ class ShortcutTest {
                 it.id
             }
         )
+    }
+
+    @Test fun followsChromeForTabsAndKeepsShellKeys() {
+        assertEquals(Shortcut.GoToTab(0), Shortcut.of(KeyEvent.KEYCODE_1, ctrl = true, shift = false))
+        assertEquals(Shortcut.LastTab, Shortcut.of(KeyEvent.KEYCODE_9, ctrl = true, shift = false))
+        assertEquals(Shortcut.NextTab, Shortcut.of(KeyEvent.KEYCODE_PAGE_DOWN, ctrl = true, shift = false))
+        assertEquals(Shortcut.NewTab, Shortcut.of(KeyEvent.KEYCODE_T, ctrl = true, shift = true))
+        // Ctrl+W deletes a word in the shell, so it stays there.
+        assertEquals(null, Shortcut.of(KeyEvent.KEYCODE_W, ctrl = true, shift = false))
+        assertEquals(null, Shortcut.of(KeyEvent.KEYCODE_1, ctrl = true, shift = true))
+        assertEquals("Ctrl+Shift+T", Shortcut.keys(Shortcut.NewTab))
+        assertEquals("Ctrl+3", Shortcut.keys(Shortcut.GoToTab(2)))
     }
 }

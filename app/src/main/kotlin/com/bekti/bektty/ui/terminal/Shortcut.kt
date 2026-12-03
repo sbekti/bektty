@@ -8,8 +8,9 @@ import com.bekti.bektty.R
 import com.bekti.bektty.terminal.Direction
 
 /**
- * App shortcuts on the terminal screen. They use Ctrl+Shift, as in other terminals, so that Ctrl
- * alone still reaches the shell. One key combination per action.
+ * App shortcuts on the terminal screen. They follow Chrome where its keys don't take ones the shell
+ * needs: Ctrl+Tab, Ctrl+Page Up and Down, Ctrl+1 to 9, and zoom. The rest use Ctrl+Shift, as in other
+ * terminals, so that Ctrl+T, Ctrl+W, and Ctrl+F still reach the shell.
  */
 sealed interface Shortcut {
     data object NewTab : Shortcut
@@ -21,7 +22,11 @@ sealed interface Shortcut {
 
     data object PreviousTab : Shortcut
 
+    /** The tab at [index], from 0, as Ctrl+1 to Ctrl+8 in Chrome. */
     data class GoToTab(val index: Int) : Shortcut
+
+    /** The last tab, as Ctrl+9 in Chrome. */
+    data object LastTab : Shortcut
 
     data object SplitRight : Shortcut
 
@@ -45,12 +50,15 @@ sealed interface Shortcut {
 
     companion object {
         /** The shortcut that [event] presses, if any. */
-        fun of(event: KeyEvent): Shortcut? {
-            if (!event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return null
-            val shift = event.isShiftPressed
-            val key = event.keyCode
+        fun of(event: KeyEvent): Shortcut? =
+            of(event.keyCode, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed || event.isMetaPressed)
+
+        /** The shortcut that [key] presses with these modifiers, if any. */
+        internal fun of(key: Int, ctrl: Boolean, shift: Boolean, altOrMeta: Boolean = false): Shortcut? {
+            if (!ctrl || altOrMeta) return null
             BY_KEY.firstOrNull { it.key == key && it.shift == shift }?.let { return it.shortcut }
-            if (shift && key in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9) return GoToTab(key - KeyEvent.KEYCODE_1)
+            if (!shift && key == KeyEvent.KEYCODE_9) return LastTab
+            if (!shift && key in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_8) return GoToTab(key - KeyEvent.KEYCODE_1)
             return null
         }
 
@@ -69,9 +77,10 @@ sealed interface Shortcut {
                 items += KeyboardShortcutInfo(
                     context.getString(R.string.shortcut_tab, number),
                     KeyEvent.KEYCODE_1 + number - 1,
-                    ctrlShift
+                    ctrl
                 )
             }
+            items += KeyboardShortcutInfo(context.getString(R.string.shortcut_last_tab), KeyEvent.KEYCODE_9, ctrl)
             items += KeyboardShortcutInfo(
                 context.getString(R.string.shortcut_new_line),
                 KeyEvent.KEYCODE_ENTER,
@@ -82,23 +91,28 @@ sealed interface Shortcut {
 
         /** The keys that press [shortcut], such as "Ctrl+Shift+T", or null when no keys do. */
         fun keys(shortcut: Shortcut): String? {
-            if (shortcut is GoToTab) return "Ctrl+Shift+${shortcut.index + 1}"
+            if (shortcut is GoToTab) return "Ctrl+${shortcut.index + 1}"
+            if (shortcut == LastTab) return "Ctrl+9"
             val entry = BY_KEY.firstOrNull { it.shortcut == shortcut } ?: return null
             return (if (entry.shift) "Ctrl+Shift+" else "Ctrl+") + keyName(entry.key)
         }
 
         private fun keyName(key: Int): String = when (key) {
             KeyEvent.KEYCODE_TAB -> "Tab"
+            KeyEvent.KEYCODE_PAGE_UP -> "Page Up"
+            KeyEvent.KEYCODE_PAGE_DOWN -> "Page Down"
             KeyEvent.KEYCODE_DPAD_LEFT -> "Left"
             KeyEvent.KEYCODE_DPAD_RIGHT -> "Right"
             KeyEvent.KEYCODE_DPAD_UP -> "Up"
             KeyEvent.KEYCODE_DPAD_DOWN -> "Down"
             KeyEvent.KEYCODE_EQUALS -> "="
             KeyEvent.KEYCODE_MINUS -> "-"
+            in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> ('A' + (key - KeyEvent.KEYCODE_A)).toString()
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> (key - KeyEvent.KEYCODE_0).toString()
             else -> KeyEvent.keyCodeToString(key).removePrefix("KEYCODE_")
         }
 
-        private const val TABS_BY_NUMBER = 9
+        private const val TABS_BY_NUMBER = 8
 
         private class Entry(val key: Int, val shift: Boolean, val shortcut: Shortcut, val label: Int)
 
@@ -107,6 +121,8 @@ sealed interface Shortcut {
             Entry(KeyEvent.KEYCODE_W, true, Close, R.string.shortcut_close),
             Entry(KeyEvent.KEYCODE_TAB, false, NextTab, R.string.shortcut_next_tab),
             Entry(KeyEvent.KEYCODE_TAB, true, PreviousTab, R.string.shortcut_previous_tab),
+            Entry(KeyEvent.KEYCODE_PAGE_DOWN, false, NextTab, R.string.shortcut_next_tab),
+            Entry(KeyEvent.KEYCODE_PAGE_UP, false, PreviousTab, R.string.shortcut_previous_tab),
             Entry(KeyEvent.KEYCODE_D, true, SplitRight, R.string.split_right),
             Entry(KeyEvent.KEYCODE_E, true, SplitDown, R.string.split_down),
             Entry(KeyEvent.KEYCODE_DPAD_LEFT, true, FocusPane(Direction.Left), R.string.shortcut_pane_left),
