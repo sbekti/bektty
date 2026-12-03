@@ -14,11 +14,45 @@ data class AppData(
 
 /** Preferences that apply to every host. */
 @Serializable
-data class Settings(val fontSize: Int = DEFAULT_FONT_SIZE) {
+data class Settings(
+    val theme: AppTheme = AppTheme.System,
+    val colorScheme: String = DEFAULT_SCHEME,
+    val font: TerminalFont = TerminalFont.JetBrainsMono,
+    val fontSize: Int = DEFAULT_FONT_SIZE,
+    /** How much inactive panes fade, from 0 (not at all) to 1 (fully). */
+    val dimInactive: Float = DEFAULT_DIM,
+    val remoteCopy: Boolean = true,
+    val confirmPaste: Boolean = true,
+    val copyOnSelect: Boolean = false,
+    val vibrateOnBell: Boolean = true,
+    /** The extra keys row: built-in key ids and custom key ids, in order. */
+    val extraKeys: List<String> = DEFAULT_EXTRA_KEYS,
+    val customKeys: List<CustomKey> = emptyList(),
+    /** tmux's prefix key, in the key sequence format of [CustomKey.sequence]. */
+    val tmuxPrefix: String = DEFAULT_TMUX_PREFIX
+) {
+    enum class AppTheme { System, Light, Dark }
+
+    enum class TerminalFont { JetBrainsMono, System }
+
     companion object {
         const val DEFAULT_FONT_SIZE = 14
+        const val DEFAULT_SCHEME = "bektty"
+        const val DEFAULT_DIM = 0.35f
+        const val DEFAULT_TMUX_PREFIX = "C-b"
+        val DEFAULT_EXTRA_KEYS = listOf(
+            "shortcuts", "esc", "tab", "shift_tab", "ctrl", "alt", "ctrl_c",
+            "left", "up", "down", "right", "slash", "tilde", "dash", "pipe", "paste"
+        )
     }
 }
+
+/**
+ * A key the user made: a [label] for its button, and the keys or text it sends, such as
+ * `C-b, c` or `text:/compact, Enter`.
+ */
+@Serializable
+data class CustomKey(val id: String = "custom:" + UUID.randomUUID(), val label: String, val sequence: String)
 
 @Serializable
 data class Host(

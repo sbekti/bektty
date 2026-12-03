@@ -1,0 +1,36 @@
+package com.bekti.bektty.ui.settings
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.bekti.bektty.R
+
+/** How terminals handle the clipboard and the bell. */
+@Composable
+fun TerminalSettingsScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
+    val settings = access.settings
+    SettingsPage(stringResource(R.string.terminal), onBack) {
+        SectionTitle(stringResource(R.string.clipboard))
+        SwitchRow(
+            stringResource(R.string.remote_copy),
+            stringResource(R.string.remote_copy_summary),
+            settings.remoteCopy
+        ) { on -> access.update { it.copy(remoteCopy = on) } }
+        SwitchRow(
+            stringResource(R.string.confirm_paste),
+            stringResource(R.string.confirm_paste_summary),
+            settings.confirmPaste
+        ) { on -> access.update { it.copy(confirmPaste = on) } }
+        SwitchRow(
+            stringResource(R.string.copy_on_select),
+            stringResource(R.string.copy_on_select_summary),
+            settings.copyOnSelect
+        ) { on -> access.update { it.copy(copyOnSelect = on) } }
+
+        SectionTitle(stringResource(R.string.bell))
+        SwitchRow(
+            stringResource(R.string.vibrate_on_bell),
+            stringResource(R.string.vibrate_on_bell_summary),
+            settings.vibrateOnBell
+        ) { on -> access.update { it.copy(vibrateOnBell = on) } }
+    }
+}

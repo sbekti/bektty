@@ -26,6 +26,23 @@ the shell. Android lists them when you press Meta+/.
 | Ctrl+Shift+H | Show hosts |
 | Shift+Enter | New line in Claude Code, Codex, and similar prompts |
 
+## Extra keys and shortcuts
+
+On touch keyboards, a row of extra keys sits above the keyboard. Its bolt key
+opens a panel of shortcuts for Claude Code, Codex, tmux, and your own custom
+keys. Settings, Keyboard chooses the keys on the row and their order.
+
+Custom keys send keys and text as steps separated by commas:
+
+| Step | Sends |
+|---|---|
+| `C-b`, `M-p`, `S-Tab` | A key with Ctrl, Alt, or Shift |
+| `Esc`, `Tab`, `Enter`, `Up`, `PgUp`, `F5` | A named key |
+| `text:git status` | Text as it is. Write `\,` for a comma |
+
+For example, `C-b, c` opens a tmux window, and `text:/compact, Enter` runs
+a Claude Code command.
+
 ## Requirements
 
 - Android 12 or newer on arm64

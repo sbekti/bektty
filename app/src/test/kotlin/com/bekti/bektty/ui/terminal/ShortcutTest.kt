@@ -1,0 +1,46 @@
+package com.bekti.bektty.ui.terminal
+
+import com.bekti.bektty.data.CustomKey
+import com.bekti.bektty.data.Settings
+import com.bekti.bektty.terminal.KeySequence
+import com.termux.terminal.KeyHandler
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+
+class ShortcutTest {
+    @Test fun everyPanelShortcutParses() {
+        for (tab in ShortcutTab.entries) {
+            for (shortcut in shortcuts(tab, Settings.DEFAULT_TMUX_PREFIX, emptyList())) {
+                assertNotNull("${tab.name} ${shortcut.cap}", KeySequence.parseOrNull(shortcut.sequence))
+            }
+        }
+    }
+
+    @Test fun tmuxSymbolsGoAsTextAfterThePrefix() {
+        val split = shortcuts(ShortcutTab.Tmux, "C-a", emptyList()).first { it.cap == "%" }
+        assertEquals(
+            listOf(
+                KeySequence.Step.Char('a'.code, KeyHandler.KEYMOD_CTRL),
+                KeySequence.Step.Text("%")
+            ),
+            KeySequence.parse(split.sequence).steps
+        )
+    }
+
+    @Test fun defaultRowHasEveryKeyAndSkipsMissingOnes() {
+        assertEquals(
+            Settings.DEFAULT_EXTRA_KEYS,
+            ExtraKey.resolve(Settings.DEFAULT_EXTRA_KEYS, emptyList()).map {
+                it.id
+            }
+        )
+        val custom = CustomKey(id = "custom:1", label = "gs", sequence = "text:git status, Enter")
+        assertEquals(
+            listOf("esc", "custom:1"),
+            ExtraKey.resolve(listOf("esc", "gone", "custom:1"), listOf(custom)).map {
+                it.id
+            }
+        )
+    }
+}

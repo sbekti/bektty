@@ -1,8 +1,6 @@
 package com.bekti.bektty.ui.terminal
 
 import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -39,87 +37,88 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
+import com.bekti.bektty.terminal.KeySequence
 import com.bekti.bektty.terminal.StickyModifiers
 import com.bekti.bektty.terminal.StickyModifiers.Companion.next
-import com.bekti.bektty.terminal.TerminalInput
-import com.termux.terminal.KeyHandler
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Keys that touch keyboards lack, in one row above the keyboard, chosen for shells and coding
- * agents: Esc stops Claude Code and Codex, and Shift+Tab switches Claude Code's mode. Ctrl and Alt
- * apply to the next key, or stay on after a second tap. Arrows repeat while held. On narrow
- * screens the row scrolls sideways.
+ * Keys that touch keyboards lack, in one row above the keyboard. Settings chooses [keys] and their
+ * order. Ctrl and Alt apply to the next key, or stay on after a second tap. Arrows repeat while
+ * held. On narrow screens the row scrolls sideways.
  */
 @Composable
-internal fun ExtraKeys(input: TerminalInput?, modifiers: StickyModifiers, onPaste: () -> Unit) {
-    fun key(code: Int, mods: Int = 0): () -> Unit = { input?.sendKey(code, mods) }
-    fun text(text: String): () -> Unit = { input?.sendText(text) }
+internal fun ExtraKeys(
+    keys: List<ExtraKey>,
+    modifiers: StickyModifiers,
+    panelOpen: Boolean,
+    onSend: (KeySequence) -> Unit,
+    onPaste: () -> Unit,
+    onPanel: () -> Unit
+) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp)) {
         // Every key at least a touch target wide, sharing any extra space.
-        val width = maxOf(MIN_KEY_WIDTH, maxWidth / KEY_COUNT)
+        val width = maxOf(MIN_KEY_WIDTH, maxWidth / keys.size.coerceAtLeast(1))
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextKey("Esc", width, onPress = key(KeyEvent.KEYCODE_ESCAPE))
-            TextKey("Tab", width, onPress = key(KeyEvent.KEYCODE_TAB))
-            TextKey("⇧Tab", width, stringResource(R.string.key_shift_tab), key(KeyEvent.KEYCODE_TAB, SHIFT))
-            ModifierKey("Ctrl", width, modifiers.ctrl) { modifiers.ctrl = modifiers.ctrl.next() }
-            ModifierKey("Alt", width, modifiers.alt) { modifiers.alt = modifiers.alt.next() }
-            TextKey("^C", width, stringResource(R.string.key_interrupt), text("\u0003"))
-            IconKey(
-                R.drawable.ic_chevron_left,
-                stringResource(R.string.key_left),
-                width,
-                key(KeyEvent.KEYCODE_DPAD_LEFT)
-            )
-            IconKey(R.drawable.ic_expand_less, stringResource(R.string.key_up), width, key(KeyEvent.KEYCODE_DPAD_UP))
-            IconKey(
-                R.drawable.ic_expand_more,
-                stringResource(R.string.key_down),
-                width,
-                key(KeyEvent.KEYCODE_DPAD_DOWN)
-            )
-            IconKey(
-                R.drawable.ic_chevron_right,
-                stringResource(R.string.key_right),
-                width,
-                key(KeyEvent.KEYCODE_DPAD_RIGHT)
-            )
-            TextKey("/", width, onPress = text("/"))
-            TextKey("~", width, onPress = text("~"))
-            TextKey("-", width, onPress = text("-"))
-            TextKey("|", width, onPress = text("|"))
-            IconKey(R.drawable.ic_content_paste, stringResource(R.string.paste), width, onPaste, repeats = false)
+            keys.forEach { key ->
+                val name = key.name()
+                when (key) {
+                    is ExtraKey.Modifier -> {
+                        val ctrl = key.id == ExtraKey.CTRL
+                        val state = if (ctrl) modifiers.ctrl else modifiers.alt
+                        Key(
+                            name,
+                            width,
+                            repeats = false,
+                            on = state != StickyModifiers.State.Off,
+                            locked = state == StickyModifiers.State.Locked,
+                            onPress = { if (ctrl) modifiers.ctrl = state.next() else modifiers.alt = state.next() }
+                        ) { color -> Cap(key, color) }
+                    }
+
+                    is ExtraKey.Action -> {
+                        val panel = key.id == ExtraKey.SHORTCUTS
+                        Key(
+                            name,
+                            width,
+                            repeats = false,
+                            on = panel && panelOpen,
+                            onPress = if (panel) onPanel else onPaste
+                        ) { color ->
+                            Cap(key, color)
+                        }
+                    }
+
+                    is ExtraKey.Send -> Key(name, width, key.repeats, onPress = { onSend(key.sequence) }) { color ->
+                        Cap(key, color)
+                    }
+                }
+            }
         }
     }
 }
 
+/** A key's [ExtraKey.cap] or [ExtraKey.icon]. */
 @Composable
-private fun TextKey(cap: String, width: Dp, description: String = cap, onPress: () -> Unit) =
-    Key(description, width, repeats = false, onPress = onPress) { color ->
-        Text(cap, style = MaterialTheme.typography.labelLarge, color = color)
+internal fun Cap(key: ExtraKey, color: Color) {
+    val icon = key.icon
+    if (icon != null) {
+        Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+    } else {
+        Text(
+            key.cap.orEmpty(),
+            style = MaterialTheme.typography.labelLarge,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
-
-/** Ctrl or Alt: filled while on, with a bar under the label while locked. */
-@Composable
-private fun ModifierKey(cap: String, width: Dp, state: StickyModifiers.State, onPress: () -> Unit) =
-    Key(cap, width, repeats = false, state = state, onPress = onPress) { color ->
-        Text(cap, style = MaterialTheme.typography.labelLarge, color = color)
-    }
-
-@Composable
-private fun IconKey(
-    @DrawableRes icon: Int,
-    description: String,
-    width: Dp,
-    onPress: () -> Unit,
-    repeats: Boolean = true
-) = Key(description, width, repeats, onPress = onPress) { color ->
-    Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
 }
 
 /**
@@ -131,7 +130,8 @@ private fun Key(
     description: String,
     width: Dp,
     repeats: Boolean,
-    state: StickyModifiers.State = StickyModifiers.State.Off,
+    on: Boolean = false,
+    locked: Boolean = false,
     onPress: () -> Unit,
     content: @Composable (color: Color) -> Unit
 ) {
@@ -141,8 +141,6 @@ private fun Key(
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         press()
     }
-    val on = state != StickyModifiers.State.Off
-    val locked = state == StickyModifiers.State.Locked
     val lockedLabel = stringResource(R.string.key_locked)
     Box(
         Modifier
@@ -200,7 +198,5 @@ private fun Key(
 }
 
 private val MIN_KEY_WIDTH = 48.dp
-private const val KEY_COUNT = 15
-private const val SHIFT = KeyHandler.KEYMOD_SHIFT
 private const val REPEAT_DELAY_MS = 400L
 private const val REPEAT_INTERVAL_MS = 50L

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.os.Build
 import android.view.KeyEvent
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -32,11 +33,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
 import com.bekti.bektty.MainActivity
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
@@ -58,17 +62,14 @@ import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.session.Status
 import com.bekti.bektty.session.Tab
 import com.bekti.bektty.session.Workspace
+import com.bekti.bektty.terminal.KeySequence
 import com.bekti.bektty.terminal.StickyModifiers
 import com.bekti.bektty.terminal.TerminalPane
-import com.bekti.bektty.terminal.TerminalTheme
+import com.bekti.bektty.terminal.TerminalScheme
 import com.bekti.bektty.terminal.TerminalView
 import com.bekti.bektty.terminal.neighbor
 import com.bekti.bektty.ui.components.ConfirmDialog
 import kotlinx.coroutines.launch
-
-/** Terminal colors as Compose colors, for the chrome around the terminal. */
-internal val TerminalBackground = Color(TerminalTheme.BACKGROUND)
-internal val TerminalForeground = Color(TerminalTheme.FOREGROUND)
 
 /** A confirmation for an action that stops programs. */
 private sealed interface Confirm {
@@ -86,27 +87,48 @@ private sealed interface Confirm {
  * after which the screen closes.
  */
 @Composable
-fun TerminalScreen(workspace: Workspace, fontSize: Int, onFontSize: (Int) -> Unit, onBack: () -> Unit) {
+fun TerminalScreen(workspace: Workspace, settings: Settings, onFontSize: (Int) -> Unit, onBack: () -> Unit) {
+    val scheme = remember(settings.colorScheme) { TerminalScheme.byId(settings.colorScheme) }
+    CompositionLocalProvider(LocalTerminalScheme provides scheme) {
+        TerminalContent(workspace, settings, onFontSize, onBack)
+    }
+}
+
+@Composable
+private fun TerminalContent(workspace: Workspace, settings: Settings, onFontSize: (Int) -> Unit, onBack: () -> Unit) {
+    val fontSize = settings.fontSize
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var finding by remember { mutableStateOf(false) }
     var view by remember { mutableStateOf<TerminalView?>(null) }
     val modifiers = remember { StickyModifiers() }
+    var panelOpen by remember { mutableStateOf(false) }
+    var panelTab by rememberSaveable { mutableStateOf(ShortcutTab.ClaudeCode) }
+    val extraKeys = remember(settings.extraKeys, settings.customKeys) {
+        ExtraKey.resolve(settings.extraKeys, settings.customKeys)
+    }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
     val hostName = workspace.host.displayName
     val copiedMessage = stringResource(R.string.remote_copied, hostName)
-    DarkSystemBars()
+    DarkSystemBars(LocalTerminalScheme.current.dark)
+
+    fun send(sequence: KeySequence) {
+        val input = view?.input ?: return
+        scope.launch { input.play(sequence) }
+    }
 
     fun paste() {
         val pane = workspace.selected?.focused ?: return
         val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
         if (text.isNullOrEmpty()) return
-        if (text.contains('\n') || text.contains('\r')) confirm = Confirm.Paste(pane, text) else pane.paste(text)
+        val lines = text.contains('\n') || text.contains('\r')
+        if (lines && settings.confirmPaste) confirm = Confirm.Paste(pane, text) else pane.paste(text)
     }
 
     fun copy(text: String, remote: Boolean) {
+        if (remote && !settings.remoteCopy) return
         clipboard.setPrimaryClip(ClipData.newPlainText(hostName, text))
         // Android 13 and later show their own confirmation.
         if (remote && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -190,7 +212,7 @@ fun TerminalScreen(workspace: Workspace, fontSize: Int, onFontSize: (Int) -> Uni
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 TerminalArea(
                     workspace = workspace,
-                    fontSize = fontSize,
+                    settings = settings,
                     modifiers = modifiers,
                     onView = { view = it },
                     onShortcut = ::shortcutKey,
@@ -201,7 +223,31 @@ fun TerminalScreen(workspace: Workspace, fontSize: Int, onFontSize: (Int) -> Uni
                 if (!workspace.started) StartingUp(workspace, status)
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             }
-            if (workspace.started && !hasHardwareKeyboard()) ExtraKeys(view?.input, modifiers, ::paste)
+            if (workspace.started && !hasHardwareKeyboard()) {
+                // tmux's own keys aren't needed when its windows are tabs here.
+                val tabs = ShortcutTab.entries.filter { it != ShortcutTab.Tmux || !workspace.keepsRunning }
+                if (panelOpen) {
+                    ShortcutPanel(
+                        tabs = tabs,
+                        selected = panelTab.takeIf { it in tabs } ?: tabs.first(),
+                        onSelect = { panelTab = it },
+                        tmuxPrefix = settings.tmuxPrefix,
+                        custom = settings.customKeys,
+                        onSend = {
+                            panelOpen = false
+                            send(it)
+                        }
+                    )
+                }
+                ExtraKeys(
+                    keys = extraKeys,
+                    modifiers = modifiers,
+                    panelOpen = panelOpen,
+                    onSend = ::send,
+                    onPaste = ::paste,
+                    onPanel = { panelOpen = !panelOpen }
+                )
+            }
         }
     }
 
@@ -291,7 +337,7 @@ private const val PASTE_PREVIEW_LINES = 6
 @Composable
 private fun TerminalArea(
     workspace: Workspace,
-    fontSize: Int,
+    settings: Settings,
     modifiers: StickyModifiers,
     onView: (TerminalView) -> Unit,
     onShortcut: (KeyEvent) -> Boolean,
@@ -300,6 +346,14 @@ private fun TerminalArea(
     onFontSize: (Int) -> Unit
 ) {
     val tab = workspace.selected
+    val scheme = LocalTerminalScheme.current
+    val context = LocalContext.current
+    val typeface = remember(settings.font) {
+        when (settings.font) {
+            Settings.TerminalFont.JetBrainsMono -> ResourcesCompat.getFont(context, R.font.jetbrains_mono)
+            Settings.TerminalFont.System -> null
+        } ?: Typeface.MONOSPACE
+    }
     AndroidView(
         factory = { context ->
             TerminalView(context).apply {
@@ -310,7 +364,12 @@ private fun TerminalArea(
             }
         },
         update = { view ->
-            view.fontSize = fontSize
+            view.typeface = typeface
+            view.fontSize = settings.fontSize
+            view.scheme = scheme
+            view.dim = settings.dimInactive
+            view.copyOnSelect = settings.copyOnSelect
+            view.vibrateOnBell = settings.vibrateOnBell
             view.onShortcut = onShortcut
             view.onPaste = onPaste
             view.onCopy = onCopy
@@ -324,98 +383,15 @@ private fun TerminalArea(
     )
 }
 
-/** Progress or a failure, centered, until the first terminal opens. */
+/** Status and navigation bar icons that show over the terminal's background, restored on leaving. */
 @Composable
-private fun StartingUp(workspace: Workspace, status: Status) {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        if (status is Status.Failed) {
-            FailureText(status.failure, workspace.host.displayName, TextAlign.Center)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = workspace::disconnect) { Text(stringResource(R.string.close)) }
-                TextButton(onClick = workspace::retry) { Text(stringResource(R.string.try_again)) }
-            }
-        } else {
-            CircularProgressIndicator(color = TerminalForeground)
-            Text(
-                stringResource(R.string.connecting_to, workspace.host.displayName),
-                color = TerminalForeground,
-                style = MaterialTheme.typography.bodyLarge
-            )
-        }
-    }
-}
-
-/** A slim line under the top bar while reconnecting, or after reconnecting failed. */
-@Composable
-private fun StatusBanner(workspace: Workspace, status: Status) {
-    when (status) {
-        Status.Reconnecting -> Column(Modifier.fillMaxWidth()) {
-            Text(
-                stringResource(R.string.reconnecting),
-                color = TerminalForeground,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-            LinearProgressIndicator(Modifier.fillMaxWidth(), color = TerminalForeground)
-        }
-
-        is Status.Failed -> Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.weight(1f)) { FailureText(status.failure, workspace.host.displayName, TextAlign.Start) }
-            TextButton(onClick = workspace::disconnect) { Text(stringResource(R.string.close)) }
-            TextButton(onClick = workspace::retry) { Text(stringResource(R.string.try_again)) }
-        }
-
-        else -> Unit
-    }
-}
-
-@Composable
-private fun FailureText(failure: ConnectFailure, host: String, align: TextAlign) {
-    Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(failureMessage(failure, host), color = TerminalForeground, textAlign = align)
-        // What the server or library said, for the cases where it helps.
-        failure.detail?.takeIf { failure.reason != Reason.HostKeyChanged }?.let {
-            Text(
-                it,
-                color = TerminalForeground.copy(alpha = 0.7f),
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = align
-            )
-        }
-    }
-}
-
-@Composable
-private fun failureMessage(failure: ConnectFailure, host: String): String = when (failure.reason) {
-    Reason.HostNotFound -> stringResource(R.string.failure_host_not_found, host)
-    Reason.Refused -> stringResource(R.string.failure_refused, host)
-    Reason.Unreachable -> stringResource(R.string.failure_unreachable, host)
-    Reason.HostKeyChanged -> stringResource(R.string.failure_host_key_changed, host)
-    Reason.KeyMissing -> stringResource(R.string.failure_key_missing)
-    Reason.SignInRejected -> stringResource(R.string.failure_sign_in, host)
-    Reason.Canceled -> stringResource(R.string.failure_canceled)
-    Reason.EternalTerminal -> stringResource(R.string.failure_eternal_terminal, host)
-    Reason.Tmux -> stringResource(R.string.failure_tmux, host)
-    Reason.Lost -> stringResource(R.string.failure_lost, host)
-    Reason.Other -> stringResource(R.string.failure_other, host)
-}
-
-/** Light status and navigation bar icons over the dark terminal, restored on leaving. */
-@Composable
-private fun DarkSystemBars() {
+private fun DarkSystemBars(dark: Boolean) {
     val view = LocalView.current
-    DisposableEffect(view) {
+    DisposableEffect(view, dark) {
         val controller = (view.context as? Activity)?.window?.insetsController
         val light = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
         val previous = controller?.systemBarsAppearance ?: 0
-        controller?.setSystemBarsAppearance(0, light)
+        controller?.setSystemBarsAppearance(if (dark) 0 else light, light)
         onDispose { controller?.setSystemBarsAppearance(previous and light, light) }
     }
 }

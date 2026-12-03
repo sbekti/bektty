@@ -1,0 +1,109 @@
+package com.bekti.bektty.ui.terminal
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.bekti.bektty.R
+import com.bekti.bektty.session.ConnectFailure
+import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.session.Status
+import com.bekti.bektty.session.Workspace
+
+/** Progress or a failure, centered, until the first terminal opens. */
+@Composable
+internal fun StartingUp(workspace: Workspace, status: Status) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (status is Status.Failed) {
+            FailureText(status.failure, workspace.host.displayName, TextAlign.Center)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = workspace::disconnect) { Text(stringResource(R.string.close)) }
+                TextButton(onClick = workspace::retry) { Text(stringResource(R.string.try_again)) }
+            }
+        } else {
+            CircularProgressIndicator(color = TerminalForeground)
+            Text(
+                stringResource(R.string.connecting_to, workspace.host.displayName),
+                color = TerminalForeground,
+                style = MaterialTheme.typography.bodyLarge
+            )
+        }
+    }
+}
+
+/** A slim line under the top bar while reconnecting, or after reconnecting failed. */
+@Composable
+internal fun StatusBanner(workspace: Workspace, status: Status) {
+    when (status) {
+        Status.Reconnecting -> Column(Modifier.fillMaxWidth()) {
+            Text(
+                stringResource(R.string.reconnecting),
+                color = TerminalForeground,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = TerminalForeground)
+        }
+
+        is Status.Failed -> Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f)) { FailureText(status.failure, workspace.host.displayName, TextAlign.Start) }
+            TextButton(onClick = workspace::disconnect) { Text(stringResource(R.string.close)) }
+            TextButton(onClick = workspace::retry) { Text(stringResource(R.string.try_again)) }
+        }
+
+        else -> Unit
+    }
+}
+
+@Composable
+private fun FailureText(failure: ConnectFailure, host: String, align: TextAlign) {
+    Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(failureMessage(failure, host), color = TerminalForeground, textAlign = align)
+        // What the server or library said, for the cases where it helps.
+        failure.detail?.takeIf { failure.reason != Reason.HostKeyChanged }?.let {
+            Text(
+                it,
+                color = TerminalForeground.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = align
+            )
+        }
+    }
+}
+
+@Composable
+private fun failureMessage(failure: ConnectFailure, host: String): String = when (failure.reason) {
+    Reason.HostNotFound -> stringResource(R.string.failure_host_not_found, host)
+    Reason.Refused -> stringResource(R.string.failure_refused, host)
+    Reason.Unreachable -> stringResource(R.string.failure_unreachable, host)
+    Reason.HostKeyChanged -> stringResource(R.string.failure_host_key_changed, host)
+    Reason.KeyMissing -> stringResource(R.string.failure_key_missing)
+    Reason.SignInRejected -> stringResource(R.string.failure_sign_in, host)
+    Reason.Canceled -> stringResource(R.string.failure_canceled)
+    Reason.EternalTerminal -> stringResource(R.string.failure_eternal_terminal, host)
+    Reason.Tmux -> stringResource(R.string.failure_tmux, host)
+    Reason.Lost -> stringResource(R.string.failure_lost, host)
+    Reason.Other -> stringResource(R.string.failure_other, host)
+}

@@ -64,16 +64,48 @@ class TerminalView(context: Context) : View(context) {
     /** Called when pinching asks for a text size, in sp. */
     var onFontSize: (Int) -> Unit = {}
 
+    /** The font. */
+    var typeface: Typeface = Typeface.MONOSPACE
+        set(value) {
+            if (value == field) return
+            field = value
+            newRenderer()
+        }
+
     /** The text size in sp. */
     var fontSize = 0
         set(value) {
             if (value == field) return
             field = value
-            val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value.toFloat(), resources.displayMetrics)
-            renderer = TerminalRenderer(px.roundToInt(), Typeface.MONOSPACE)
-            reportGrid()
+            newRenderer()
+        }
+
+    /** The colors panes start from, and of the dividers and handles drawn here. */
+    var scheme: TerminalScheme = TerminalScheme.DEFAULT
+        set(value) {
+            field = value
+            dividerPaint.color = value.foreground
+            dividerPaint.alpha = DIVIDER_ALPHA
+            draggedDividerPaint.color = value.foreground
+            handlePaint.color = value.foreground
+            dimPaint.color = value.background
+            dimPaint.alpha = (dim * OPAQUE).roundToInt()
             invalidate()
         }
+
+    /** How much inactive panes fade, from 0 to 1. */
+    var dim: Float = Settings.DEFAULT_DIM
+        set(value) {
+            field = value
+            dimPaint.alpha = (value * OPAQUE).roundToInt()
+            invalidate()
+        }
+
+    /** Copies text as soon as it is selected. */
+    var copyOnSelect = false
+
+    /** Vibrates when a program on screen rings the bell. */
+    var vibrateOnBell = true
 
     private var tree: SplitTree? = null
     private var panes: Map<String, TerminalPane> = emptyMap()
@@ -86,21 +118,12 @@ class TerminalView(context: Context) : View(context) {
     private val inset = (INSET_DP * density).roundToInt()
     private val redraw: () -> Unit = ::postInvalidateOnAnimation
     private val remoteCopy: (String) -> Unit = { onCopy(it, true) }
+    private val bell: () -> Unit = { if (vibrateOnBell) performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
 
-    private val dividerPaint = Paint().apply {
-        color = TerminalTheme.FOREGROUND
-        alpha = DIVIDER_ALPHA
-        strokeWidth = density
-    }
-    private val draggedDividerPaint = Paint().apply {
-        color = TerminalTheme.FOREGROUND
-        strokeWidth = density * 2
-    }
-    private val dimPaint = Paint().apply {
-        color = TerminalTheme.BACKGROUND
-        alpha = (TerminalTheme.INACTIVE_DIM * OPAQUE).roundToInt()
-    }
-    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TerminalTheme.FOREGROUND }
+    private val dividerPaint = Paint().apply { strokeWidth = density }
+    private val draggedDividerPaint = Paint().apply { strokeWidth = density * 2 }
+    private val dimPaint = Paint()
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /** What a touch or mouse drag is doing, once it is known. */
     private sealed interface Drag {
@@ -211,6 +234,7 @@ class TerminalView(context: Context) : View(context) {
         defaultFocusHighlightEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         fontSize = Settings.DEFAULT_FONT_SIZE
+        scheme = TerminalScheme.DEFAULT
     }
 
     /** Shows [tree] with [panes], [focusedId] being the pane that gets input. */
@@ -227,11 +251,21 @@ class TerminalView(context: Context) : View(context) {
         pane.onChange = redraw
         // Only the panes on screen may copy, so a program in the background can't fill the clipboard.
         pane.onCopy = remoteCopy
+        pane.onBell = bell
     }
 
     private fun release(pane: TerminalPane) {
         if (pane.onChange === redraw) pane.onChange = null
         if (pane.onCopy === remoteCopy) pane.onCopy = null
+        if (pane.onBell === bell) pane.onBell = null
+    }
+
+    private fun newRenderer() {
+        if (fontSize == 0) return
+        val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, fontSize.toFloat(), resources.displayMetrics)
+        renderer = TerminalRenderer(px.roundToInt(), typeface)
+        reportGrid()
+        invalidate()
     }
 
     override fun onAttachedToWindow() {
@@ -259,11 +293,12 @@ class TerminalView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         // Compose hosts views without clipping, so stay inside this view's bounds.
         canvas.clipRect(0, 0, width, height)
-        canvas.drawColor(TerminalTheme.BACKGROUND)
+        canvas.drawColor(scheme.background)
         val tree = tree ?: return
         val leaves = tree.leaves()
         for (leaf in leaves) {
             val pane = panes[leaf.id] ?: continue
+            pane.applyScheme(scheme)
             val rect = leaf.rect
             val width = rect.columns * cellWidth
             val height = (rect.rows * cellHeight).toFloat()
@@ -475,7 +510,10 @@ class TerminalView(context: Context) : View(context) {
         if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) return
         drag = null
         when (current) {
-            is Drag.Select, is Drag.Handle -> if (handles) showToolbar(null)
+            is Drag.Select, is Drag.Handle -> {
+                if (copyOnSelect) selectedText()?.takeIf { it.isNotEmpty() }?.let { onCopy(it, false) }
+                if (handles) showToolbar(null)
+            }
 
             is Drag.Divider -> {
                 if (current.size != current.group.children[current.index].size(current.group)) {
@@ -687,10 +725,11 @@ class TerminalView(context: Context) : View(context) {
 
     private fun selected(): TerminalPane? = panes.values.firstOrNull { it.selection != null }
 
+    private fun selectedText(): String? = selected()?.let { pane -> pane.selection?.let(pane.emulator::text) }
+
     /** Copies the selected text, then clears the selection. */
     fun copySelection(): Boolean {
-        val pane = selected() ?: return false
-        val text = pane.emulator.text(pane.selection ?: return false)
+        val text = selectedText() ?: return false
         clearSelection()
         if (text.isNotEmpty()) onCopy(text, false)
         return true

@@ -17,16 +17,16 @@ public final class TerminalColors {
 
     private final int[] defaultColors = COLOR_SCHEME.mDefaultColors.clone();
 
-    /** Set the foreground, background and cursor defaults for this terminal. */
-    public void setTheme(int foreground, int background) {
-        setDefault(TextStyle.COLOR_INDEX_FOREGROUND, foreground);
-        setDefault(TextStyle.COLOR_INDEX_BACKGROUND, background);
-        setDefault(TextStyle.COLOR_INDEX_CURSOR, foreground);
-    }
-
-    private void setDefault(int index, int color) {
-        defaultColors[index] = color;
-        mCurrentColors[index] = color;
+    /**
+     * Set the default colors for this terminal: the 16 ANSI colors, then foreground, background and
+     * cursor. Colors programs changed go back to the new defaults.
+     */
+    public void setTheme(int[] ansi, int foreground, int background, int cursor) {
+        System.arraycopy(ansi, 0, defaultColors, 0, 16);
+        defaultColors[TextStyle.COLOR_INDEX_FOREGROUND] = foreground;
+        defaultColors[TextStyle.COLOR_INDEX_BACKGROUND] = background;
+        defaultColors[TextStyle.COLOR_INDEX_CURSOR] = cursor;
+        reset();
     }
 
     /** Create a new instance with default colors from the theme. */

@@ -37,6 +37,13 @@ class TerminalPane(
     /** Called when the remote program copies text, with OSC 52. */
     var onCopy: ((String) -> Unit)? = null
 
+    /** Called when the remote program rings the bell. */
+    var onBell: (() -> Unit)? = null
+
+    /** The colors this terminal starts from. Programs may change some of them. */
+    var scheme: TerminalScheme = TerminalScheme.DEFAULT
+        private set
+
     /** Called after the grid size changes, to tell the server. */
     var onResize: ((columns: Int, rows: Int) -> Unit)? = null
 
@@ -54,7 +61,9 @@ class TerminalPane(
 
         override fun onPasteTextFromClipboard() = Unit
 
-        override fun onBell() = Unit
+        override fun onBell() {
+            onBell?.invoke()
+        }
 
         override fun onColorsChanged() = Unit
     }
@@ -64,7 +73,7 @@ class TerminalPane(
 
     private fun newEmulator(columns: Int, rows: Int) =
         TerminalEmulator(output, columns, rows, CELL_WIDTH_PX, CELL_HEIGHT_PX, HISTORY_ROWS, null).apply {
-            mColors.setTheme(TerminalTheme.FOREGROUND, TerminalTheme.BACKGROUND)
+            mColors.setTheme(scheme.ansi, scheme.foreground, scheme.background, scheme.cursor)
         }
 
     val history: Int get() = emulator.screen.activeTranscriptRows
@@ -118,6 +127,13 @@ class TerminalPane(
     fun select(selection: Selection?) {
         if (selection == this.selection) return
         this.selection = selection
+        onChange?.invoke()
+    }
+
+    fun applyScheme(scheme: TerminalScheme) {
+        if (scheme === this.scheme) return
+        this.scheme = scheme
+        emulator.mColors.setTheme(scheme.ansi, scheme.foreground, scheme.background, scheme.cursor)
         onChange?.invoke()
     }
 

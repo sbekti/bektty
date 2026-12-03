@@ -25,11 +25,15 @@ import com.bekti.bektty.data.Settings
 import com.bekti.bektty.ui.hosts.HostsScreen
 import com.bekti.bektty.ui.hosts.HostsViewModel
 import com.bekti.bektty.ui.settings.AboutScreen
+import com.bekti.bektty.ui.settings.AppearanceScreen
+import com.bekti.bektty.ui.settings.KeyboardScreen
 import com.bekti.bektty.ui.settings.KeysScreen
 import com.bekti.bektty.ui.settings.KeysViewModel
+import com.bekti.bektty.ui.settings.SettingsAccess
 import com.bekti.bektty.ui.settings.SettingsCategory
 import com.bekti.bektty.ui.settings.SettingsPlaceholder
 import com.bekti.bektty.ui.settings.SettingsScreen
+import com.bekti.bektty.ui.settings.TerminalSettingsScreen
 import com.bekti.bektty.ui.terminal.TerminalScreen
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -71,15 +75,21 @@ fun BekttyApp() {
         }
     }
 
+    // The host list always stays.
+    fun pop() {
+        if (backStack.size > 1) backStack.removeLastOrNull()
+    }
+
+    /** The back arrow. Side by side, the category list and its page are one screen, so it leaves both. */
     fun back() {
-        // Side by side, the category list and its page are one screen, so Back leaves both.
-        if (twoPane && backStack.lastOrNull() is SettingsDetailRoute) backStack.removeLastOrNull()
-        backStack.removeLastOrNull()
+        if (twoPane && backStack.lastOrNull() is SettingsDetailRoute) pop()
+        pop()
     }
 
     NavDisplay(
         backStack = backStack,
-        onBack = ::back,
+        // System Back. Navigation 3 calls this once for each entry of the screen it leaves.
+        onBack = ::pop,
         sceneStrategies = listOf(listDetail),
         entryDecorators = listOf(
             rememberSaveableStateHolderNavEntryDecorator(),
@@ -105,7 +115,7 @@ fun BekttyApp() {
                 if (workspace != null) {
                     TerminalScreen(
                         workspace = workspace,
-                        fontSize = settings.fontSize,
+                        settings = settings,
                         onFontSize = { size -> scope.launch { vault.updateSettings { it.copy(fontSize = size) } } },
                         onBack = ::back
                     )
@@ -126,7 +136,11 @@ fun BekttyApp() {
             entry<SettingsDetailRoute>(metadata = ListDetailSceneStrategy.detailPane()) { route ->
                 // Detail pages show a back arrow only when they fill the window.
                 val onBack = if (twoPane) null else ::back
+                val access = SettingsAccess(settings) { change -> scope.launch { vault.updateSettings(change) } }
                 when (route.category) {
+                    SettingsCategory.Appearance -> AppearanceScreen(access, onBack)
+                    SettingsCategory.Terminal -> TerminalSettingsScreen(access, onBack)
+                    SettingsCategory.Keyboard -> KeyboardScreen(access, onBack)
                     SettingsCategory.Keys -> KeysScreen(viewModel { KeysViewModel(vault) }, onBack)
                     SettingsCategory.About -> AboutScreen(onBack)
                 }

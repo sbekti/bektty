@@ -9,6 +9,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import com.termux.terminal.KeyHandler
+import kotlinx.coroutines.delay
 
 /**
  * Turns keyboard input into what the [focused] pane receives: keys from a hardware keyboard, text
@@ -65,23 +66,39 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
         return true
     }
 
-    /** Sends key [keyCode] from the extra keys row, with KeyHandler [modifiers] of its own, as Shift+Tab has. */
-    fun sendKey(keyCode: Int, modifiers: Int = 0) {
-        val pane = focused() ?: return
-        connection?.flush()
-        val mods = this.modifiers.flags or modifiers
-        this.modifiers.used()
-        if (!pane.key(keyCode, mods)) {
-            val char = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).get(keyCode, 0)
-            if (char != 0) pane.type(typed(char, mods))
+    /**
+     * Sends [sequence] from the extra keys or a shortcut, with the sticky modifiers on its first
+     * step. Steps are spaced out, so a program reads Esc, Esc as two presses rather than one Alt+Esc.
+     */
+    suspend fun play(sequence: KeySequence) {
+        sequence.steps.forEachIndexed { index, step ->
+            if (index > 0) delay(STEP_DELAY_MS)
+            send(step)
         }
     }
 
-    /** Sends [text] from the extra keys row. */
-    fun sendText(text: String) {
+    private fun send(step: KeySequence.Step) {
         val pane = focused() ?: return
         connection?.flush()
-        typeText(pane, text)
+        when (step) {
+            is KeySequence.Step.Text -> typeText(pane, step.text)
+
+            is KeySequence.Step.Char -> {
+                val mods = modifiers.flags or step.modifiers
+                modifiers.used()
+                pane.type(typed(step.codePoint, mods))
+            }
+
+            is KeySequence.Step.Key -> {
+                val mods = modifiers.flags or step.modifiers
+                modifiers.used()
+                if (!pane.key(step.keyCode, mods)) {
+                    // Keys such as Space type a character.
+                    val char = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).get(step.keyCode, 0)
+                    if (char != 0) pane.type(typed(char, mods))
+                }
+            }
+        }
     }
 
     /** Types [text], with the sticky modifiers on its first character. */
@@ -128,6 +145,7 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
     }
 
     private companion object {
+        const val STEP_DELAY_MS = 30L
         const val MAX_DELETE = 128
         const val DELETE: Byte = 0x7f
     }
