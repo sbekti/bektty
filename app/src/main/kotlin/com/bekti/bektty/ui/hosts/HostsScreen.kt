@@ -5,10 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -238,7 +241,13 @@ private fun HostRow(
     onDisconnect: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
-    val connected = workspace?.status == Status.Connected
+    // A dot before the name, as Tailscale marks devices that are online.
+    val dot = when (workspace?.status) {
+        null -> null
+        Status.Connected -> CONNECTED
+        Status.Connecting, Status.Reconnecting -> CONNECTING
+        is Status.Failed -> MaterialTheme.colorScheme.error
+    }
     val status = when (workspace?.status) {
         null -> null
         Status.Connected -> R.string.connected
@@ -262,7 +271,7 @@ private fun HostRow(
                     Text(
                         features.joinToString(", "),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.run { if (connected) primary else onSurfaceVariant }
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -270,7 +279,7 @@ private fun HostRow(
         leadingContent = {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.run { if (connected) primary else secondaryContainer },
+                color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -283,16 +292,16 @@ private fun HostRow(
                 TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { menu = true })
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     val close = { menu = false }
-                    MenuItem(R.string.edit, R.drawable.ic_edit, close, onEdit)
-                    MenuItem(R.string.duplicate, R.drawable.ic_content_copy, close, onDuplicate)
-                    MenuItem(R.string.delete, R.drawable.ic_delete, close, onDelete)
+                    MenuItem(R.string.edit, R.drawable.ic_edit, close, onClick = onEdit)
+                    MenuItem(R.string.duplicate, R.drawable.ic_content_copy, close, onClick = onDuplicate)
+                    MenuItem(R.string.delete, R.drawable.ic_delete, close, onClick = onDelete)
                     if (workspace != null) {
                         HorizontalDivider()
                         MenuItem(
                             if (workspace.keepsRunning) R.string.detach else R.string.disconnect,
                             R.drawable.ic_link_off,
                             close,
-                            onDisconnect
+                            onClick = onDisconnect
                         )
                     }
                 }
@@ -300,9 +309,16 @@ private fun HostRow(
         },
         modifier = Modifier.onSecondaryClick { menu = true }
     ) {
-        Text(host.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            dot?.let { Box(Modifier.padding(end = 8.dp).size(8.dp).background(it, CircleShape)) }
+            Text(host.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
+
+// Green and amber that read on light and dark surfaces.
+private val CONNECTED = Color(0xFF34A853)
+private val CONNECTING = Color(0xFFF9AB00)
 
 @Composable
 private fun EmptyHosts(modifier: Modifier) {

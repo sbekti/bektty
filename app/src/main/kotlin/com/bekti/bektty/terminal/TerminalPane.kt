@@ -31,14 +31,31 @@ class TerminalPane(
     var selection: Selection? = null
         private set
 
-    /** Called after the screen changes, to redraw. */
-    var onChange: (() -> Unit)? = null
+    /** A view that shows this pane. */
+    interface Viewer {
+        /** The screen changed, so redraw. */
+        fun changed()
 
-    /** Called when the remote program copies text, with OSC 52. */
-    var onCopy: ((String) -> Unit)? = null
+        /** The remote program copied text, with OSC 52. */
+        fun copy(text: String)
 
-    /** Called when the remote program rings the bell. */
-    var onBell: (() -> Unit)? = null
+        /** The remote program rang the bell. */
+        fun bell()
+    }
+
+    // The views showing this pane, oldest first. Two can show it at once, as while switching screens:
+    // each redraws, and each stops watching only for itself. The newest copies and rings.
+    private val viewers = mutableListOf<Viewer>()
+
+    fun attach(viewer: Viewer) {
+        if (viewer !in viewers) viewers += viewer
+    }
+
+    fun detach(viewer: Viewer) {
+        viewers -= viewer
+    }
+
+    private fun changed() = viewers.forEach(Viewer::changed)
 
     /** Called when the remote program wants attention: a notification it sent, or the bell. */
     var onAlert: ((Alert) -> Unit)? = null
@@ -63,13 +80,13 @@ class TerminalPane(
         }
 
         override fun onCopyTextToClipboard(text: String?) {
-            if (!text.isNullOrEmpty()) onCopy?.invoke(text)
+            if (!text.isNullOrEmpty()) viewers.lastOrNull()?.copy(text)
         }
 
         override fun onPasteTextFromClipboard() = Unit
 
         override fun onBell() {
-            onBell?.invoke()
+            viewers.lastOrNull()?.bell()
             onAlert?.invoke(Alert.Bell)
         }
 
@@ -99,7 +116,7 @@ class TerminalPane(
         if (scrollback > 0) scrollback = (scrollback + scrolled).coerceAtMost(history)
         selection = selection?.shifted(scrolled)?.takeIf { it.start.row >= -history }
         emulator.clearScrollCounter()
-        onChange?.invoke()
+        changed()
     }
 
     /** Sends what the user typed and returns to the live screen. */
@@ -112,7 +129,7 @@ class TerminalPane(
         if (scrollback == 0 && selection == null) return
         scrollback = 0
         selection = null
-        onChange?.invoke()
+        changed()
     }
 
     fun type(text: String) = type(text.toByteArray())
@@ -141,7 +158,7 @@ class TerminalPane(
     fun select(selection: Selection?) {
         if (selection == this.selection) return
         this.selection = selection
-        onChange?.invoke()
+        changed()
     }
 
     /** Tells the program whether the user is looking at this pane, if it asked to know. */
@@ -151,28 +168,28 @@ class TerminalPane(
         if (style == cursorStyle) return
         cursorStyle = style
         emulator.setDefaultCursorStyle(style)
-        onChange?.invoke()
+        changed()
     }
 
     fun applyScheme(scheme: TerminalScheme) {
         if (scheme === this.scheme) return
         this.scheme = scheme
         emulator.mColors.setTheme(scheme.ansi, scheme.foreground, scheme.background, scheme.cursor)
-        onChange?.invoke()
+        changed()
     }
 
     /** Scrolls so that [row] is in view, near the middle. */
     fun reveal(row: Int) {
         if (row >= -scrollback && row < -scrollback + emulator.mRows) return
         scrollback = (emulator.mRows / 2 - row).coerceIn(0, history)
-        onChange?.invoke()
+        changed()
     }
 
     fun scrollBy(rows: Int) {
         val next = (scrollback + rows).coerceIn(0, history)
         if (next == scrollback) return
         scrollback = next
-        onChange?.invoke()
+        changed()
     }
 
     fun resize(columns: Int, rows: Int) {
@@ -182,7 +199,7 @@ class TerminalPane(
         // Lines rewrap, so the cells no longer hold the selected text.
         selection = null
         onResize?.invoke(emulator.mColumns, emulator.mRows)
-        onChange?.invoke()
+        changed()
     }
 
     /** Starts over with an empty screen and history, for tmux to load the pane's current content. */
@@ -190,7 +207,7 @@ class TerminalPane(
         emulator = newEmulator(columns.coerceAtLeast(MIN_SIZE), rows.coerceAtLeast(MIN_SIZE))
         scrollback = 0
         selection = null
-        onChange?.invoke()
+        changed()
     }
 
     private companion object {

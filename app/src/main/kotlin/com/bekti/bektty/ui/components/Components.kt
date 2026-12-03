@@ -35,6 +35,7 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,25 +57,41 @@ fun isCompactWidth(): Boolean =
 /** An icon button with a tooltip, shown on hover and long-press, that also labels it for TalkBack. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TooltipIconButton(@DrawableRes icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun TooltipIconButton(
+    @DrawableRes icon: Int,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Keys that do the same, shown in the tooltip, such as "Ctrl+Shift+T". */
+    keys: String? = null,
+    /** False for buttons that keyboard focus shouldn't reach, such as those over a terminal. */
+    focusable: Boolean = true
+) {
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-        tooltip = { PlainTooltip { Text(label) } },
+        tooltip = { PlainTooltip { Text(keys?.let { "$label ($it)" } ?: label) } },
         state = rememberTooltipState(),
         modifier = modifier
     ) {
-        IconButton(onClick = onClick) {
+        IconButton(onClick = onClick, modifier = Modifier.focusProperties { canFocus = focusable }) {
             Icon(painterResource(icon), contentDescription = label)
         }
     }
 }
 
-/** A dropdown menu item with an icon. Runs [close], then [onClick]. */
+/** A dropdown menu item with an icon, and the [keys] that do the same, if any. Runs [close], then [onClick]. */
 @Composable
-fun MenuItem(@StringRes label: Int, @DrawableRes icon: Int, close: () -> Unit, onClick: () -> Unit) {
+fun MenuItem(
+    @StringRes label: Int,
+    @DrawableRes icon: Int,
+    close: () -> Unit,
+    keys: String? = null,
+    onClick: () -> Unit
+) {
     DropdownMenuItem(
         text = { Text(stringResource(label)) },
         leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
+        trailingIcon = keys?.let { { Text(it, style = MaterialTheme.typography.labelMedium) } },
         onClick = {
             close()
             onClick()

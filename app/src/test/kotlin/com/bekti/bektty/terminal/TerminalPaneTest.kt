@@ -61,6 +61,28 @@ class TerminalPaneTest {
         assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
     }
 
+    @Test fun keepsRedrawingTheNewViewWhenTheOldOneLeavesLate() {
+        val redraws = mutableListOf<String>()
+        fun viewer(name: String) = object : TerminalPane.Viewer {
+            override fun changed() {
+                redraws += name
+            }
+
+            override fun copy(text: String) = Unit
+
+            override fun bell() = Unit
+        }
+        val old = viewer("old")
+        val new = viewer("new")
+        pane.attach(old)
+        // Switching screens: the new view attaches, the old one shows the pane once more, then leaves.
+        pane.attach(new)
+        pane.attach(old)
+        pane.detach(old)
+        pane.receive("x".toByteArray())
+        assertEquals(listOf("new"), redraws)
+    }
+
     @Test fun typingReturnsToTheLiveScreen() {
         pane.receive("a\r\nb\r\nc\r\nd".toByteArray())
         pane.scrollBy(1)

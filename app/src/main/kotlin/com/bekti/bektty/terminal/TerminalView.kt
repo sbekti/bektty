@@ -140,9 +140,15 @@ class TerminalView(context: Context) : View(context) {
     private val cellHeight get() = renderer.fontLineSpacing
     private val density = resources.displayMetrics.density
     private val inset = (INSET_DP * density).roundToInt()
-    private val redraw: () -> Unit = ::postInvalidateOnAnimation
-    private val remoteCopy: (String) -> Unit = { onCopy(it, true) }
-    private val bell: () -> Unit = { if (vibrateOnBell) performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+    private val viewer = object : TerminalPane.Viewer {
+        override fun changed() = postInvalidateOnAnimation()
+
+        override fun copy(text: String) = onCopy(text, true)
+
+        override fun bell() {
+            if (vibrateOnBell) performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        }
+    }
 
     private val dividerPaint = Paint().apply { strokeWidth = density }
     private val draggedDividerPaint = Paint().apply { strokeWidth = density * 2 }
@@ -288,18 +294,10 @@ class TerminalView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun watch(pane: TerminalPane) {
-        pane.onChange = redraw
-        // Only the panes on screen may copy, so a program in the background can't fill the clipboard.
-        pane.onCopy = remoteCopy
-        pane.onBell = bell
-    }
+    // Only the panes on screen may copy, so a program in the background can't fill the clipboard.
+    private fun watch(pane: TerminalPane) = pane.attach(viewer)
 
-    private fun release(pane: TerminalPane) {
-        if (pane.onChange === redraw) pane.onChange = null
-        if (pane.onCopy === remoteCopy) pane.onCopy = null
-        if (pane.onBell === bell) pane.onBell = null
-    }
+    private fun release(pane: TerminalPane) = pane.detach(viewer)
 
     private fun newRenderer() {
         if (fontSize == 0) return

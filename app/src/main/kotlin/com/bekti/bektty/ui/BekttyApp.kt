@@ -1,5 +1,8 @@
 package com.bekti.bektty.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
@@ -99,8 +102,16 @@ fun BekttyApp(hostToOpen: String?, onHostOpened: () -> Unit) {
         onHostOpened()
     }
 
+    fun openSettings() {
+        backStack.add(SettingsRoute)
+        if (twoPane) backStack.add(SettingsDetailRoute(SettingsCategory.entries.first()))
+    }
+
     NavDisplay(
         backStack = backStack,
+        // Screens change at once, without sliding. The predictive back gesture keeps its preview.
+        transitionSpec = { INSTANT },
+        popTransitionSpec = { INSTANT },
         // System Back. Navigation 3 calls this once for each entry of the screen it leaves.
         onBack = ::pop,
         sceneStrategies = listOf(listDetail),
@@ -116,10 +127,7 @@ fun BekttyApp(hostToOpen: String?, onHostOpened: () -> Unit) {
                         sessions.open(host)
                         backStack.add(TerminalRoute(host.id))
                     },
-                    onSettings = {
-                        backStack.add(SettingsRoute)
-                        if (twoPane) backStack.add(SettingsDetailRoute(SettingsCategory.entries.first()))
-                    }
+                    onSettings = ::openSettings
                 )
             }
             entry<TerminalRoute> { route ->
@@ -135,6 +143,7 @@ fun BekttyApp(hostToOpen: String?, onHostOpened: () -> Unit) {
                         workspace = workspace,
                         settings = settings,
                         onSettings = { change -> scope.launch { vault.updateSettings(change) } },
+                        onOpenSettings = ::openSettings,
                         onBack = ::back
                     )
                 } else {
@@ -177,3 +186,5 @@ fun BekttyApp(hostToOpen: String?, onHostOpened: () -> Unit) {
         }
     )
 }
+
+private val INSTANT = EnterTransition.None togetherWith ExitTransition.None

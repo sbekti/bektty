@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -64,13 +65,22 @@ internal fun TerminalTopBar(
     onFind: () -> Unit,
     onPasteImage: () -> Unit,
     onPorts: () -> Unit,
+    onSettings: () -> Unit,
     onDisconnect: () -> Unit,
     extraKeys: ExtraKeysToggle?
 ) {
     val compact = isCompactWidth()
     val hostName = workspace.host.displayName
     TopAppBar(
-        navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.back), onBack) },
+        navigationIcon = {
+            TooltipIconButton(
+                R.drawable.ic_arrow_back,
+                stringResource(R.string.back),
+                onBack,
+                keys = Shortcut.keys(Shortcut.Hosts),
+                focusable = false
+            )
+        },
         // The host is always named: as the title with the tab's title under it on phones,
         // and before the tab strip elsewhere.
         title = {
@@ -92,9 +102,15 @@ internal fun TerminalTopBar(
             if (compact) {
                 TabSwitcher(workspace, onCloseTab)
             } else {
-                TooltipIconButton(R.drawable.ic_add, stringResource(R.string.new_tab), workspace::newTab)
+                TooltipIconButton(
+                    R.drawable.ic_add,
+                    stringResource(R.string.new_tab),
+                    workspace::newTab,
+                    keys = Shortcut.keys(Shortcut.NewTab),
+                    focusable = false
+                )
             }
-            TerminalMenu(workspace, onClosePane, onFind, onPasteImage, onPorts, onDisconnect, extraKeys)
+            TerminalMenu(workspace, onClosePane, onFind, onPasteImage, onPorts, onSettings, onDisconnect, extraKeys)
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = TerminalBackground,
@@ -125,6 +141,7 @@ private fun TabStrip(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
             Tab(
                 selected = tab == workspace.selected,
                 onClick = { workspace.select(tab) },
+                modifier = NotFocusable,
                 selectedContentColor = TerminalForeground,
                 unselectedContentColor = TerminalForeground.copy(alpha = UNSELECTED_ALPHA)
             ) {
@@ -137,9 +154,12 @@ private fun TabStrip(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.widthIn(max = 200.dp)
                     )
-                    TooltipIconButton(R.drawable.ic_close, stringResource(R.string.close_tab, title), {
-                        onCloseTab(tab)
-                    })
+                    TooltipIconButton(
+                        R.drawable.ic_close,
+                        stringResource(R.string.close_tab, title),
+                        { onCloseTab(tab) },
+                        focusable = false
+                    )
                 }
             }
         }
@@ -159,7 +179,7 @@ private fun TabSwitcher(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
             tooltip = { PlainTooltip { Text(stringResource(R.string.tabs)) } },
             state = rememberTooltipState()
         ) {
-            IconButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = label }) {
+            IconButton(onClick = { open = true }, modifier = NotFocusable.semantics { contentDescription = label }) {
                 Box(
                     Modifier
                         .size(22.dp)
@@ -216,28 +236,47 @@ private fun TerminalMenu(
     onFind: () -> Unit,
     onPasteImage: () -> Unit,
     onPorts: () -> Unit,
+    onSettings: () -> Unit,
     onDisconnect: () -> Unit,
     extraKeys: ExtraKeysToggle?
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open = true })
+        TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), {
+            open = true
+        }, focusable = false)
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val close = { open = false }
             if (workspace.selected != null) {
-                MenuItem(R.string.split_right, R.drawable.ic_splitscreen_right, close) {
+                MenuItem(
+                    R.string.split_right,
+                    R.drawable.ic_splitscreen_right,
+                    close,
+                    Shortcut.keys(Shortcut.SplitRight)
+                ) {
                     workspace.split(horizontal = true)
                 }
-                MenuItem(R.string.split_down, R.drawable.ic_splitscreen_bottom, close) {
+                MenuItem(
+                    R.string.split_down,
+                    R.drawable.ic_splitscreen_bottom,
+                    close,
+                    Shortcut.keys(Shortcut.SplitDown)
+                ) {
                     workspace.split(horizontal = false)
                 }
                 if ((workspace.selected?.panes?.size ?: 0) > 1) {
-                    MenuItem(R.string.close_pane, R.drawable.ic_close, close, onClosePane)
+                    MenuItem(
+                        R.string.close_pane,
+                        R.drawable.ic_close,
+                        close,
+                        Shortcut.keys(Shortcut.Close),
+                        onClosePane
+                    )
                 }
                 HorizontalDivider()
-                MenuItem(R.string.find, R.drawable.ic_search, close, onFind)
-                MenuItem(R.string.paste_image, R.drawable.ic_image, close, onPasteImage)
-                MenuItem(R.string.open_port, R.drawable.ic_open_in_browser, close, onPorts)
+                MenuItem(R.string.find, R.drawable.ic_search, close, Shortcut.keys(Shortcut.Find), onFind)
+                MenuItem(R.string.paste_image, R.drawable.ic_image, close, onClick = onPasteImage)
+                MenuItem(R.string.open_port, R.drawable.ic_open_in_browser, close, onClick = onPorts)
                 extraKeys?.let { toggle ->
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.extra_keys)) },
@@ -254,11 +293,12 @@ private fun TerminalMenu(
                 }
                 HorizontalDivider()
             }
+            MenuItem(R.string.settings, R.drawable.ic_settings, close, onClick = onSettings)
             MenuItem(
                 if (workspace.keepsRunning) R.string.detach else R.string.disconnect,
                 R.drawable.ic_link_off,
                 close,
-                onDisconnect
+                onClick = onDisconnect
             )
         }
     }
@@ -268,3 +308,6 @@ private fun TerminalMenu(
 internal class ExtraKeysToggle(val shown: Boolean, val onToggle: () -> Unit)
 
 private const val UNSELECTED_ALPHA = 0.7f
+
+// Controls over the terminal leave keyboard focus with it, so typed keys always reach the shell.
+private val NotFocusable = Modifier.focusProperties { canFocus = false }

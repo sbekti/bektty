@@ -80,6 +80,24 @@ sealed interface Shortcut {
             return KeyboardShortcutGroup(context.getString(R.string.shortcuts), items)
         }
 
+        /** The keys that press [shortcut], such as "Ctrl+Shift+T", or null when no keys do. */
+        fun keys(shortcut: Shortcut): String? {
+            if (shortcut is GoToTab) return "Ctrl+Shift+${shortcut.index + 1}"
+            val entry = BY_KEY.firstOrNull { it.shortcut == shortcut } ?: return null
+            return (if (entry.shift) "Ctrl+Shift+" else "Ctrl+") + keyName(entry.key)
+        }
+
+        private fun keyName(key: Int): String = when (key) {
+            KeyEvent.KEYCODE_TAB -> "Tab"
+            KeyEvent.KEYCODE_DPAD_LEFT -> "Left"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "Right"
+            KeyEvent.KEYCODE_DPAD_UP -> "Up"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "Down"
+            KeyEvent.KEYCODE_EQUALS -> "="
+            KeyEvent.KEYCODE_MINUS -> "-"
+            else -> KeyEvent.keyCodeToString(key).removePrefix("KEYCODE_")
+        }
+
         private const val TABS_BY_NUMBER = 9
 
         private class Entry(val key: Int, val shift: Boolean, val shortcut: Shortcut, val label: Int)

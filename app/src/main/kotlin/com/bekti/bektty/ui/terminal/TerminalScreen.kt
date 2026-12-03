@@ -102,11 +102,12 @@ fun TerminalScreen(
     workspace: Workspace,
     settings: Settings,
     onSettings: ((Settings) -> Settings) -> Unit,
+    onOpenSettings: () -> Unit,
     onBack: () -> Unit
 ) {
     val scheme = remember(settings.colorScheme) { TerminalScheme.byId(settings.colorScheme) }
     CompositionLocalProvider(LocalTerminalScheme provides scheme) {
-        TerminalContent(workspace, settings, onSettings, onBack)
+        TerminalContent(workspace, settings, onSettings, onOpenSettings, onBack)
     }
 }
 
@@ -115,6 +116,7 @@ private fun TerminalContent(
     workspace: Workspace,
     settings: Settings,
     onSettings: ((Settings) -> Settings) -> Unit,
+    onOpenSettings: () -> Unit,
     onBack: () -> Unit
 ) {
     val fontSize = settings.fontSize
@@ -275,6 +277,7 @@ private fun TerminalContent(
                 pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onPorts = { showPorts = true },
+            onSettings = onOpenSettings,
             onDisconnect = { if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect },
             extraKeys = if (keyboard) {
                 ExtraKeysToggle(settings.extraKeysWithKeyboard) {
