@@ -1,0 +1,69 @@
+Builds the Eternal Terminal 7.1.1 client as an Android JNI library.
+
+- Link OpenSSL::Crypto explicitly and drop libutil, which Android doesn't have.
+- Don't fail on warnings. The NDK's newer Clang warns where upstream's doesn't.
+- Add the terminal-et library target around native/et-jni.cpp.
+- Use $TMPDIR for temporary files, since Android has no /tmp.
+- Skip the telemetry call that upstream leaves outside NO_TELEMETRY.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -353,7 +353,7 @@
+   ${ETERMINAL_SRCS} ${ETERMINAL_HDRS})
+ 
+ if(ANDROID)
+-  set(CORE_LIBRARIES OpenSSL::SSL ZLIB::ZLIB util)
++  set(CORE_LIBRARIES OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB)
+ elseif(FREEBSD)
+   set(CORE_LIBRARIES OpenSSL::SSL ZLIB::ZLIB util execinfo)
+ elseif(NETBSD)
+@@ -409,7 +409,7 @@
+   if(MSVC)
+     target_compile_options(${TARGET_NAME} PRIVATE /WX)
+   else()
+-    target_compile_options(${TARGET_NAME} PRIVATE -Werror)
++    target_compile_options(${TARGET_NAME} PRIVATE -Wno-error)
+   endif()
+ endmacro()
+ 
+@@ -1255,3 +1255,9 @@
+ 
+ # This must always be last!
+ include(CPack)
++
++# BekTTY: the Android client library, a JNI console around TerminalClient.
++add_library(terminal-et SHARED ${BEKTTY_JNI_SOURCE})
++target_link_libraries(terminal-et PRIVATE TerminalCommon et-lib ${PROTOBUF_LIBS}
++    ${sodium_LIBRARY_RELEASE} ${CORE_LIBRARIES} log)
++add_dependencies(terminal-et generated-code)
+--- a/src/base/PlatformUtilsUnix.cpp
++++ b/src/base/PlatformUtilsUnix.cpp
+@@ -2,7 +2,14 @@
+ #include "RawSocketUtils.hpp"
+ 
+ namespace et {
+-string GetTempDirectory() { return _PATH_TMP; }
++string GetTempDirectory() {
++#ifdef __ANDROID__
++  const char* path = getenv("TMPDIR");
++  return path && *path ? path : "/data/local/tmp";
++#else
++  return _PATH_TMP;
++#endif
++}
+ 
+ namespace {
+ template <typename Field>
+--- a/src/terminal/TerminalClient.cpp
++++ b/src/terminal/TerminalClient.cpp
+@@ -400,8 +400,10 @@
+       throw;
+     }
+ 
++#ifndef NO_TELEMETRY
+     TelemetryService::get()->logToDatadog("Connection Established",
+                                           el::Level::Info, __FILE__, __LINE__);
++#endif
+     break;
+   }
+   // The client id is half of the reconnect credential.
