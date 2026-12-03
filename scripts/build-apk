@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image=android-terminal-build:1
+variant="${1:-debug}"
+case "$variant" in
+    debug|release|emulator) ;;
+    *) printf '%s\n' 'Usage: scripts/build-apk [debug|release|emulator]' >&2; exit 2 ;;
+esac
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+    docker build -t "$image" .
+fi
+abi=arm64-v8a
+if [[ "$variant" = emulator ]]; then abi=x86_64; fi
+docker run --rm --init --user "$(id -u):$(id -g)" -v "$PWD:/project" "$image" /project/native/build-et "$abi"
+if [[ "$variant" != release ]]; then
+    exec scripts/gradle-docker "-PterminalAbi=$abi" :app:assembleDebug :app:testDebugUnitTest
+fi
+scripts/gradle-docker :app:assembleRelease :app:lintRelease

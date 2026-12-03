@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd /project
+abi="${1:-arm64-v8a}"
+case "$abi" in
+    arm64-v8a) target=aarch64-linux-android; openssl_target=android-arm64 ;;
+    x86_64) target=x86_64-linux-android; openssl_target=android-x86_64 ;;
+    *) exit 2 ;;
+esac
+work="/project/build/et/$abi"
+prefix="$work/deps"
+ndk="$ANDROID_HOME/ndk/28.2.13676358"
+compilers="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+mkdir -p "$prefix" "$work"
+cd "$work"
+fetch() {
+    if [[ ! -d "$1" ]]; then
+        mkdir -p "$1.extract"
+        curl --retry 3 -fsSL "$2" | tar xz -C "$1.extract" --strip-components=1
+        mv "$1.extract" "$1"
+    fi
+}
+cmake_android() {
+    cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+        -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-31 -DANDROID_STL=c++_static \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH="$prefix" "$@"
+}
+export PATH="$compilers:$PATH"
+if [[ ! -f "$prefix/lib/libsodium.a" ]]; then
+    fetch sodium https://download.libsodium.org/libsodium/releases/libsodium-1.0.20.tar.gz
+    (cd sodium
+        CC="${target}31-clang" AR=llvm-ar RANLIB=llvm-ranlib ./configure --host="$target" --prefix="$prefix" --disable-shared --with-pic
+        make -j4 install)
+fi
+if [[ ! -f "$prefix/lib/libssl.a" ]]; then
+    fetch openssl https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.5.7
+    (cd openssl
+        ANDROID_NDK_ROOT="$ndk" ./Configure "$openssl_target" -D__ANDROID_API__=31 -fPIC no-shared no-tests no-apps --prefix="$prefix" --libdir=lib
+        make -s -j4 build_libs
+        make -s -j1 install_dev)
+fi
+if [[ ! -f "$work/protoc/bin/protoc" ]]; then
+    curl --retry 3 -fsSLo protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-linux-x86_64.zip
+    unzip -oq protoc.zip -d protoc
+fi
+if [[ ! -f "$prefix/lib/libprotobuf.a" ]]; then
+    fetch protobuf https://codeload.github.com/protocolbuffers/protobuf/tar.gz/refs/tags/v21.12
+    cmake_android -S protobuf -B protobuf-build -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_BUILD_PROTOC_BINARIES=OFF -Dprotobuf_WITH_ZLIB=OFF
+    cmake --build protobuf-build --target install -j4
+fi
+fetch upstream https://codeload.github.com/MisterTea/EternalTerminal/tar.gz/refs/tags/et-v7.1.1
+python3 /project/native/configure-et.py "$work/upstream"
+cmake_android -S upstream -B upstream-build -DDISABLE_VCPKG=ON -DDISABLE_SENTRY=ON -DDISABLE_TELEMETRY=ON \
+    -DBUILD_TESTING=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DOPENSSL_ROOT_DIR="$prefix" \
+    -DOPENSSL_INCLUDE_DIR="$prefix/include" -DOPENSSL_CRYPTO_LIBRARY="$prefix/lib/libcrypto.a" -DOPENSSL_SSL_LIBRARY="$prefix/lib/libssl.a" \
+    -DProtobuf_PROTOC_EXECUTABLE="$work/protoc/bin/protoc" -DProtobuf_USE_STATIC_LIBS=ON
+cmake --build upstream-build --target terminal-et -j4
+mkdir -p "/project/build/native-libs/$abi"
+"$compilers/llvm-strip" --strip-unneeded -o "/project/build/native-libs/$abi/libterminal-et.so" upstream-build/libterminal-et.so

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image=android-terminal-build:1
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+    docker build -t "$image" .
+fi
+mkdir -p build/docker-gradle build/android-user
+docker run --rm --init --user "$(id -u):$(id -g)" \
+    -v "$PWD:/project" -e GRADLE_USER_HOME=/project/build/docker-gradle \
+    -e ANDROID_USER_HOME=/project/build/android-user -e JAVA_TOOL_OPTIONS=-Duser.home=/project/build/android-user \
+    "$image" ./gradlew --no-daemon "$@"

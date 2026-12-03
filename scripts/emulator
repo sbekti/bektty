@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+container=android-terminal-emulator
+case "${1:-}" in
+    start)
+        if ! docker image inspect android-terminal-build:1 >/dev/null 2>&1; then
+            docker build -t android-terminal-build:1 .
+        fi
+        if ! docker image inspect android-terminal-emulator:1 >/dev/null 2>&1; then
+            docker build -t android-terminal-emulator:1 -f test/emulator.Dockerfile .
+        fi
+        docker run -d --rm --name "$container" --device /dev/kvm --network host \
+            -v "$PWD:/project:ro" android-terminal-emulator:1
+        ;;
+    adb)
+        shift
+        docker exec "$container" adb -s emulator-5554 "$@"
+        ;;
+    stop)
+        docker stop "$container"
+        ;;
+    *)
+        printf '%s\n' 'Usage: scripts/emulator start|adb|stop' >&2
+        exit 2
+        ;;
+esac

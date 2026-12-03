@@ -1,0 +1,7 @@
+<resources>
+    <color name="terminal_icon_background">#151C26</color>
+    <style name="TerminalTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101217</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

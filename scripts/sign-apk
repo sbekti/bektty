@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+secret_dir="${XDG_DATA_HOME:-$HOME/.local/share}/android-terminal"
+unsigned="$PWD/app/build/outputs/apk/release/app-release-unsigned.apk"
+test -r "$unsigned"
+mkdir -p "$secret_dir" build/releases
+chmod 700 "$secret_dir"
+if [[ ! -f "$secret_dir/signing.p12" ]]; then
+    if [[ ! -f "$secret_dir/signing-password" ]]; then
+        python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$secret_dir/signing-password"
+    fi
+    docker run --rm --user "$(id -u):$(id -g)" -v "$secret_dir:/signing" android-terminal-build:1 \
+        keytool -genkeypair -keystore /signing/signing.p12 -storetype PKCS12 \
+        -storepass:file /signing/signing-password -alias terminal -keyalg RSA -keysize 3072 \
+        -validity 10000 -dname 'CN=Bekti Terminal'
+fi
+test -r "$secret_dir/signing-password"
+docker run --rm --user "$(id -u):$(id -g)" -v "$secret_dir:/signing:ro" -v "$PWD:/project" \
+    android-terminal-build:1 sh -ec '
+        tools="$ANDROID_HOME/build-tools/36.0.0"
+        unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+        output=build/releases/terminal.apk
+        aligned=build/releases/terminal-aligned.apk
+        "$tools/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
+        "$tools/apksigner" sign --ks /signing/signing.p12 --ks-type PKCS12 --ks-key-alias terminal \
+            --ks-pass file:/signing/signing-password --out "$output" "$aligned"
+        "$tools/apksigner" verify "$output"
+        "$tools/zipalign" -c -P 16 4 "$output"
+        rm -f "$aligned"
+        cd build/releases
+        sha256sum terminal.apk > terminal.apk.sha256
+    '

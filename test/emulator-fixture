@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+transport="${1:-ssh}"
+case "$transport" in
+    ssh|et) ;;
+    *) printf '%s\n' 'Usage: test/emulator-fixture [ssh|et] [password|key]' >&2; exit 2 ;;
+esac
+password=$(docker exec android-terminal-fixture printenv TERMINAL_TEST_PASSWORD)
+fingerprint=$(docker exec android-terminal-fixture ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')
+result=$(scripts/emulator adb shell am instrument -w -r \
+    -e transport "$transport" -e auth "${2:-password}" -e password "$password" -e fingerprint "$fingerprint" \
+    com.bekti.terminal.debug.test/com.bekti.terminal.FixtureInstrumentation)
+printf '%s\n' "$result"
+grep -q '^INSTRUMENTATION_CODE: -1' <<< "$result"
