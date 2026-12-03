@@ -1,7 +1,16 @@
+# Build output and caches
+build/
 .gradle/
 .kotlin/
-build/
-local.properties
 .cxx/
+local.properties
+
+# IDEs and OS files
+.idea/
+*.iml
+.DS_Store
+
+# Signing keys never belong in the repo
 *.jks
 *.keystore
+*.p12

@@ -1,65 +1,63 @@
 # BekTTY
 
-A remote terminal for Android tablets and phones with SSH, Eternal Terminal, and
-native tmux control mode. The application ID is `com.bekti.bektty`.
+An SSH terminal for Android tablets and phones, built for long-running remote
+sessions such as coding agents. It supports Eternal Terminal for connections
+that survive network changes, and tmux control mode so tmux windows and panes
+appear as native tabs and splits.
 
-## Build and deploy
+BekTTY is under active development and not yet released.
 
-Use Docker on an x86-64 Linux build host. The image contains the JDK, Android SDK,
-NDK, and CMake.
+## Requirements
+
+- Android 12 or newer on arm64
+- An x86-64 Linux build host with Docker
+- `adb` from Android platform-tools, to install on a device
+
+## Build
+
+The Docker image in `Dockerfile` pins the JDK, Android SDK, NDK, and CMake, so
+the host needs nothing else.
 
 ```sh
-scripts/build-apk            # signed release APK for arm64
-scripts/build-apk debug      # signed debug APK
-scripts/deploy               # build, install on the tablet, and open
+scripts/build-apk              # release APK, unit tests, and lint
+scripts/build-apk debug        # debug APK and unit tests
+scripts/deploy                 # release build, install on a device, and open
 ```
 
-Every build is signed with the key in
-`${XDG_DATA_HOME:-$HOME/.local/share}/bektty`, created on first use. Debug and
-release builds share one application ID, so the device only ever has one
-BekTTY. `scripts/deploy` also removes any other `com.bekti.*` package, such as earlier names.
-Keep the key to install updates over an existing app.
+Every build is signed with a key in `${XDG_DATA_HOME:-~/.local/share}/bektty`,
+created on first use. Debug and release builds share one application ID
+(`com.bekti.bektty`), so a device only ever has one BekTTY. Keep the key to
+install updates over an existing app.
 
-For the Android emulator on an x86-64 host with KVM, use `scripts/emulator start`
-and `scripts/build-apk debug x86_64`.
+## Test
 
-## Connect
+Unit tests run with every build. Connection tests run on an emulator against a
+disposable host with OpenSSH, tmux, and Eternal Terminal:
 
-Terminal opens to **Hosts**. Use **Add host** to save an SSH destination, then tap
-its row to connect. The row menu offers **Edit**, **Delete**, and **Disconnect**
-for a live connection. Android Back returns to the host list while the session
-continues to run.
+```sh
+export BEKTTY_TEST_PASSWORD=...   # any throwaway value
+test/run-fixture
+scripts/emulator start
+scripts/build-apk debug x86_64
+scripts/gradle-docker -Pabi=x86_64 :app:assembleDebugAndroidTest
+scripts/emulator adb install -r /project/app/build/outputs/apk/debug/app-debug.apk
+scripts/emulator adb install -r /project/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+test/emulator-fixture ssh
+test/emulator-fixture et
+python3 test/et-link-test.py      # ET survives a dropped connection
+```
 
-New hosts open a plain shell by default. Turn on **tmux integration** to use a
-named remote workspace. The terminal’s X detaches tmux and leaves its work
-running. For a plain shell, X asks before closing the tab. Turn on **Eternal
-Terminal** separately if the server runs Eternal Terminal 7.1.1 and its TCP port
-is reachable.
+## Layout
 
-Use **Ctrl+Shift+T** for a new tab, **Ctrl+Shift+D** to split right,
-**Ctrl+Shift+E** to split down, and **Ctrl+Shift+1** through **Ctrl+Shift+9** to
-select a tab by position. Drag tabs to reorder them, or hold a
-tab before dragging by touch. Reordering windows within a tmux session updates
-their order on the server. Use a tab’s close button to close it, or choose
-**Close pane** in the terminal menu to close the focused split. Customize or
-reset bindings under **Settings >
-Keyboard & clipboard**. When a split gets too narrow, use **Panes** to switch.
+| Path | Contents |
+|---|---|
+| `app/` | The Android app |
+| `termux/` | Termux terminal emulator, vendored (see its README) |
+| `native/` | Eternal Terminal client build and its JNI bridge |
+| `scripts/` | Build, deploy, and emulator scripts |
+| `test/` | Test host and emulator connection tests |
 
-Assign an SSH key or save a password from the host editor. **Settings > SSH
-Keys** manages reusable keys imported from a file or the clipboard. Verify a
-new SSH fingerprint independently before trusting it.
+## License
 
-Touch and hold a word to select it, then use the handles and Android’s Copy
-and Paste toolbar. With a keyboard, use **Ctrl+Shift+C** and **Ctrl+Shift+V**.
-
-## Emulator connection checks
-
-Start the disposable host with `test/run-fixture` after setting
-`TERMINAL_TEST_PASSWORD` to a disposable value. Its SSH and ET ports bind to
-the devserver loopback. Start the emulator and build the debug test APK with
-`scripts/gradle-docker :app:assembleDebugAndroidTest`. Install the debug and
-test APKs on the emulator, then run `test/emulator-fixture ssh` and
-`test/emulator-fixture et`. The checks exercise shell input and output,
-splitting a pane, detaching, and restoring pane history on reattach.
-To check ET recovery from an interrupted connection, run
-`python3 test/et-link-test.py` with the same emulator and host running.
+Apache License 2.0. See `LICENSE` and, for included third-party software,
+`NOTICE`.
