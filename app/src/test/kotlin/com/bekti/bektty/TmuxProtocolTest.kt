@@ -1,4 +1,4 @@
-package com.bekti.terminal
+package com.bekti.bektty
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

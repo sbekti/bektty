@@ -1,4 +1,4 @@
-package com.bekti.terminal
+package com.bekti.bektty
 
 import com.termux.terminal.TerminalColors
 import com.termux.terminal.TextStyle.COLOR_INDEX_BACKGROUND

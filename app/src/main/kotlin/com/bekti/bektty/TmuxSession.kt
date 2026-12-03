@@ -1,4 +1,4 @@
-package com.bekti.terminal
+package com.bekti.bektty
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

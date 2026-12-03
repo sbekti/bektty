@@ -1,4 +1,4 @@
-package com.bekti.terminal
+package com.bekti.bektty
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec

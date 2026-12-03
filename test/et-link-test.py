@@ -31,15 +31,15 @@ async def proxy(reader, writer):
 async def main():
     global blocked
     server = await asyncio.start_server(proxy, "127.0.0.1", 12023)
-    password = subprocess.check_output(["docker", "exec", "android-terminal-fixture", "printenv", "TERMINAL_TEST_PASSWORD"], text=True).strip()
-    fingerprint = subprocess.check_output(["docker", "exec", "android-terminal-fixture", "ssh-keygen",
+    password = subprocess.check_output(["docker", "exec", "bektty-fixture", "printenv", "TERMINAL_TEST_PASSWORD"], text=True).strip()
+    fingerprint = subprocess.check_output(["docker", "exec", "bektty-fixture", "ssh-keygen",
         "-lf", "/etc/ssh/ssh_host_ed25519_key.pub"], text=True).split()[1]
     async with server:
         process = await asyncio.create_subprocess_exec(
             "scripts/emulator", "adb", "shell", "am", "instrument", "-w", "-r",
             "-e", "transport", "et", "-e", "password", password, "-e", "fingerprint", fingerprint,
             "-e", "etPort", "12023", "-e", "interrupt", "true",
-            "com.bekti.terminal.debug.test/com.bekti.terminal.FixtureInstrumentation",
+            "com.bekti.bektty.test/com.bekti.bektty.FixtureInstrumentation",
             stdout=asyncio.subprocess.PIPE)
         dropped = False
         result = False

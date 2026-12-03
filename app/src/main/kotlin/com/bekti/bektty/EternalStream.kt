@@ -1,4 +1,4 @@
-package com.bekti.terminal
+package com.bekti.bektty
 
 import android.os.ParcelFileDescriptor
 import android.system.Os

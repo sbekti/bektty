@@ -69,7 +69,7 @@ std::string stringValue(JNIEnv* env, jstring value) {
 }  // namespace
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_bekti_terminal_EternalBridge_run(JNIEnv* env, jobject bridge, jint fd, jstring address,
+Java_com_bekti_bektty_EternalBridge_run(JNIEnv* env, jobject bridge, jint fd, jstring address,
     jint port, jstring identity, jstring credential, jstring initialCommand) {
   const auto console = std::make_shared<AndroidConsole>(fd, env, bridge);
   try {

@@ -1,3 +1,7 @@
+// Every build is signed with the BekTTY key (scripts/gradle-docker mounts it), so a debug
+// build and a release build are the same app and replace each other on a device.
+val signingDir = providers.environmentVariable("BEKTTY_SIGNING").orNull?.let(::File)
+
 plugins {
     id("com.android.application") version "9.1.1"
     id("org.jetbrains.kotlin.android") version "2.4.20"
@@ -5,24 +9,34 @@ plugins {
 }
 
 android {
-    namespace = "com.bekti.terminal"
+    namespace = "com.bekti.bektty"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.bekti.terminal"
+        applicationId = "com.bekti.bektty"
         minSdk = 31
         targetSdk = 36
-        testInstrumentationRunner = "com.bekti.terminal.FixtureInstrumentation"
-        versionCode = 4
-        versionName = "0.3.1"
+        testInstrumentationRunner = "com.bekti.bektty.FixtureInstrumentation"
+        versionCode = 1
+        versionName = "0.1.0"
+        ndk.abiFilters.add(providers.gradleProperty("abi").orElse("arm64-v8a").get())
+    }
+
+    signingConfigs {
+        if (signingDir != null) create("bektty") {
+            storeFile = signingDir.resolve("signing.p12")
+            storeType = "pkcs12"
+            storePassword = signingDir.resolve("signing-password").readText().trim()
+            keyAlias = "bektty"
+            keyPassword = storePassword
+        }
     }
 
     buildTypes {
-        debug {
-            applicationIdSuffix = ".debug"
-            ndk.abiFilters.add(providers.gradleProperty("terminalAbi").orElse("arm64-v8a").get())
+        signingConfigs.findByName("bektty")?.let { key ->
+            debug { signingConfig = key }
+            release { signingConfig = key }
         }
-        release { ndk.abiFilters.add("arm64-v8a") }
     }
 
     buildFeatures { compose = true }

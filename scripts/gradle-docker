@@ -1,12 +1,24 @@
 #!/usr/bin/env bash
+# Runs Gradle in the pinned build image with the BekTTY signing key mounted.
+# Creates the key on first use. Keep it to publish updates over an installed app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-image=android-terminal-build:1
-if ! docker image inspect "$image" >/dev/null 2>&1; then
-    docker build -t "$image" .
+image=bektty-build:1
+signing="${XDG_DATA_HOME:-$HOME/.local/share}/bektty"
+docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" .
+if [[ ! -f "$signing/signing.p12" ]]; then
+    (umask 077; mkdir -p "$signing"
+        [[ -f "$signing/signing-password" ]] ||
+            python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$signing/signing-password")
+    docker run --rm --user "$(id -u):$(id -g)" -v "$signing:/signing" "$image" \
+        keytool -genkeypair -keystore /signing/signing.p12 -storetype PKCS12 \
+        -storepass:file /signing/signing-password -alias bektty -keyalg RSA -keysize 3072 \
+        -validity 10000 -dname 'CN=BekTTY'
+    chmod 600 "$signing/signing.p12"
 fi
 mkdir -p build/docker-gradle build/android-user
-docker run --rm --init --user "$(id -u):$(id -g)" \
-    -v "$PWD:/project" -e GRADLE_USER_HOME=/project/build/docker-gradle \
-    -e ANDROID_USER_HOME=/project/build/android-user -e JAVA_TOOL_OPTIONS=-Duser.home=/project/build/android-user \
+exec docker run --rm --init --user "$(id -u):$(id -g)" \
+    -v "$PWD:/project" -v "$signing:/signing:ro" -e BEKTTY_SIGNING=/signing \
+    -e GRADLE_USER_HOME=/project/build/docker-gradle -e ANDROID_USER_HOME=/project/build/android-user \
+    -e JAVA_TOOL_OPTIONS=-Duser.home=/project/build/android-user \
     "$image" ./gradlew --no-daemon "$@"

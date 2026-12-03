@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AndroidTerminal"
+rootProject.name = "BekTTY"
 include(":app")

@@ -1,4 +1,4 @@
-package com.bekti.terminal
+package com.bekti.bektty
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture

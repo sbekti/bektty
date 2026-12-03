@@ -1,28 +1,27 @@
-# Terminal for Android
+# BekTTY
 
-A remote terminal for Android tablets with SSH, Eternal Terminal, and native
-tmux control mode. The release application ID is `com.bekti.terminal`.
+A remote terminal for Android tablets and phones with SSH, Eternal Terminal, and
+native tmux control mode. The application ID is `com.bekti.bektty`.
 
-## Build
+## Build and deploy
 
 Use Docker on an x86-64 Linux build host. The image contains the JDK, Android SDK,
-NDK, and CMake. The build caches and SDK image are local to this project.
+NDK, and CMake.
 
 ```sh
-scripts/build-apk debug
-scripts/build-apk release
-scripts/sign-apk
+scripts/build-apk            # signed release APK for arm64
+scripts/build-apk debug      # signed debug APK
+scripts/deploy               # build, install on the tablet, and open
 ```
 
-The debug APK is under `app/build/outputs/apk/debug/`. The signed release is
-`build/releases/terminal.apk`. Preserve the signing key and its password under
-`${XDG_DATA_HOME:-$HOME/.local/share}/android-terminal` to issue future updates.
-Debug builds have the separate application ID `com.bekti.terminal.debug`.
+Every build is signed with the key in
+`${XDG_DATA_HOME:-$HOME/.local/share}/bektty`, created on first use. Debug and
+release builds share one application ID, so the device only ever has one
+BekTTY. `scripts/deploy` also removes any other `com.bekti.*` package, such as earlier names.
+Keep the key to install updates over an existing app.
 
-For the Android emulator on an x86-64 host with KVM, use
-`scripts/emulator start`. Build the x86-64 native client with
-`scripts/build-apk emulator` if the emulator does not support ARM64 translation.
-Use `scripts/emulator adb` to issue commands to this emulator.
+For the Android emulator on an x86-64 host with KVM, use `scripts/emulator start`
+and `scripts/build-apk debug x86_64`.
 
 ## Connect
 

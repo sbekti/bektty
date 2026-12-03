@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="Terminal" android:icon="@mipmap/ic_terminal" android:theme="@style/TerminalTheme"
+    <application android:label="BekTTY" android:icon="@mipmap/ic_terminal" android:theme="@style/TerminalTheme"
         android:allowBackup="false" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize">
