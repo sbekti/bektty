@@ -1,4 +1,4 @@
-FROM bektty-build:1
+FROM bektty-build:3
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libnss3 libx11-6 libxcb1 libxcomposite1 libxcursor1 libxi6 libxrender1 libxtst6 libpulse0 libvulkan1 && rm -rf /var/lib/apt/lists/*
 RUN sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64' >/tmp/sdk-emulator.log 2>&1
 ENV PATH="/opt/android-sdk/emulator:${PATH}"

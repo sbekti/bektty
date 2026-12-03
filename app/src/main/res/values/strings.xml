@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BekTTY</string>
+
+    <!-- Common actions -->
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="rename">Rename</string>
+    <string name="more_options">More options</string>
+    <string name="settings">Settings</string>
+
+    <!-- Hosts -->
+    <string name="add_host">Add host</string>
+    <string name="edit_host">Edit host</string>
+    <string name="duplicate">Duplicate</string>
+    <string name="hosts_empty_title">No hosts yet</string>
+    <string name="hosts_empty_body">Add a server to connect to it over SSH.</string>
+    <string name="host_copy_name">%1$s copy</string>
+    <string name="delete_host_title">Delete %1$s?</string>
+    <string name="delete_host_body">Its saved password is removed from this device too.</string>
+    <string name="tag_eternal_terminal">Eternal Terminal</string>
+    <string name="tag_tmux">tmux</string>
+
+    <!-- Host form -->
+    <string name="field_name">Name</string>
+    <string name="field_name_hint">Optional. Defaults to the host.</string>
+    <string name="field_host">Host</string>
+    <string name="field_port">Port</string>
+    <string name="field_username">Username</string>
+    <string name="sign_in_with">Sign in with</string>
+    <string name="auth_password">Password</string>
+    <string name="auth_key">SSH key</string>
+    <string name="field_password">Password</string>
+    <string name="field_password_hint">Optional. Leave empty to be asked each time.</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide password</string>
+    <string name="field_key">Key</string>
+    <string name="no_keys">No keys yet</string>
+    <string name="copy_public_key">Copy public key</string>
+    <string name="advanced">Advanced</string>
+    <string name="eternal_terminal">Eternal Terminal</string>
+    <string name="eternal_terminal_hint">Keeps the session through network changes. The server needs etserver.</string>
+    <string name="field_et_port">Eternal Terminal port</string>
+    <string name="tmux_integration">tmux</string>
+    <string name="tmux_hint">Shows tmux windows as tabs. Work keeps running when you disconnect.</string>
+    <string name="field_tmux_session">Session name</string>
+    <string name="error_required">Required</string>
+    <string name="error_port">Use a port from 1 to 65535</string>
+    <string name="error_no_spaces">Can\'t contain spaces</string>
+    <string name="error_choose_key">Choose or add a key</string>
+
+    <!-- SSH keys -->
+    <string name="ssh_keys">SSH keys</string>
+    <string name="ssh_keys_summary">Keys and known hosts</string>
+    <string name="keys">Keys</string>
+    <string name="add_key">Add key</string>
+    <string name="keys_empty">Add a key to sign in without a password.</string>
+    <string name="generate_key">Generate a new key</string>
+    <string name="paste_key">Paste from clipboard</string>
+    <string name="import_key">Import from a file</string>
+    <string name="field_passphrase">Passphrase</string>
+    <string name="passphrase_needed">This key is encrypted. Enter its passphrase.</string>
+    <string name="passphrase_wrong">Wrong passphrase</string>
+    <string name="clipboard_no_key">The clipboard doesn\'t hold a private key BekTTY can read</string>
+    <string name="file_no_key">That file isn\'t a private key BekTTY can read</string>
+    <string name="file_unreadable">Couldn\'t read that file</string>
+    <string name="add">Add</string>
+    <string name="key_ready_title">Key ready</string>
+    <string name="key_ready_body">Add this line to ~/.ssh/authorized_keys on your server.</string>
+    <string name="done">Done</string>
+    <string name="public_key_copied">Public key copied</string>
+    <string name="delete_key_title">Delete %1$s?</string>
+    <string name="delete_key_body">Hosts that use it will ask for a key or password next time.</string>
+    <string name="rename_key">Rename key</string>
+    <string name="field_key_name">Key name</string>
+    <string name="default_key_name">BekTTY on %1$s</string>
+    <string name="imported_key_name">Imported key</string>
+    <string name="pasted_key_name">Pasted key</string>
+    <string name="key_added">Added %1$s</string>
+    <string name="passphrase_title">Unlock %1$s</string>
+    <string name="known_hosts">Known hosts</string>
+    <string name="known_hosts_empty">Servers you trust when connecting appear here.</string>
+    <string name="forget">Forget</string>
+    <string name="forget_host_title">Forget %1$s?</string>
+    <string name="forget_host_body">BekTTY asks you to verify its key again on the next connection.</string>
+
+    <!-- Settings -->
+    <string name="about">About</string>
+    <string name="about_summary">Version and licenses</string>
+    <string name="settings_placeholder">Choose a category</string>
+    <string name="version">Version</string>
+    <string name="licenses">Open-source licenses</string>
+    <string name="licenses_body">BekTTY is licensed under the Apache License 2.0. It includes the Termux terminal emulator, Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, Abseil, ConnectBot sshlib, and Material Symbols.</string>
+
+    <!-- Terminal -->
+    <string name="terminal_coming">Connecting arrives in the next update.</string>
+</resources>

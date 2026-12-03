@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A prompt mark, "&gt;_", inside the 66 dp safe zone of a 108 dp adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M38,40 L51,53 L38,66"
+        android:strokeColor="#E8EAED"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M57,66 L71,66"
+        android:strokeColor="#8AB4F8"
+        android:strokeWidth="6"
+        android:strokeLineCap="round" />
+</vector>

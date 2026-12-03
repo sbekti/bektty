@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Eternal Terminal client library and the APK, then runs unit tests.
+# A release build also checks formatting and runs lint, as CI does.
 # Usage: scripts/build-apk [release|debug] [arm64-v8a|x86_64]
 # x86_64 is for an emulator without ARM translation.
 set -euo pipefail
@@ -7,11 +8,11 @@ cd "$(dirname "$0")/.."
 variant="${1:-release}"
 abi="${2:-arm64-v8a}"
 case "$variant" in
-    release) tasks=(:app:assembleRelease :app:testDebugUnitTest :app:lintRelease) ;;
+    release) tasks=(spotlessCheck :app:assembleRelease :app:testDebugUnitTest :app:lintRelease) ;;
     debug) tasks=(:app:assembleDebug :app:testDebugUnitTest) ;;
     *) echo 'Usage: scripts/build-apk [release|debug] [arm64-v8a|x86_64]' >&2; exit 2 ;;
 esac
-docker image inspect bektty-build:1 >/dev/null 2>&1 || docker build -t bektty-build:1 .
-docker run --rm --init --user "$(id -u):$(id -g)" -v "$PWD:/project" bektty-build:1 \
+docker image inspect bektty-build:3 >/dev/null 2>&1 || docker build -t bektty-build:3 .
+docker run --rm --init --user "$(id -u):$(id -g)" -v "$PWD:/project" bektty-build:3 \
     /project/native/build-et "$abi"
 scripts/gradle-docker "-Pabi=$abi" "${tasks[@]}"

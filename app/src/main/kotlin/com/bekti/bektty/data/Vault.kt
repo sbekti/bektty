@@ -1,0 +1,155 @@
+package com.bekti.bektty.data
+
+import android.content.Context
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.Serializer
+import androidx.datastore.dataStoreFile
+import com.bekti.bektty.ssh.KeyCodec
+import com.bekti.bektty.ssh.ParsedKey
+import java.io.InputStream
+import java.io.OutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import org.connectbot.sshlib.SshException
+
+/** Hosts, keys, and known hosts, with their secrets. The single source of truth for saved data. */
+class Vault(context: Context) {
+    private val store: DataStore<AppData> = DataStoreFactory.create(
+        serializer = AppDataSerializer,
+        produceFile = { context.dataStoreFile("app-data.json") }
+    )
+    private val secrets = SecretStore(context)
+
+    val data: Flow<AppData> = store.data
+
+    /** Saves [host]. An empty [password] removes the saved one. */
+    suspend fun saveHost(host: Host, password: String) {
+        val keep = host.auth == Host.Auth.Password && password.isNotEmpty()
+        withContext(Dispatchers.IO) {
+            if (keep) {
+                secrets.put(
+                    passwordName(host.id),
+                    password.toByteArray()
+                )
+            } else {
+                secrets.delete(passwordName(host.id))
+            }
+        }
+        store.updateData { data ->
+            val hosts = if (data.hosts.any { it.id == host.id }) {
+                data.hosts.map { if (it.id == host.id) host else it }
+            } else {
+                data.hosts + host
+            }
+            data.copy(hosts = hosts)
+        }
+    }
+
+    suspend fun deleteHost(id: String) {
+        store.updateData { data -> data.copy(hosts = data.hosts.filterNot { it.id == id }) }
+        withContext(Dispatchers.IO) { secrets.delete(passwordName(id)) }
+    }
+
+    suspend fun password(hostId: String): String? = withContext(Dispatchers.IO) {
+        secrets.get(passwordName(hostId))?.decodeToString()
+    }
+
+    suspend fun host(id: String): Host? = data.first().hosts.firstOrNull { it.id == id }
+
+    suspend fun generateKey(name: String): SshKey = addKey(
+        name,
+        withContext(Dispatchers.Default) {
+            KeyCodec.generateEd25519()
+        }
+    )
+
+    /** Imports a private key, normalized to unencrypted OpenSSH format before it is encrypted at rest. */
+    suspend fun importKey(name: String, text: String, passphrase: String?): KeyImport {
+        if (passphrase.isNullOrEmpty() && KeyCodec.isEncrypted(text)) return KeyImport.NeedsPassphrase
+        val parsed = withContext(Dispatchers.Default) {
+            try {
+                KeyCodec.parse(text, passphrase?.ifEmpty { null })
+            } catch (_: SshException) {
+                null
+            }
+        }
+        return when {
+            parsed != null -> KeyImport.Added(addKey(name, parsed))
+            passphrase.isNullOrEmpty() -> KeyImport.Invalid
+            else -> KeyImport.WrongPassphrase
+        }
+    }
+
+    private suspend fun addKey(name: String, key: ParsedKey): SshKey {
+        val taken = data.first().keys.map { it.name }.toSet()
+        val saved =
+            SshKey(name = uniqueName(name.trim(), taken), publicKey = key.publicKey, fingerprint = key.fingerprint)
+        withContext(Dispatchers.IO) { secrets.put(privateKeyName(saved.id), key.privateKey.toByteArray()) }
+        store.updateData { data -> data.copy(keys = data.keys + saved) }
+        return saved
+    }
+
+    /** [name], or "[name] 2", "[name] 3", and so on if keys already use it. */
+    private fun uniqueName(name: String, taken: Set<String>): String {
+        if (name !in taken) return name
+        return generateSequence(2) { it + 1 }.map { "$name $it" }.first { it !in taken }
+    }
+
+    suspend fun renameKey(id: String, name: String) {
+        store.updateData { data ->
+            data.copy(keys = data.keys.map { if (it.id == id) it.copy(name = name.trim()) else it })
+        }
+    }
+
+    /** Deletes a key. Hosts that used it keep key sign-in and ask for a key on the next edit. */
+    suspend fun deleteKey(id: String) {
+        store.updateData { data ->
+            data.copy(
+                keys = data.keys.filterNot { it.id == id },
+                hosts = data.hosts.map { if (it.keyId == id) it.copy(keyId = null) else it }
+            )
+        }
+        withContext(Dispatchers.IO) { secrets.delete(privateKeyName(id)) }
+    }
+
+    suspend fun privateKey(id: String): String? = withContext(Dispatchers.IO) {
+        secrets.get(privateKeyName(id))?.decodeToString()
+    }
+
+    suspend fun forgetKnownHost(host: KnownHost) {
+        store.updateData { data -> data.copy(knownHosts = data.knownHosts - host) }
+    }
+
+    private fun passwordName(hostId: String) = "password-$hostId"
+
+    private fun privateKeyName(keyId: String) = "key-$keyId"
+}
+
+sealed interface KeyImport {
+    data class Added(val key: SshKey) : KeyImport
+    data object NeedsPassphrase : KeyImport
+    data object WrongPassphrase : KeyImport
+    data object Invalid : KeyImport
+}
+
+private val json = Json { ignoreUnknownKeys = true }
+
+private object AppDataSerializer : Serializer<AppData> {
+    override val defaultValue = AppData()
+
+    override suspend fun readFrom(input: InputStream): AppData = try {
+        json.decodeFromString(AppData.serializer(), input.readBytes().decodeToString())
+    } catch (failure: SerializationException) {
+        throw CorruptionException("Unreadable app data", failure)
+    }
+
+    override suspend fun writeTo(t: AppData, output: OutputStream) {
+        output.write(json.encodeToString(AppData.serializer(), t).encodeToByteArray())
+    }
+}

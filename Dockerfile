@@ -1,13 +1,31 @@
-FROM eclipse-temurin:17-jdk-jammy@sha256:8fa8154a51eb54bcc7d2579576ed1003beeb81e1efd6b9b2e2bee92d3e42ece3
-RUN apt-get update && apt-get install -y --no-install-recommends curl unzip zip python3 git ca-certificates pkg-config make autoconf automake libtool build-essential openssh-client && rm -rf /var/lib/apt/lists/*
+# Build toolchain for BekTTY: JDK, Android SDK, NDK, and CMake, at pinned versions.
+FROM eclipse-temurin:25-jdk-noble@sha256:847485bed395e7159821278f62e75615f5ecb3b963d81f39c0cb768af7d96215
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends build-essential ca-certificates curl openssh-client pkg-config \
+        python3 unzip && \
+    rm -rf /var/lib/apt/lists/*
+
 ENV ANDROID_HOME=/opt/android-sdk
-ENV PATH="/opt/android-sdk/cmdline-tools/19.0/bin:/opt/android-sdk/platform-tools:/opt/android-sdk/cmake/3.31.6/bin:${PATH}"
-RUN curl --retry 3 -fsSLo /tmp/android-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip && \
-    echo '5fdcc763663eefb86a5b8879697aa6088b041e70  /tmp/android-tools.zip' | sha1sum -c - && \
-    mkdir -p /opt/android-sdk/cmdline-tools && unzip -q /tmp/android-tools.zip -d /tmp && \
-    mv /tmp/cmdline-tools /opt/android-sdk/cmdline-tools/19.0 && rm /tmp/android-tools.zip && \
-    (yes || true) | sdkmanager --licenses >/dev/null && \
-    sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.31.6' && \
-    chmod -R a+rX /opt/android-sdk
-RUN sdkmanager 'platforms;android-37.0' && chmod -R a+rX /opt/android-sdk/platforms/android-37.0
+ENV PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${ANDROID_HOME}/cmake/4.1.2/bin:${PATH}"
+RUN curl --retry 3 -fsSLo /tmp/cmdline-tools.zip \
+        https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip && \
+    echo '004febf4fc1c08a429c3a8bb9811ce5b48c69652  /tmp/cmdline-tools.zip' | sha1sum -c - && \
+    mkdir -p "${ANDROID_HOME}/cmdline-tools" && \
+    unzip -q /tmp/cmdline-tools.zip -d /tmp && \
+    mv /tmp/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest" && \
+    rm /tmp/cmdline-tools.zip && \
+    yes | sdkmanager --licenses > /dev/null && \
+    sdkmanager 'platform-tools' 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;30.0.16248370' 'cmake;4.1.2' && \
+    chmod -R a+rX "${ANDROID_HOME}"
+
+# Builds run as the host user, so output files keep their owner. Tools such as
+# ssh-keygen need that UID in /etc/passwd, so the entrypoint adds it (the
+# OpenShift pattern for arbitrary UIDs). This image is only for builds.
+RUN chmod a+w /etc/passwd && \
+    printf '%s\n' '#!/bin/sh' \
+        'id -un >/dev/null 2>&1 || echo "builder:x:$(id -u):$(id -g):builder:${HOME:-/tmp}:/bin/sh" >> /etc/passwd' \
+        'exec "$@"' > /usr/local/bin/entrypoint && \
+    chmod 755 /usr/local/bin/entrypoint
+ENTRYPOINT ["/usr/local/bin/entrypoint"]
 WORKDIR /project

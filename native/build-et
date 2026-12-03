@@ -11,8 +11,10 @@ case "$abi" in
     *) echo 'Usage: native/build-et [arm64-v8a|x86_64]' >&2; exit 2 ;;
 esac
 api=31
-ndk="$ANDROID_HOME/ndk/28.2.13676358"
-work="$root/build/et/$abi"
+ndk="$ANDROID_HOME/ndk/30.0.16248370"
+# The work directory is keyed on the pinned versions and the patch, so changing either rebuilds everything.
+stamp=$( (grep -E '^(api|ndk)=|https://' "$0"; cat "$root/native/et-android.patch") | sha256sum | cut -c1-12)
+work="$root/build/native/$abi-$stamp"
 prefix="$work/deps"
 export PATH="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
 mkdir -p "$prefix"
@@ -32,13 +34,13 @@ fetch() {
 cmake_android() {
     cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$api" -DANDROID_STL=c++_static \
-        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH="$prefix" "$@"
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 \
+        -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH="$prefix" "$@"
 }
 
 if [[ ! -f "$prefix/lib/libsodium.a" ]]; then
-    fetch sodium https://download.libsodium.org/libsodium/releases/libsodium-1.0.20.tar.gz \
-        ebb65ef6ca439333c2bb41a0c1990587288da07f6c7fd07cb3a18cc18d30ce19
+    fetch sodium https://download.libsodium.org/libsodium/releases/libsodium-1.0.22.tar.gz \
+        adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
     (cd sodium
         CC="$target$api-clang" AR=llvm-ar RANLIB=llvm-ranlib \
             ./configure --host="$target" --prefix="$prefix" --disable-shared --with-pic
@@ -46,28 +48,36 @@ if [[ ! -f "$prefix/lib/libsodium.a" ]]; then
 fi
 
 if [[ ! -f "$prefix/lib/libssl.a" ]]; then
-    fetch openssl https://github.com/openssl/openssl/releases/download/openssl-3.5.7/openssl-3.5.7.tar.gz \
-        a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8
+    fetch openssl https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz \
+        cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
     (cd openssl
         ANDROID_NDK_ROOT="$ndk" ./Configure "$openssl_target" -D__ANDROID_API__="$api" -fPIC \
-            no-shared no-tests no-apps --prefix="$prefix" --libdir=lib
+            no-shared no-tests no-apps no-docs --prefix="$prefix" --libdir=lib
         make -s -j"$(nproc)" build_libs
         make -s install_dev)
 fi
 
+# Abseil at the version protobuf v36.2 is tested with.
+if [[ ! -f "$prefix/lib/cmake/absl/abslConfig.cmake" ]]; then
+    fetch abseil https://github.com/abseil/abseil-cpp/releases/download/20250512.1/abseil-cpp-20250512.1.tar.gz \
+        9b7a064305e9fd94d124ffa6cc358592eb42b5da588fb4e07d09254aa40086db
+    cmake_android -S abseil -B abseil-build -DABSL_PROPAGATE_CXX_STD=ON -DABSL_BUILD_TESTING=OFF
+    cmake --build abseil-build --target install
+fi
+
 if [[ ! -x protoc/bin/protoc ]]; then
     curl --retry 3 -fsSLo protoc.zip \
-        https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-linux-x86_64.zip
-    echo "3a4c1e5f2516c639d3079b1586e703fc7bcfa2136d58bda24d1d54f949c315e8  protoc.zip" | sha256sum -c --quiet -
+        https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip
+    echo "121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278  protoc.zip" | sha256sum -c --quiet -
     unzip -oq protoc.zip -d protoc
     rm protoc.zip
 fi
 
 if [[ ! -f "$prefix/lib/libprotobuf.a" ]]; then
-    fetch protobuf https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protobuf-cpp-3.21.12.tar.gz \
-        4eab9b524aa5913c6fffb20b2a8abf5ef7f95a80bc0701f3a6dbb4c607f73460
-    cmake_android -S protobuf -B protobuf-build -Dprotobuf_BUILD_TESTS=OFF \
-        -Dprotobuf_BUILD_PROTOC_BINARIES=OFF -Dprotobuf_WITH_ZLIB=OFF
+    fetch protobuf https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protobuf-36.2.tar.gz \
+        3d9642a662d10e68ebae5e53f14dcce5105684212d5078f8e0d47d1ab3ae6b64
+    cmake_android -S protobuf -B protobuf-build -Dprotobuf_ABSL_PROVIDER=package -Dprotobuf_BUILD_TESTS=OFF \
+        -Dprotobuf_BUILD_PROTOC_BINARIES=OFF -Dprotobuf_BUILD_LIBUPB=OFF -Dprotobuf_WITH_ZLIB=OFF
     cmake --build protobuf-build --target install
 fi
 
@@ -80,7 +90,7 @@ cmake_android -S et -B et-build -DBEKTTY_JNI_SOURCE="$root/native/et-jni.cpp" \
     -DDISABLE_VCPKG=ON -DDISABLE_SENTRY=ON -DDISABLE_TELEMETRY=ON -DBUILD_TESTING=OFF \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_INCLUDE_DIR="$prefix/include" \
     -DOPENSSL_CRYPTO_LIBRARY="$prefix/lib/libcrypto.a" -DOPENSSL_SSL_LIBRARY="$prefix/lib/libssl.a" \
-    -DProtobuf_PROTOC_EXECUTABLE="$work/protoc/bin/protoc" -DProtobuf_USE_STATIC_LIBS=ON
+    -DProtobuf_PROTOC_EXECUTABLE="$work/protoc/bin/protoc" -Dprotobuf_MODULE_COMPATIBLE=ON
 cmake --build et-build --target terminal-et
 mkdir -p "$root/build/native-libs/$abi"
 llvm-strip --strip-unneeded -o "$root/build/native-libs/$abi/libterminal-et.so" et-build/libterminal-et.so

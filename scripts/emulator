@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 container=bektty-emulator
 case "${1:-}" in
     start)
-        if ! docker image inspect bektty-build:1 >/dev/null 2>&1; then
-            docker build -t bektty-build:1 .
+        if ! docker image inspect bektty-build:3 >/dev/null 2>&1; then
+            docker build -t bektty-build:3 .
         fi
         if ! docker image inspect bektty-emulator:2 >/dev/null 2>&1; then
             docker build -t bektty-emulator:2 -f test/emulator.Dockerfile .

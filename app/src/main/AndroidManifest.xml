@@ -1,8 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="BekTTY" android:icon="@mipmap/ic_terminal" android:theme="@style/TerminalTheme"
-        android:allowBackup="false" android:supportsRtl="true">
-        <activity android:name=".MainActivity" android:exported="true"
+
+    <application
+        android:name=".BekttyApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.BekTTY">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -10,4 +21,5 @@
             </intent-filter>
         </activity>
     </application>
+
 </manifest>
