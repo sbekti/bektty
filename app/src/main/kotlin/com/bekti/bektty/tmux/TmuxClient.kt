@@ -88,6 +88,15 @@ internal class TmuxClient(
                 if (id in panes) load(id)
             }
 
+            token == "%layout-change" -> {
+                // %layout-change @window layout visible-layout flags. The program in each pane redraws
+                // for its new size right after, so resize the panes before reading on.
+                val fields = text.split(' ')
+                fields.getOrNull(VISIBLE_LAYOUT_FIELD)?.let(::resizePanes)
+                    ?: fields.getOrNull(LAYOUT_FIELD)?.let(::resizePanes)
+                queueRefresh()
+            }
+
             token in LAYOUT_EVENTS -> queueRefresh()
         }
     }
@@ -146,6 +155,11 @@ internal class TmuxClient(
         claimedAt = now
         command("switch-client -E -t '$session'")
         command("refresh-client -C ${columns}x$rows")
+    }
+
+    private fun resizePanes(layout: String) {
+        val tree = runCatching { parseTmuxLayout(layout) }.getOrNull() ?: return
+        for (leaf in tree.leaves()) panes[leaf.id]?.resize(leaf.rect.columns, leaf.rect.rows)
     }
 
     private fun queueRefresh() {
@@ -345,6 +359,8 @@ internal class TmuxClient(
         const val PAUSE_AFTER_SECONDS = 10
         const val REFRESH_DELAY_MS = 50L
         const val CLAIM_INTERVAL_NS = 2_000_000_000L
+        const val LAYOUT_FIELD = 2
+        const val VISIBLE_LAYOUT_FIELD = 3
         val WINDOW_ID = Regex("@[0-9]+")
         val LAYOUT_EVENTS = setOf(
             "%layout-change", "%window-add", "%window-close", "%window-renamed", "%unlinked-window-add",

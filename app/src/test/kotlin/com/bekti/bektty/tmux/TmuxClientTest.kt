@@ -158,6 +158,15 @@ class TmuxClientTest {
         assertEquals(listOf("send-keys -H -t %3 61"), sent)
     }
 
+    @Test fun resizesPanesBeforeTheOutputThatFollowsALayoutChange() {
+        oneWindow()
+        val pane = client.panes.getValue("%3")
+        line("%layout-change @1 ${layout("60x20,0,0,3")} ${layout("60x20,0,0,3")} *")
+        // The program's redraw for 60 columns arrives at once, before any refresh.
+        assertEquals(60, pane.emulator.mColumns)
+        assertEquals(20, pane.emulator.mRows)
+    }
+
     @Test fun sendsKeysAsHex() {
         attach()
         client.sendKeys("%3", "a\r".toByteArray())
