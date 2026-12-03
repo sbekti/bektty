@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -20,6 +21,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.bekti.bektty.BekttyApplication
+import com.bekti.bektty.data.Settings
 import com.bekti.bektty.ui.hosts.HostsScreen
 import com.bekti.bektty.ui.hosts.HostsViewModel
 import com.bekti.bektty.ui.settings.AboutScreen
@@ -29,6 +31,7 @@ import com.bekti.bektty.ui.settings.SettingsCategory
 import com.bekti.bektty.ui.settings.SettingsPlaceholder
 import com.bekti.bektty.ui.settings.SettingsScreen
 import com.bekti.bektty.ui.terminal.TerminalScreen
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -49,6 +52,8 @@ fun BekttyApp() {
     val app = LocalContext.current.applicationContext as BekttyApplication
     val vault = app.vault
     val sessions = app.sessions
+    val settings by vault.settings.collectAsStateWithLifecycle(Settings())
+    val scope = rememberCoroutineScope()
     val backStack = rememberNavBackStack(HostsRoute)
     val windowInfo = currentWindowAdaptiveInfoV2()
     val directive = remember(windowInfo) {
@@ -98,7 +103,12 @@ fun BekttyApp() {
                 val workspaces by sessions.workspaces.collectAsStateWithLifecycle()
                 val workspace = workspaces.firstOrNull { it.host.id == route.hostId }
                 if (workspace != null) {
-                    TerminalScreen(workspace, onBack = ::back)
+                    TerminalScreen(
+                        workspace = workspace,
+                        fontSize = settings.fontSize,
+                        onFontSize = { size -> scope.launch { vault.updateSettings { it.copy(fontSize = size) } } },
+                        onBack = ::back
+                    )
                 } else {
                     // The workspace ended, or didn't survive the app being stopped.
                     LaunchedEffect(route) { if (backStack.lastOrNull() == route) backStack.removeLastOrNull() }

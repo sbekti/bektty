@@ -1,34 +1,46 @@
 package com.bekti.bektty.terminal
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
-import android.text.Editable
-import android.text.InputType
 import android.util.TypedValue
+import android.view.ActionMode
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
-import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.PointerIcon
+import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.core.graphics.withClip
 import androidx.core.graphics.withTranslation
-import com.termux.terminal.KeyHandler
+import androidx.core.net.toUri
+import com.bekti.bektty.data.Settings
+import com.termux.terminal.TerminalEmulator
 import com.termux.view.TerminalRenderer
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
  * Draws one tab: its panes at their cell positions, with dividers between them and inactive panes
- * dimmed. Sends keys and typed text to the focused pane, and scrolls the pane under the finger.
+ * dimmed. Sends keys and typed text to the focused pane. Handles touch and mouse: scrolling,
+ * selecting text, opening links, pinching to resize text, and dragging dividers.
  */
 class TerminalView(context: Context) : View(context) {
     /** Called with the grid size, in cells, that fits the view. */
@@ -37,30 +49,89 @@ class TerminalView(context: Context) : View(context) {
     /** Called when the user taps or clicks a pane. */
     var onFocusPane: (String) -> Unit = {}
 
+    /** Called first with every key pressed. Returns true for app shortcuts, which then don't reach the terminal. */
+    var onShortcut: (KeyEvent) -> Boolean = { false }
+
+    /** Called to paste the clipboard into the focused pane. */
+    var onPaste: () -> Unit = {}
+
+    /** Called with text to copy: selected here, or sent by the remote program when [remote]. */
+    var onCopy: (text: String, remote: Boolean) -> Unit = { _, _ -> }
+
+    /** Called when a divider is dragged: child [index] of [group] should become [size] cells. */
+    var onResizeSplit: (group: SplitTree.Group, index: Int, size: Int) -> Unit = { _, _, _ -> }
+
+    /** Called when pinching asks for a text size, in sp. */
+    var onFontSize: (Int) -> Unit = {}
+
+    /** The text size in sp. */
+    var fontSize = 0
+        set(value) {
+            if (value == field) return
+            field = value
+            val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value.toFloat(), resources.displayMetrics)
+            renderer = TerminalRenderer(px.roundToInt(), Typeface.MONOSPACE)
+            reportGrid()
+            invalidate()
+        }
+
     private var tree: SplitTree? = null
     private var panes: Map<String, TerminalPane> = emptyMap()
     private var focusedId = ""
 
-    private var fontSizeSp = 0
     private lateinit var renderer: TerminalRenderer
     private val cellWidth get() = renderer.fontWidth
     private val cellHeight get() = renderer.fontLineSpacing
-    private val inset = (INSET_DP * resources.displayMetrics.density).roundToInt()
+    private val density = resources.displayMetrics.density
+    private val inset = (INSET_DP * density).roundToInt()
     private val redraw: () -> Unit = ::postInvalidateOnAnimation
+    private val remoteCopy: (String) -> Unit = { onCopy(it, true) }
 
     private val dividerPaint = Paint().apply {
         color = TerminalTheme.FOREGROUND
         alpha = DIVIDER_ALPHA
-        strokeWidth = resources.displayMetrics.density
+        strokeWidth = density
+    }
+    private val draggedDividerPaint = Paint().apply {
+        color = TerminalTheme.FOREGROUND
+        strokeWidth = density * 2
     }
     private val dimPaint = Paint().apply {
         color = TerminalTheme.BACKGROUND
         alpha = (TerminalTheme.INACTIVE_DIM * OPAQUE).roundToInt()
     }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TerminalTheme.FOREGROUND }
+
+    /** What a touch or mouse drag is doing, once it is known. */
+    private sealed interface Drag {
+        /**
+         * Extending a selection from [anchor], the word or cell where it started. A plain mouse click
+         * selects nothing until the pointer leaves its cell, so [keep] is false for it.
+         */
+        data class Select(val paneId: String, val anchor: Selection, val keep: Boolean = true) : Drag
+
+        /** Moving one end of the selection by its handle. The other end stays at [fixed]. */
+        data class Handle(val paneId: String, val fixed: Cell) : Drag
+
+        data class Divider(val group: SplitTree.Group, val index: Int, var size: Int) : Drag
+
+        /** Sending the mouse to a program that tracks it. */
+        data class Mouse(val paneId: String) : Drag
+    }
+
+    private var drag: Drag? = null
+
+    /** Whether the selection came from touch, which shows handles to adjust it. */
+    private var handles = false
+    private var toolbar: ActionMode? = null
+    private var toolbarAnchor = RectF()
+    private var toolbarForSelection = false
 
     private var scrollRemainder = 0f
     private var scrollPane: String? = null
-    private var deadKey = 0
+    private var pinchScale = 1f
+    private var lastClick = 0L
+    private var lastClickCell: Cell? = null
 
     private val gestures = GestureDetector(
         context,
@@ -72,15 +143,33 @@ class TerminalView(context: Context) : View(context) {
             }
 
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                paneAt(e.x, e.y)?.let(onFocusPane)
-                requestFocus()
+                if (clearSelection()) return true
+                val paneId = paneAt(e.x, e.y) ?: return false
+                val link = cellAt(paneId, e.x, e.y)?.let { panes[paneId]?.emulator?.linkAt(it) }
+                if (link != null) {
+                    open(link)
+                    return true
+                }
+                focus(paneId)
                 if (!hasHardwareKeyboard()) {
                     context.getSystemService(InputMethodManager::class.java).showSoftInput(this@TerminalView, 0)
                 }
                 return performClick()
             }
 
+            override fun onLongPress(e: MotionEvent) {
+                val paneId = paneAt(e.x, e.y) ?: return
+                val cell = cellAt(paneId, e.x, e.y) ?: return
+                val pane = panes[paneId] ?: return
+                val word = pane.emulator.wordAt(cell) ?: Selection(cell, cell)
+                focus(paneId)
+                select(pane, word, touch = true)
+                drag = Drag.Select(paneId, word)
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            }
+
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                if (pinch.isInProgress) return true
                 val pane = panes[scrollPane ?: return false] ?: return false
                 scrollRemainder += distanceY / cellHeight
                 val rows = scrollRemainder.toInt()
@@ -92,39 +181,67 @@ class TerminalView(context: Context) : View(context) {
         }
     )
 
+    private val pinch = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                pinchScale = 1f
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                pinchScale *= detector.scaleFactor
+                val step = when {
+                    pinchScale > PINCH_STEP -> 1
+                    pinchScale < 1 / PINCH_STEP -> -1
+                    else -> return true
+                }
+                pinchScale = 1f
+                onFontSize((fontSize + step).coerceIn(MIN_FONT_SP, MAX_FONT_SP))
+                return true
+            }
+        }
+    )
+
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        isContextClickable = true
+        // Focus returns here from the keyboard, as after closing find. A terminal shows focus with its cursor.
+        defaultFocusHighlightEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
-        setFontSize(DEFAULT_FONT_SP)
-    }
-
-    private fun setFontSize(sp: Int) {
-        if (sp == fontSizeSp) return
-        fontSizeSp = sp
-        val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), resources.displayMetrics)
-        renderer = TerminalRenderer(px.roundToInt(), Typeface.MONOSPACE)
-        reportGrid()
-        invalidate()
+        fontSize = Settings.DEFAULT_FONT_SIZE
     }
 
     /** Shows [tree] with [panes], [focusedId] being the pane that gets input. */
     fun show(tree: SplitTree, panes: Map<String, TerminalPane>, focusedId: String) {
-        this.panes.values.forEach { if (it.onChange === redraw) it.onChange = null }
+        this.panes.values.forEach(::release)
         this.tree = tree
         this.panes = panes
         this.focusedId = focusedId
-        if (isAttachedToWindow) panes.values.forEach { it.onChange = redraw }
+        if (isAttachedToWindow) panes.values.forEach(::watch)
         invalidate()
+    }
+
+    private fun watch(pane: TerminalPane) {
+        pane.onChange = redraw
+        // Only the panes on screen may copy, so a program in the background can't fill the clipboard.
+        pane.onCopy = remoteCopy
+    }
+
+    private fun release(pane: TerminalPane) {
+        if (pane.onChange === redraw) pane.onChange = null
+        if (pane.onCopy === remoteCopy) pane.onCopy = null
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        panes.values.forEach { it.onChange = redraw }
+        panes.values.forEach(::watch)
     }
 
     override fun onDetachedFromWindow() {
-        panes.values.forEach { if (it.onChange === redraw) it.onChange = null }
+        panes.values.forEach(::release)
+        toolbar?.finish()
         super.onDetachedFromWindow()
     }
 
@@ -137,6 +254,8 @@ class TerminalView(context: Context) : View(context) {
         if (columns > 0 && rows > 0) onGrid(columns, rows)
     }
 
+    // Drawing
+
     override fun onDraw(canvas: Canvas) {
         // Compose hosts views without clipping, so stay inside this view's bounds.
         canvas.clipRect(0, 0, width, height)
@@ -148,38 +267,88 @@ class TerminalView(context: Context) : View(context) {
             val rect = leaf.rect
             val width = rect.columns * cellWidth
             val height = (rect.rows * cellHeight).toFloat()
-            canvas.withTranslation(inset + rect.x * cellWidth, (inset + rect.y * cellHeight).toFloat()) {
+            val selection = pane.selection
+            canvas.withTranslation(left(rect.x), top(rect.y)) {
                 clipRect(0f, 0f, width, height)
                 val focused = leaf.id == focusedId
                 renderer.render(
                     pane.emulator, this, -pane.scrollback, rect.rows,
-                    NO_SELECTION, NO_SELECTION, 0, -1, false, focused
+                    selection?.start?.row ?: NO_SELECTION, selection?.end?.row ?: NO_SELECTION,
+                    selection?.start?.column ?: 0, selection?.end?.column ?: -1,
+                    false, focused
                 )
                 if (!focused && leaves.size > 1) drawRect(0f, 0f, width, height, dimPaint)
             }
+            if (handles && selection != null) drawHandles(canvas, leaf, pane, selection)
+        }
+        if (panes.values.none { it.selection != null }) {
+            handles = false
+            // Typing or pasting cleared the selection the toolbar was for.
+            if (toolbarForSelection) toolbar?.finish()
         }
         drawDividers(canvas, tree)
+        (drag as? Drag.Divider)?.let { drawDraggedDivider(canvas, it) }
+        toolbar?.invalidateContentRect()
     }
 
     /** Draws a line through the middle of each one-cell gap between panes. */
-    private fun drawDividers(canvas: Canvas, node: SplitTree) {
-        if (node !is SplitTree.Group) return
-        for (child in node.children.dropLast(1)) {
-            val r = child.rect
-            if (node.horizontal) {
-                val x = inset + (r.x + r.columns + HALF) * cellWidth
-                canvas.drawLine(x, top(node.rect.y), x, top(node.rect.y + node.rect.rows), dividerPaint)
-            } else {
-                val y = top(r.y + r.rows) + cellHeight * HALF
-                canvas.drawLine(left(node.rect.x), y, left(node.rect.x + node.rect.columns), y, dividerPaint)
+    private fun drawDividers(canvas: Canvas, tree: SplitTree) {
+        for (group in tree.groups()) {
+            for (index in 0 until group.children.lastIndex) {
+                val (x0, y0, x1, y1) = dividerLine(group, index, group.children[index].size(group))
+                canvas.drawLine(x0, y0, x1, y1, dividerPaint)
             }
         }
-        node.children.forEach { drawDividers(canvas, it) }
+    }
+
+    private fun drawDraggedDivider(canvas: Canvas, divider: Drag.Divider) {
+        val (x0, y0, x1, y1) = dividerLine(divider.group, divider.index, divider.size)
+        canvas.drawLine(x0, y0, x1, y1, draggedDividerPaint)
+    }
+
+    /** The line between child [index] of [group] and the next, when that child is [size] cells. */
+    private fun dividerLine(group: SplitTree.Group, index: Int, size: Int): FloatArray {
+        val child = group.children[index].rect
+        val r = group.rect
+        return if (group.horizontal) {
+            val x = left(child.x + size) + cellWidth * HALF
+            floatArrayOf(x, top(r.y), x, top(r.y + r.rows))
+        } else {
+            val y = top(child.y + size) + cellHeight * HALF
+            floatArrayOf(left(r.x), y, left(r.x + r.columns), y)
+        }
+    }
+
+    private fun SplitTree.size(parent: SplitTree.Group) = if (parent.horizontal) rect.columns else rect.rows
+
+    /** Round handles under the start and end of a touch selection, to drag them. */
+    private fun drawHandles(canvas: Canvas, leaf: SplitTree.Leaf, pane: TerminalPane, selection: Selection) {
+        val radius = HANDLE_RADIUS_DP * density
+        val r = leaf.rect
+        // Handles hang below the text, but stay inside their pane.
+        canvas.withClip(left(r.x), top(r.y), left(r.x + r.columns), top(r.y + r.rows) + radius * 2) {
+            handleCenter(leaf, pane, selection.start, end = false)?.let { (x, y) ->
+                drawCircle(x, y + radius, radius, handlePaint)
+            }
+            handleCenter(leaf, pane, selection.end, end = true)?.let { (x, y) ->
+                drawCircle(x, y + radius, radius, handlePaint)
+            }
+        }
+    }
+
+    /** The bottom corner of [cell] where its handle hangs, or null when the cell is scrolled out of view. */
+    private fun handleCenter(leaf: SplitTree.Leaf, pane: TerminalPane, cell: Cell, end: Boolean): Pair<Float, Float>? {
+        val row = cell.row + pane.scrollback
+        if (row !in 0 until leaf.rect.rows) return null
+        val column = cell.column + if (end) 1 else 0
+        return left(leaf.rect.x + column) to top(leaf.rect.y + row + 1)
     }
 
     private fun left(column: Int) = inset + column * cellWidth
 
     private fun top(row: Int) = (inset + row * cellHeight).toFloat()
+
+    // Hit testing
 
     private fun paneAt(x: Float, y: Float): String? {
         val column = ((x - inset) / cellWidth).toInt()
@@ -195,37 +364,209 @@ class TerminalView(context: Context) : View(context) {
         }?.id
     }
 
-    /**
-     * Scrolls [pane] by [rows], negative for older lines. Programs that track the mouse get wheel
-     * events, and full-screen programs without it get arrow keys, as in other terminals.
-     */
-    private fun scroll(pane: TerminalPane, rows: Int, x: Float, y: Float) {
-        val emulator = pane.emulator
-        when {
-            pane.scrollback == 0 && emulator.isMouseTrackingActive -> {
-                val leaf = tree?.leaves()?.firstOrNull { it.id == pane.id } ?: return
-                val column = ((x - inset) / cellWidth).toInt() - leaf.rect.x + 1
-                val row = ((y - inset) / cellHeight).toInt() - leaf.rect.y + 1
-                val button = if (rows < 0) WHEEL_UP else WHEEL_DOWN
-                repeat(abs(rows)) { emulator.sendMouseEvent(button, column, row, true) }
-            }
-
-            pane.scrollback == 0 && emulator.isAlternateBufferActive -> {
-                val key = if (rows < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
-                val code = KeyHandler.getCode(key, 0, emulator.isCursorKeysApplicationMode, false)
-                repeat(abs(rows)) { pane.type(code) }
-            }
-
-            else -> pane.scrollBy(-rows)
-        }
+    /** The cell of pane [paneId] under a point, clamped to the pane. */
+    private fun cellAt(paneId: String, x: Float, y: Float): Cell? {
+        val leaf = tree?.leaves()?.firstOrNull { it.id == paneId } ?: return null
+        val pane = panes[paneId] ?: return null
+        val r = leaf.rect
+        val column = ((x - inset) / cellWidth).toInt() - r.x
+        val row = ((y - inset) / cellHeight).toInt() - r.y
+        return Cell(column.coerceIn(0, r.columns - 1), row.coerceIn(0, r.rows - 1) - pane.scrollback)
     }
+
+    /** The divider within [slop] pixels of a point. */
+    private fun dividerAt(x: Float, y: Float, slop: Float): Drag.Divider? {
+        for (group in tree?.groups().orEmpty()) {
+            for (index in 0 until group.children.lastIndex) {
+                val size = group.children[index].size(group)
+                val (x0, y0, x1, y1) = dividerLine(group, index, size)
+                val near = if (group.horizontal) {
+                    abs(x - x0) <= slop && y in y0..y1
+                } else {
+                    abs(y - y0) <= slop &&
+                        x in x0..x1
+                }
+                if (near) return Drag.Divider(group, index, size)
+            }
+        }
+        return null
+    }
+
+    /** The selection handle within reach of a touch, as the drag that moves it. */
+    private fun handleAt(x: Float, y: Float): Drag.Handle? {
+        if (!handles) return null
+        val reach = HANDLE_REACH_DP * density
+        val radius = HANDLE_RADIUS_DP * density
+        for (leaf in tree?.leaves().orEmpty()) {
+            val pane = panes[leaf.id] ?: continue
+            val selection = pane.selection ?: continue
+            for ((cell, fixed) in listOf(selection.start to selection.end, selection.end to selection.start)) {
+                val (hx, hy) = handleCenter(leaf, pane, cell, end = cell == selection.end) ?: continue
+                if (hypot(x - hx, y - hy - radius) <= reach) return Drag.Handle(leaf.id, fixed)
+            }
+        }
+        return null
+    }
+
+    // Touch
 
     // performClick runs from the tap gesture in onSingleTapUp.
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event) || super.onTouchEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return onMouse(event)
+        pinch.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            drag = handleAt(event.x, event.y) ?: dividerAt(event.x, event.y, DIVIDER_REACH_DP * density)
+            if (drag != null) {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                toolbar?.finish()
+            }
+        }
+        val current = drag
+        if (current != null && current !is Drag.Mouse) {
+            if (event.pointerCount == 1) dragTo(current, event)
+            // A long press starts selecting inside the gesture detector, which must still see the lift.
+            if (current is Drag.Select) gestures.onTouchEvent(event)
+            return true
+        }
+        return gestures.onTouchEvent(event) || super.onTouchEvent(event)
+    }
 
-    override fun performClick(): Boolean {
-        super.performClick()
+    /** Moves the current drag to the event's position, and finishes it when the finger or button lifts. */
+    private fun dragTo(current: Drag, event: MotionEvent) {
+        val x = event.x
+        val y = event.y
+        when (current) {
+            is Drag.Select -> panes[current.paneId]?.let { pane ->
+                val cell = cellAt(current.paneId, x, y) ?: return@let
+                val anchor = current.anchor
+                pane.select(
+                    when {
+                        cell < anchor.start -> Selection(cell, anchor.end)
+                        cell > anchor.end -> Selection(anchor.start, cell)
+                        current.keep -> anchor
+                        else -> null
+                    }
+                )
+            }
+
+            is Drag.Handle -> panes[current.paneId]?.let { pane ->
+                // The finger sits below the text, on the handle.
+                val cell = cellAt(current.paneId, x, y - HANDLE_RADIUS_DP * density * 2) ?: return@let
+                pane.select(Selection.between(current.fixed, cell))
+            }
+
+            is Drag.Divider -> {
+                val child = current.group.children[current.index]
+                val next = current.group.children[current.index + 1]
+                val total = child.size(current.group) + next.size(current.group)
+                val position = if (current.group.horizontal) {
+                    ((x - inset) / cellWidth).toInt() - child.rect.x
+                } else {
+                    ((y - inset) / cellHeight).toInt() - child.rect.y
+                }
+                current.size = position.coerceIn(MIN_PANE, total - MIN_PANE)
+                invalidate()
+            }
+
+            is Drag.Mouse -> Unit
+        }
+        val action = event.actionMasked
+        if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) return
+        drag = null
+        when (current) {
+            is Drag.Select, is Drag.Handle -> if (handles) showToolbar(null)
+
+            is Drag.Divider -> {
+                if (current.size != current.group.children[current.index].size(current.group)) {
+                    onResizeSplit(current.group, current.index, current.size)
+                }
+                invalidate()
+            }
+
+            is Drag.Mouse -> Unit
+        }
+    }
+
+    // Mouse
+
+    private fun onMouse(event: MotionEvent): Boolean {
+        val x = event.x
+        val y = event.y
+        val current = drag
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Right and middle clicks aren't for selecting. Some pointers report no button at all.
+            if (event.buttonState and (MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_TERTIARY) != 0) return true
+            toolbar?.finish()
+            drag = mouseDown(event)
+            return true
+        }
+        when (current) {
+            is Drag.Mouse -> {
+                val pane = panes[current.paneId] ?: return true
+                val cell = cellAt(current.paneId, x, y) ?: return true
+                val row = cell.row + pane.scrollback + 1
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_MOVE ->
+                        pane.emulator.sendMouseEvent(
+                            TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED,
+                            cell.column + 1,
+                            row,
+                            true
+                        )
+
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        pane.emulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, cell.column + 1, row, false)
+                        drag = null
+                    }
+                }
+            }
+
+            null -> Unit
+
+            else -> dragTo(current, event)
+        }
+        return true
+    }
+
+    /** A left click: drag a divider, send the click to a program that tracks the mouse, open a link, or select. */
+    private fun mouseDown(event: MotionEvent): Drag? {
+        val x = event.x
+        val y = event.y
+        dividerAt(x, y, cellWidth * HALF)?.let { return it }
+        val paneId = paneAt(x, y) ?: return null
+        val pane = panes[paneId] ?: return null
+        val cell = cellAt(paneId, x, y) ?: return null
+        focus(paneId)
+        handles = false
+        // Shift selects even in programs that track the mouse, as in other terminals.
+        if (pane.emulator.isMouseTrackingActive && pane.scrollback == 0 &&
+            event.metaState and KeyEvent.META_SHIFT_ON == 0
+        ) {
+            clearSelection()
+            pane.emulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, cell.column + 1, cell.row + 1, true)
+            return Drag.Mouse(paneId)
+        }
+        if (event.metaState and KeyEvent.META_CTRL_ON != 0) {
+            pane.emulator.linkAt(cell)?.let {
+                open(it)
+                return null
+            }
+        }
+        val now = event.eventTime
+        val double = cell == lastClickCell && now - lastClick <= ViewConfiguration.getDoubleTapTimeout()
+        lastClick = now
+        lastClickCell = cell
+        val anchor = if (double) pane.emulator.wordAt(cell) ?: Selection(cell, cell) else Selection(cell, cell)
+        clearSelection()
+        if (double) select(pane, anchor, touch = false)
+        return Drag.Select(paneId, anchor, keep = double)
+    }
+
+    // A right click opens the copy and paste menu.
+    override fun performContextClick(x: Float, y: Float): Boolean {
+        super.performContextClick(x, y)
+        showToolbar(RectF(x, y, x, y))
         return true
     }
 
@@ -237,13 +578,150 @@ class TerminalView(context: Context) : View(context) {
             if (ticks != 0) scroll(pane, -ticks * WHEEL_ROWS, event.x, event.y)
             return true
         }
-        if (event.action == MotionEvent.ACTION_BUTTON_PRESS) {
-            paneAt(event.x, event.y)?.let(onFocusPane)
-            requestFocus()
-            return true
-        }
         return super.onGenericMotionEvent(event)
     }
+
+    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon {
+        val divider = dividerAt(event.getX(pointerIndex), event.getY(pointerIndex), cellWidth * HALF)
+        val type = when {
+            divider == null -> PointerIcon.TYPE_TEXT
+            divider.group.horizontal -> PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW
+            else -> PointerIcon.TYPE_VERTICAL_DOUBLE_ARROW
+        }
+        return PointerIcon.getSystemIcon(context, type)
+    }
+
+    /**
+     * Scrolls [pane] by [rows], negative for older lines. Programs that track the mouse get wheel
+     * events, and full-screen programs without it get arrow keys, as in other terminals.
+     */
+    private fun scroll(pane: TerminalPane, rows: Int, x: Float, y: Float) {
+        val emulator = pane.emulator
+        when {
+            pane.scrollback == 0 && emulator.isMouseTrackingActive -> {
+                val cell = cellAt(pane.id, x, y) ?: return
+                val button = if (rows <
+                    0
+                ) {
+                    TerminalEmulator.MOUSE_WHEELUP_BUTTON
+                } else {
+                    TerminalEmulator.MOUSE_WHEELDOWN_BUTTON
+                }
+                repeat(abs(rows)) { emulator.sendMouseEvent(button, cell.column + 1, cell.row + 1, true) }
+            }
+
+            pane.scrollback == 0 && emulator.isAlternateBufferActive -> {
+                val key = if (rows < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+                repeat(abs(rows)) { pane.key(key, 0) }
+            }
+
+            else -> pane.scrollBy(-rows)
+        }
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    // Selection, copy, and paste
+
+    private fun focus(paneId: String) {
+        onFocusPane(paneId)
+        requestFocus()
+    }
+
+    /** Selects [selection] in [pane], and nothing in the other panes. */
+    private fun select(pane: TerminalPane, selection: Selection, touch: Boolean) {
+        panes.values.forEach { if (it !== pane) it.select(null) }
+        handles = touch
+        pane.select(selection)
+    }
+
+    /** Clears any selection. Returns true if there was one. */
+    private fun clearSelection(): Boolean {
+        toolbar?.finish()
+        val selected = panes.values.filter { it.selection != null }
+        selected.forEach { it.select(null) }
+        return selected.isNotEmpty()
+    }
+
+    /** Shows Copy and Paste above the selection, or above [at] when given. */
+    private fun showToolbar(at: RectF?) {
+        val anchor = at ?: selectionBounds() ?: return
+        toolbarAnchor = anchor
+        toolbarForSelection = at == null
+        toolbar?.finish()
+        toolbar = startActionMode(
+            object : ActionMode.Callback2() {
+                override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                    if (selected() != null) menu.add(Menu.NONE, COPY, Menu.NONE, android.R.string.copy)
+                    menu.add(Menu.NONE, PASTE, Menu.NONE, android.R.string.paste)
+                    return true
+                }
+
+                override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+
+                override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                    when (item.itemId) {
+                        COPY -> copySelection()
+                        PASTE -> onPaste()
+                    }
+                    mode.finish()
+                    return true
+                }
+
+                override fun onDestroyActionMode(mode: ActionMode) {
+                    if (toolbar === mode) toolbar = null
+                }
+
+                override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+                    // Follow the selection as it scrolls.
+                    val bounds = if (at == null) selectionBounds() ?: toolbarAnchor else toolbarAnchor
+                    bounds.roundOut(outRect)
+                }
+            },
+            ActionMode.TYPE_FLOATING
+        )
+    }
+
+    private fun selected(): TerminalPane? = panes.values.firstOrNull { it.selection != null }
+
+    /** Copies the selected text, then clears the selection. */
+    fun copySelection(): Boolean {
+        val pane = selected() ?: return false
+        val text = pane.emulator.text(pane.selection ?: return false)
+        clearSelection()
+        if (text.isNotEmpty()) onCopy(text, false)
+        return true
+    }
+
+    /** Where the selection is on screen, from the top of its first row to the bottom of its last. */
+    private fun selectionBounds(): RectF? {
+        val pane = selected() ?: return null
+        val selection = pane.selection ?: return null
+        val leaf = tree?.leaves()?.firstOrNull { it.id == pane.id } ?: return null
+        val r = leaf.rect
+        val first = (selection.start.row + pane.scrollback).coerceIn(0, r.rows - 1)
+        val last = (selection.end.row + pane.scrollback).coerceIn(0, r.rows - 1)
+        val single = selection.start.row == selection.end.row
+        return RectF(
+            left(r.x + if (single) selection.start.column else 0),
+            top(r.y + first),
+            left(r.x + if (single) selection.end.column + 1 else r.columns),
+            top(r.y + last + 1)
+        )
+    }
+
+    private fun open(link: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()))
+        } catch (_: ActivityNotFoundException) {
+            // No app opens this kind of link.
+        }
+    }
+
+    // Keys and typed text
 
     private fun hasHardwareKeyboard(): Boolean = resources.configuration.let {
         it.keyboard != Configuration.KEYBOARD_NOKEYS && it.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
@@ -251,82 +729,15 @@ class TerminalView(context: Context) : View(context) {
 
     private val focused: TerminalPane? get() = panes[focusedId]
 
+    /** Keys and typed text, for the focused pane. */
+    val input = TerminalInput { focused }
+
     override fun onCheckIsTextEditor() = true
 
-    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-        // Character-based input: no suggestions or composing, so each key reaches the terminal at once.
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or
-            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_NONE
-        return object : BaseInputConnection(this, true), PendingText {
-            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                super.commitText(text, newCursorPosition)
-                flush(editable)
-                return true
-            }
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection = input.connect(this, outAttrs)
 
-            override fun finishComposingText(): Boolean {
-                super.finishComposingText()
-                flush(editable)
-                return true
-            }
-
-            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                val pending = editable
-                if (pending.isNullOrEmpty()) {
-                    repeat(beforeLength.coerceIn(0, MAX_DELETE)) { focused?.type(byteArrayOf(DELETE)) }
-                    return true
-                }
-                return super.deleteSurroundingText(beforeLength, afterLength)
-            }
-
-            override fun flush() = flush(editable)
-
-            private fun flush(pending: Editable?) {
-                if (pending.isNullOrEmpty()) return
-                val text = pending.toString().replace('\n', '\r')
-                pending.clear()
-                focused?.type(text)
-            }
-        }.also { input = it }
-    }
-
-    /** Text a keyboard is still composing, which must reach the terminal before later keys. */
-    private interface PendingText {
-        fun flush()
-    }
-
-    private var input: PendingText? = null
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val pane = focused ?: return super.onKeyDown(keyCode, event)
-        input?.flush()
-        val emulator = pane.emulator
-        val modifiers = (if (event.isCtrlPressed) KeyHandler.KEYMOD_CTRL else 0) or
-            (if (event.isAltPressed) KeyHandler.KEYMOD_ALT else 0) or
-            (if (event.isShiftPressed) KeyHandler.KEYMOD_SHIFT else 0)
-        KeyHandler.getCode(keyCode, modifiers, emulator.isCursorKeysApplicationMode, emulator.isKeypadApplicationMode)
-            ?.let { code ->
-                pane.type(code)
-                return true
-            }
-        val meta =
-            event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK).inv()
-        var char = event.getUnicodeChar(meta)
-        if (char and KeyCharacterMap.COMBINING_ACCENT != 0) {
-            deadKey = char and KeyCharacterMap.COMBINING_ACCENT_MASK
-            return true
-        }
-        if (char == 0 || event.isMetaPressed) return super.onKeyDown(keyCode, event)
-        if (deadKey != 0) {
-            char = KeyCharacterMap.getDeadChar(deadKey, char).takeIf { it != 0 } ?: char
-            deadKey = 0
-        }
-        if (event.isCtrlPressed && char in CONTROL_RANGE) char = char and CONTROL_MASK
-        pane.type((if (event.isAltPressed) "\u001b" else "") + String(Character.toChars(char)))
-        return true
-    }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        onShortcut(event) || input.keyDown(keyCode, event) || super.onKeyDown(keyCode, event)
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
@@ -342,19 +753,22 @@ class TerminalView(context: Context) : View(context) {
         )
     }
 
-    private companion object {
-        const val DEFAULT_FONT_SP = 14
-        const val INSET_DP = 4
-        const val HALF = 0.5f
-        const val OPAQUE = 255
-        const val DIVIDER_ALPHA = 64
-        const val NO_SELECTION = Int.MIN_VALUE
-        const val WHEEL_UP = 64
-        const val WHEEL_DOWN = 65
-        const val WHEEL_ROWS = 3
-        const val MAX_DELETE = 128
-        const val DELETE: Byte = 0x7f
-        val CONTROL_RANGE = 64..127
-        const val CONTROL_MASK = 31
+    companion object {
+        const val MIN_FONT_SP = 8
+        const val MAX_FONT_SP = 32
+
+        private const val INSET_DP = 4
+        private const val HALF = 0.5f
+        private const val OPAQUE = 255
+        private const val DIVIDER_ALPHA = 64
+        private const val DIVIDER_REACH_DP = 12
+        private const val HANDLE_RADIUS_DP = 9
+        private const val HANDLE_REACH_DP = 28
+        private const val MIN_PANE = 2
+        private const val PINCH_STEP = 1.1f
+        private const val NO_SELECTION = Int.MIN_VALUE
+        private const val WHEEL_ROWS = 3
+        private const val COPY = 1
+        private const val PASTE = 2
     }
 }

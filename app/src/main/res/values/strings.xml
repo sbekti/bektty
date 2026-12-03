@@ -123,6 +123,40 @@
     <string name="reconnecting_short">Reconnecting</string>
     <string name="disconnected">Disconnected</string>
 
+    <!-- Terminal input -->
+    <string name="find">Find</string>
+    <string name="find_count">%1$d of %2$d</string>
+    <string name="find_none">No results</string>
+    <string name="find_older">Previous match</string>
+    <string name="find_newer">Next match</string>
+    <string name="close_find">Close find</string>
+    <string name="paste">Paste</string>
+    <string name="paste_title">Paste text with line breaks?</string>
+    <string name="paste_body">Each line might run as a command.</string>
+    <string name="remote_copied">%1$s copied text to the clipboard</string>
+    <string name="key_left">Left arrow</string>
+    <string name="key_up">Up arrow</string>
+    <string name="key_down">Down arrow</string>
+    <string name="key_right">Right arrow</string>
+    <string name="key_shift_tab">Shift+Tab</string>
+    <string name="key_interrupt">Ctrl+C</string>
+    <string name="key_locked">Locked</string>
+    <string name="shortcuts">Terminal</string>
+    <string name="shortcut_close">Close pane</string>
+    <string name="shortcut_next_tab">Next tab</string>
+    <string name="shortcut_previous_tab">Previous tab</string>
+    <string name="shortcut_tab">Go to tab %1$d</string>
+    <string name="shortcut_pane_left">Go to the pane on the left</string>
+    <string name="shortcut_pane_right">Go to the pane on the right</string>
+    <string name="shortcut_pane_up">Go to the pane above</string>
+    <string name="shortcut_pane_down">Go to the pane below</string>
+    <string name="shortcut_copy">Copy</string>
+    <string name="shortcut_larger">Larger text</string>
+    <string name="shortcut_smaller">Smaller text</string>
+    <string name="shortcut_default_size">Default text size</string>
+    <string name="shortcut_hosts">Show hosts</string>
+    <string name="shortcut_new_line">New line in a prompt</string>
+
     <!-- Connection prompts -->
     <string name="trust_title">Trust %1$s?</string>
     <string name="trust_body">This is the first connection to %1$s. Check that the server\'s key matches before you continue.</string>

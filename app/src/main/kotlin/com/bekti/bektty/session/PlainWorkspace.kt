@@ -4,6 +4,7 @@ import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.terminal.CellRect
 import com.bekti.bektty.terminal.LocalLayout
+import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.leaves
 import kotlinx.coroutines.CancellationException
@@ -187,6 +188,12 @@ internal class PlainWorkspace(
 
     override fun focus(tab: Tab, paneId: String) {
         if (paneId in tab.panes) tab.focusedId = paneId
+    }
+
+    override fun resizeSplit(tab: Tab, group: SplitTree.Group, index: Int, size: Int) {
+        val area = CellRect(columns, rows, 0, 0)
+        layouts[tab.id] = layouts.getValue(tab.id).resize(area, group.rect, size)
+        place(tab)
     }
 
     override suspend fun close() = withContext(NonCancellable) {

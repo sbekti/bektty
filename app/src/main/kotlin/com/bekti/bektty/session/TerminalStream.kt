@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.connectbot.sshlib.SshClient
 import org.connectbot.sshlib.SshSession
 
@@ -33,11 +34,14 @@ internal class SshStream private constructor(private val session: SshSession) : 
         } catch (failure: Exception) {
             throw ConnectFailure(ConnectFailure.Reason.Lost, failure.message)
         }
-        // A channel that closes without an exit status went down with the connection. sshlib then
-        // completes the exit status exceptionally, which isCancelled reports.
+        if (bytes != null) return bytes
+        // The output ended. The exit status can arrive just after, so wait for it briefly. A channel
+        // that closes without one went down with the connection, and sshlib then fails the exit
+        // status, which isCancelled reports.
         val exit = session.exitInfo
-        if (bytes == null && (!exit.isCompleted || exit.isCancelled)) throw ConnectFailure(ConnectFailure.Reason.Lost)
-        return bytes
+        withTimeoutOrNull(EXIT_STATUS_WAIT_MS) { exit.join() }
+        if (!exit.isCompleted || exit.isCancelled) throw ConnectFailure(ConnectFailure.Reason.Lost)
+        return null
     }
 
     // sshlib writes to the socket on the calling thread.
@@ -50,6 +54,8 @@ internal class SshStream private constructor(private val session: SshSession) : 
     override suspend fun close() = withContext(Dispatchers.IO + NonCancellable) { session.close() }
 
     companion object {
+        private const val EXIT_STATUS_WAIT_MS = 2_000L
+
         /** Opens a terminal running the login shell, or [command] when given. */
         suspend fun open(client: SshClient, columns: Int, rows: Int, command: String?): SshStream =
             withContext(Dispatchers.IO) { openNow(client, columns, rows, command) }

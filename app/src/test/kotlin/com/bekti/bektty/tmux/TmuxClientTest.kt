@@ -1,5 +1,6 @@
 package com.bekti.bektty.tmux
 
+import com.bekti.bektty.terminal.SplitTree
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -62,6 +63,33 @@ class TmuxClientTest {
         val screen = pane.emulator.screen.transcriptText
         assertTrue(screen, screen.startsWith("history"))
         assertTrue(screen, screen.contains("live"))
+    }
+
+    @Test fun pastesThroughABufferSoTmuxCanBracketIt() {
+        attach()
+        reply()
+        reply()
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        sent.clear()
+        client.panes.getValue("%3").paste("echo \"hi\"\r\nls")
+        assertEquals(
+            listOf(
+                "set-buffer -b bektty-paste -- \"echo \\\"hi\\\"\\nls\"",
+                "paste-buffer -d -p -b bektty-paste -t %3"
+            ),
+            sent
+        )
+    }
+
+    @Test fun resizesASplitThroughAPaneDirectlyInIt() {
+        attach()
+        // %1 on the left. On the right, %2 above %3.
+        reply()
+        reply()
+        reply("@1 1 %1 ${layout("100x30,0,0{50x30,0,0,1,49x30,51,0[49x15,51,0,2,49x14,51,16,3]}")} zsh")
+        val group = windows[0].tree as SplitTree.Group
+        client.resize(group, 1, 40)
+        assertEquals("resize-pane -t %2 -x 40", sent.last())
     }
 
     @Test fun sendsKeysAsHex() {

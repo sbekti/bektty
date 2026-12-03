@@ -60,6 +60,7 @@ internal fun TerminalTopBar(
     onBack: () -> Unit,
     onCloseTab: (Tab) -> Unit,
     onClosePane: () -> Unit,
+    onFind: () -> Unit,
     onDisconnect: () -> Unit
 ) {
     val compact = isCompactWidth()
@@ -89,7 +90,7 @@ internal fun TerminalTopBar(
             } else {
                 TooltipIconButton(R.drawable.ic_add, stringResource(R.string.new_tab), workspace::newTab)
             }
-            TerminalMenu(workspace, onClosePane, onDisconnect)
+            TerminalMenu(workspace, onClosePane, onFind, onDisconnect)
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = TerminalBackground,
@@ -205,7 +206,7 @@ private fun TabSwitcher(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
 }
 
 @Composable
-private fun TerminalMenu(workspace: Workspace, onClosePane: () -> Unit, onDisconnect: () -> Unit) {
+private fun TerminalMenu(workspace: Workspace, onClosePane: () -> Unit, onFind: () -> Unit, onDisconnect: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open = true })
@@ -221,6 +222,8 @@ private fun TerminalMenu(workspace: Workspace, onClosePane: () -> Unit, onDiscon
                 if ((workspace.selected?.panes?.size ?: 0) > 1) {
                     MenuItem(R.string.close_pane, R.drawable.ic_close, close, onClosePane)
                 }
+                HorizontalDivider()
+                MenuItem(R.string.find, R.drawable.ic_search, close, onFind)
                 HorizontalDivider()
             }
             MenuItem(

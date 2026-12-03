@@ -111,6 +111,9 @@ abstract class Workspace internal constructor(
 
     abstract fun focus(tab: Tab, paneId: String)
 
+    /** Makes child [index] of [group], a split in [tab], [size] cells wide or tall. */
+    abstract fun resizeSplit(tab: Tab, group: SplitTree.Group, index: Int, size: Int)
+
     open fun select(tab: Tab) {
         selected = tab
     }

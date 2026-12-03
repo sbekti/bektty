@@ -7,6 +7,25 @@ appear as native tabs and splits.
 
 BekTTY is under active development and not yet released.
 
+## Keyboard shortcuts
+
+Shortcuts use Ctrl+Shift, as in other terminals, so Ctrl alone still reaches
+the shell. Android lists them when you press Meta+/.
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+Shift+T | New tab |
+| Ctrl+Shift+W | Close pane, or its tab when it is the last one |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
+| Ctrl+Shift+1 to 9 | Go to a tab |
+| Ctrl+Shift+D, Ctrl+Shift+E | Split right, split down |
+| Ctrl+Shift+Arrow | Go to the pane in that direction |
+| Ctrl+Shift+C, Ctrl+Shift+V | Copy, paste |
+| Ctrl+Shift+F | Find |
+| Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, default text size |
+| Ctrl+Shift+H | Show hosts |
+| Shift+Enter | New line in Claude Code, Codex, and similar prompts |
+
 ## Requirements
 
 - Android 12 or newer on arm64

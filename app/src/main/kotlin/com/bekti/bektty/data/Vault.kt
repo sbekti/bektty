@@ -12,7 +12,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -27,6 +29,11 @@ class Vault(context: Context) {
     private val secrets = SecretStore(context)
 
     val data: Flow<AppData> = store.data
+    val settings: Flow<Settings> = data.map { it.settings }.distinctUntilChanged()
+
+    suspend fun updateSettings(change: (Settings) -> Settings) {
+        store.updateData { it.copy(settings = change(it.settings)) }
+    }
 
     /** Saves [host]. An empty [password] removes the saved one. */
     suspend fun saveHost(host: Host, password: String) {

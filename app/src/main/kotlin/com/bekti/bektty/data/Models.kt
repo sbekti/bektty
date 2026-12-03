@@ -8,8 +8,17 @@ import kotlinx.serialization.Serializable
 data class AppData(
     val hosts: List<Host> = emptyList(),
     val keys: List<SshKey> = emptyList(),
-    val knownHosts: List<KnownHost> = emptyList()
+    val knownHosts: List<KnownHost> = emptyList(),
+    val settings: Settings = Settings()
 )
+
+/** Preferences that apply to every host. */
+@Serializable
+data class Settings(val fontSize: Int = DEFAULT_FONT_SIZE) {
+    companion object {
+        const val DEFAULT_FONT_SIZE = 14
+    }
+}
 
 @Serializable
 data class Host(

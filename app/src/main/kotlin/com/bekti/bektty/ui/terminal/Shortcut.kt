@@ -1,0 +1,107 @@
+package com.bekti.bektty.ui.terminal
+
+import android.content.Context
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import com.bekti.bektty.R
+import com.bekti.bektty.terminal.Direction
+
+/**
+ * App shortcuts on the terminal screen. They use Ctrl+Shift, as in other terminals, so that Ctrl
+ * alone still reaches the shell. One key combination per action.
+ */
+sealed interface Shortcut {
+    data object NewTab : Shortcut
+
+    /** Closes the focused pane, and its tab when it is the last one. */
+    data object Close : Shortcut
+
+    data object NextTab : Shortcut
+
+    data object PreviousTab : Shortcut
+
+    data class GoToTab(val index: Int) : Shortcut
+
+    data object SplitRight : Shortcut
+
+    data object SplitDown : Shortcut
+
+    data class FocusPane(val direction: Direction) : Shortcut
+
+    data object Copy : Shortcut
+
+    data object Paste : Shortcut
+
+    data object Find : Shortcut
+
+    data object Larger : Shortcut
+
+    data object Smaller : Shortcut
+
+    data object DefaultSize : Shortcut
+
+    data object Hosts : Shortcut
+
+    companion object {
+        /** The shortcut that [event] presses, if any. */
+        fun of(event: KeyEvent): Shortcut? {
+            if (!event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return null
+            val shift = event.isShiftPressed
+            val key = event.keyCode
+            BY_KEY.firstOrNull { it.key == key && it.shift == shift }?.let { return it.shortcut }
+            if (shift && key in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9) return GoToTab(key - KeyEvent.KEYCODE_1)
+            return null
+        }
+
+        /** The shortcuts for the system's keyboard shortcut list, which opens with Meta+/. */
+        fun group(context: Context): KeyboardShortcutGroup {
+            val ctrl = KeyEvent.META_CTRL_ON
+            val ctrlShift = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+            val items = BY_KEY.map { entry ->
+                KeyboardShortcutInfo(
+                    context.getString(entry.label),
+                    entry.key,
+                    if (entry.shift) ctrlShift else ctrl
+                )
+            }.toMutableList()
+            for (number in 1..TABS_BY_NUMBER) {
+                items += KeyboardShortcutInfo(
+                    context.getString(R.string.shortcut_tab, number),
+                    KeyEvent.KEYCODE_1 + number - 1,
+                    ctrlShift
+                )
+            }
+            items += KeyboardShortcutInfo(
+                context.getString(R.string.shortcut_new_line),
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.META_SHIFT_ON
+            )
+            return KeyboardShortcutGroup(context.getString(R.string.shortcuts), items)
+        }
+
+        private const val TABS_BY_NUMBER = 9
+
+        private class Entry(val key: Int, val shift: Boolean, val shortcut: Shortcut, val label: Int)
+
+        private val BY_KEY = listOf(
+            Entry(KeyEvent.KEYCODE_T, true, NewTab, R.string.new_tab),
+            Entry(KeyEvent.KEYCODE_W, true, Close, R.string.shortcut_close),
+            Entry(KeyEvent.KEYCODE_TAB, false, NextTab, R.string.shortcut_next_tab),
+            Entry(KeyEvent.KEYCODE_TAB, true, PreviousTab, R.string.shortcut_previous_tab),
+            Entry(KeyEvent.KEYCODE_D, true, SplitRight, R.string.split_right),
+            Entry(KeyEvent.KEYCODE_E, true, SplitDown, R.string.split_down),
+            Entry(KeyEvent.KEYCODE_DPAD_LEFT, true, FocusPane(Direction.Left), R.string.shortcut_pane_left),
+            Entry(KeyEvent.KEYCODE_DPAD_RIGHT, true, FocusPane(Direction.Right), R.string.shortcut_pane_right),
+            Entry(KeyEvent.KEYCODE_DPAD_UP, true, FocusPane(Direction.Up), R.string.shortcut_pane_up),
+            Entry(KeyEvent.KEYCODE_DPAD_DOWN, true, FocusPane(Direction.Down), R.string.shortcut_pane_down),
+            Entry(KeyEvent.KEYCODE_C, true, Copy, R.string.shortcut_copy),
+            Entry(KeyEvent.KEYCODE_V, true, Paste, R.string.paste),
+            Entry(KeyEvent.KEYCODE_F, true, Find, R.string.find),
+            Entry(KeyEvent.KEYCODE_EQUALS, false, Larger, R.string.shortcut_larger),
+            Entry(KeyEvent.KEYCODE_MINUS, false, Smaller, R.string.shortcut_smaller),
+            Entry(KeyEvent.KEYCODE_0, false, DefaultSize, R.string.shortcut_default_size),
+            Entry(KeyEvent.KEYCODE_H, true, Hosts, R.string.shortcut_hosts)
+        )
+    }
+}

@@ -3,14 +3,22 @@ package com.bekti.bektty.terminal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
 
 /**
  * One terminal: the emulator that holds its screen and history, and where its input goes.
  * Lives as long as its pane, across screen rotation and window resizing.
+ * [paste] sends pasted text, when the server should bracket it rather than this emulator.
  */
-class TerminalPane(val id: String, columns: Int, rows: Int, private val send: (ByteArray) -> Unit) {
+class TerminalPane(
+    val id: String,
+    columns: Int,
+    rows: Int,
+    private val paste: ((String) -> Unit)? = null,
+    private val send: (ByteArray) -> Unit
+) {
     /** The title the remote program set, if any. */
     var title by mutableStateOf<String?>(null)
         private set
@@ -19,8 +27,15 @@ class TerminalPane(val id: String, columns: Int, rows: Int, private val send: (B
     var scrollback = 0
         private set
 
+    /** The selected text, which moves with it as new lines arrive. */
+    var selection: Selection? = null
+        private set
+
     /** Called after the screen changes, to redraw. */
     var onChange: (() -> Unit)? = null
+
+    /** Called when the remote program copies text, with OSC 52. */
+    var onCopy: ((String) -> Unit)? = null
 
     /** Called after the grid size changes, to tell the server. */
     var onResize: ((columns: Int, rows: Int) -> Unit)? = null
@@ -33,7 +48,9 @@ class TerminalPane(val id: String, columns: Int, rows: Int, private val send: (B
             title = newTitle?.filterNot(Char::isISOControl)?.take(MAX_TITLE)?.ifBlank { null }
         }
 
-        override fun onCopyTextToClipboard(text: String?) = Unit
+        override fun onCopyTextToClipboard(text: String?) {
+            if (!text.isNullOrEmpty()) onCopy?.invoke(text)
+        }
 
         override fun onPasteTextFromClipboard() = Unit
 
@@ -55,21 +72,61 @@ class TerminalPane(val id: String, columns: Int, rows: Int, private val send: (B
     fun receive(bytes: ByteArray) {
         emulator.append(bytes, bytes.size)
         // Keep the same lines in view while scrolled back.
-        if (scrollback > 0) scrollback = (scrollback + emulator.scrollCounter).coerceAtMost(history)
+        val scrolled = emulator.scrollCounter
+        if (scrollback > 0) scrollback = (scrollback + scrolled).coerceAtMost(history)
+        selection = selection?.shifted(scrolled)?.takeIf { it.start.row >= -history }
         emulator.clearScrollCounter()
         onChange?.invoke()
     }
 
     /** Sends what the user typed and returns to the live screen. */
     fun type(bytes: ByteArray) {
-        if (scrollback != 0) {
-            scrollback = 0
-            onChange?.invoke()
-        }
+        toLive()
         send(bytes)
     }
 
+    private fun toLive() {
+        if (scrollback == 0 && selection == null) return
+        scrollback = 0
+        selection = null
+        onChange?.invoke()
+    }
+
     fun type(text: String) = type(text.toByteArray())
+
+    /**
+     * Sends key [keyCode] with [modifiers], KeyHandler's KEYMOD flags, as the program expects it.
+     * Returns false for keys that type characters.
+     */
+    fun key(keyCode: Int, modifiers: Int): Boolean {
+        val code = KeyHandler.getCode(
+            keyCode,
+            modifiers,
+            emulator.isCursorKeysApplicationMode,
+            emulator.isKeypadApplicationMode
+        ) ?: return false
+        type(code)
+        return true
+    }
+
+    /** Pastes [text], bracketed when the program asked for that, so a shell doesn't run it line by line. */
+    fun paste(text: String) {
+        toLive()
+        paste?.invoke(text) ?: emulator.paste(text)
+    }
+
+    fun select(selection: Selection?) {
+        if (selection == this.selection) return
+        this.selection = selection
+        onChange?.invoke()
+    }
+
+    /** Scrolls so that [row] is in view, near the middle. */
+    fun reveal(row: Int) {
+        if (row >= -scrollback && row < -scrollback + emulator.mRows) return
+        scrollback = (emulator.mRows / 2 - row).coerceIn(0, history)
+        onChange?.invoke()
+    }
 
     fun scrollBy(rows: Int) {
         val next = (scrollback + rows).coerceIn(0, history)
@@ -82,6 +139,8 @@ class TerminalPane(val id: String, columns: Int, rows: Int, private val send: (B
         if (columns == emulator.mColumns && rows == emulator.mRows) return
         emulator.resize(columns.coerceAtLeast(MIN_SIZE), rows.coerceAtLeast(MIN_SIZE), CELL_WIDTH_PX, CELL_HEIGHT_PX)
         scrollback = scrollback.coerceAtMost(history)
+        // Lines rewrap, so the cells no longer hold the selected text.
+        selection = null
         onResize?.invoke(emulator.mColumns, emulator.mRows)
         onChange?.invoke()
     }
@@ -90,6 +149,7 @@ class TerminalPane(val id: String, columns: Int, rows: Int, private val send: (B
     fun reset(columns: Int, rows: Int) {
         emulator = newEmulator(columns.coerceAtLeast(MIN_SIZE), rows.coerceAtLeast(MIN_SIZE))
         scrollback = 0
+        selection = null
         onChange?.invoke()
     }
 

@@ -137,7 +137,9 @@ internal class TmuxClient(
             for ((id, leaf) in leaves) {
                 val existing = panes[id]
                 if (existing == null) {
-                    panes[id] = TerminalPane(id, leaf.rect.columns, leaf.rect.rows) { sendKeys(id, it) }
+                    panes[id] = TerminalPane(id, leaf.rect.columns, leaf.rect.rows, { paste(id, it) }) {
+                        sendKeys(id, it)
+                    }
                     load(id)
                 } else {
                     existing.resize(leaf.rect.columns, leaf.rect.rows)
@@ -207,6 +209,50 @@ internal class TmuxClient(
         }
     }
 
+    /**
+     * Pastes [text] into pane [id] through a tmux buffer, which tmux brackets when the program asked
+     * for that. Sent in parts, as one command line has a size limit.
+     */
+    private fun paste(id: String, text: String) {
+        val name = "bektty-paste"
+        // One line ending each, so a part never ends between the two characters of a CRLF.
+        text.replace("\r\n", "\n").chunkedByCodePoint(PASTE_CHUNK).forEachIndexed { index, part ->
+            command("set-buffer ${if (index > 0) "-a " else ""}-b $name -- ${quoteTmuxBuffer(part)}")
+        }
+        command("paste-buffer -d -p -b $name -t $id")
+    }
+
+    private fun String.chunkedByCodePoint(size: Int): List<String> {
+        val parts = mutableListOf<String>()
+        var start = 0
+        while (start < length) {
+            var end = (start + size).coerceAtMost(length)
+            if (end < length && Character.isHighSurrogate(this[end - 1])) end--
+            parts += substring(start, end)
+            start = end
+        }
+        return parts
+    }
+
+    /**
+     * Makes child [index] of [group] [size] cells. tmux resizes the split nearest to a pane in the
+     * direction asked, so this picks a pane of that child with no other split like it in between.
+     */
+    fun resize(group: SplitTree.Group, index: Int, size: Int) {
+        val pane = directLeaf(group.children[index], group.horizontal) ?: return
+        command("resize-pane -t $pane ${if (group.horizontal) "-x" else "-y"} $size")
+    }
+
+    private fun directLeaf(node: SplitTree, horizontal: Boolean): String? = when (node) {
+        is SplitTree.Leaf -> node.id
+
+        is SplitTree.Group -> if (node.horizontal == horizontal) {
+            null
+        } else {
+            node.children.firstNotNullOfOrNull { directLeaf(it, horizontal) }
+        }
+    }
+
     fun newWindow() = command("new-window")
 
     fun selectWindow(id: String) = command("select-window -t $id")
@@ -242,6 +288,7 @@ internal class TmuxClient(
         const val SPACE: Byte = 32
         const val BYTE_MASK = 0xFF
         const val KEYS_PER_COMMAND = 128
+        const val PASTE_CHUNK = 8_192
         const val HISTORY_LINES = 5_000
         const val MAX_REPLY_LINES = HISTORY_LINES * 2
         const val MAX_LOADING_BYTES = 4 * 1024 * 1024

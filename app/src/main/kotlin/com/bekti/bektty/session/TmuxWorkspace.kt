@@ -3,6 +3,7 @@ package com.bekti.bektty.session
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.leaves
 import com.bekti.bektty.tmux.ControlFraming
 import com.bekti.bektty.tmux.TmuxClient
@@ -121,6 +122,10 @@ internal class TmuxWorkspace(
         if (paneId !in tab.panes || paneId == tab.focusedId) return
         tab.focusedId = paneId
         tmux?.selectPane(paneId)
+    }
+
+    override fun resizeSplit(tab: Tab, group: SplitTree.Group, index: Int, size: Int) {
+        tmux?.resize(group, index, size)
     }
 
     override fun select(tab: Tab) {

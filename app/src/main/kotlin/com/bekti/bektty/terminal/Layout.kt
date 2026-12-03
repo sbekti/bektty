@@ -1,5 +1,7 @@
 package com.bekti.bektty.terminal
 
+import kotlin.math.abs
+
 /** A rectangle of character cells: its size, then its top-left cell. */
 data class CellRect(val columns: Int, val rows: Int, val x: Int, val y: Int)
 
@@ -17,25 +19,67 @@ fun SplitTree.leaves(): List<SplitTree.Leaf> = when (this) {
     is SplitTree.Group -> children.flatMap { it.leaves() }
 }
 
+/** Every group in the tree, outermost first. */
+fun SplitTree.groups(): List<SplitTree.Group> = when (this) {
+    is SplitTree.Leaf -> emptyList()
+    is SplitTree.Group -> listOf(this) + children.flatMap { it.groups() }
+}
+
+enum class Direction { Left, Right, Up, Down }
+
+/** The pane next to pane [id] in [direction], or null at the edge. */
+fun SplitTree.neighbor(id: String, direction: Direction): String? {
+    val leaves = leaves()
+    val from = leaves.firstOrNull { it.id == id }?.rect ?: return null
+    fun overlapsRows(r: CellRect) = r.y < from.y + from.rows && from.y < r.y + r.rows
+    fun overlapsColumns(r: CellRect) = r.x < from.x + from.columns && from.x < r.x + r.columns
+    val candidates = leaves.filter { leaf ->
+        val r = leaf.rect
+        when (direction) {
+            Direction.Left -> r.x + r.columns <= from.x && overlapsRows(r)
+            Direction.Right -> r.x >= from.x + from.columns && overlapsRows(r)
+            Direction.Up -> r.y + r.rows <= from.y && overlapsColumns(r)
+            Direction.Down -> r.y >= from.y + from.rows && overlapsColumns(r)
+        }
+    }
+    // The closest pane in that direction, then the one best lined up with this one.
+    return candidates.minWithOrNull(
+        compareBy<SplitTree.Leaf> { leaf ->
+            val r = leaf.rect
+            when (direction) {
+                Direction.Left -> from.x - r.x - r.columns
+                Direction.Right -> r.x - from.x - from.columns
+                Direction.Up -> from.y - r.y - r.rows
+                Direction.Down -> r.y - from.y - from.rows
+            }
+        }.thenBy { leaf ->
+            if (direction == Direction.Left || direction == Direction.Right) {
+                abs(leaf.rect.y - from.y)
+            } else {
+                abs(leaf.rect.x - from.x)
+            }
+        }
+    )?.id
+}
+
 /** How panes of a plain SSH tab are split. Placed into cells like tmux, with one-cell dividers. */
 sealed interface LocalLayout {
     data class Pane(val id: String) : LocalLayout
 
-    data class Split(val horizontal: Boolean, val first: LocalLayout, val second: LocalLayout) : LocalLayout
+    /** [first] takes [ratio] of the space that isn't the divider. */
+    data class Split(
+        val horizontal: Boolean,
+        val first: LocalLayout,
+        val second: LocalLayout,
+        val ratio: Float = HALF
+    ) : LocalLayout
 
-    /** Lays this out in [rect]. Each split halves the space and keeps one cell between the halves. */
+    /** Lays this out in [rect], keeping one cell between the two sides of each split. */
     fun place(rect: CellRect): SplitTree = when (this) {
         is Pane -> SplitTree.Leaf(rect, id)
 
         is Split -> {
-            val total = if (horizontal) rect.columns else rect.rows
-            val firstSize = ((total - 1) / 2).coerceAtLeast(1)
-            val secondSize = (total - firstSize - 1).coerceAtLeast(1)
-            val (a, b) = if (horizontal) {
-                rect.copy(columns = firstSize) to rect.copy(columns = secondSize, x = rect.x + firstSize + 1)
-            } else {
-                rect.copy(rows = firstSize) to rect.copy(rows = secondSize, y = rect.y + firstSize + 1)
-            }
+            val (a, b) = halves(rect)
             SplitTree.Group(rect, horizontal, listOf(first.place(a), second.place(b)))
         }
     }
@@ -60,6 +104,34 @@ sealed interface LocalLayout {
             val a = first.remove(id)
             val b = second.remove(id)
             if (a == null || b == null) a ?: b else copy(first = a, second = b)
+        }
+    }
+
+    /** Gives the first side of the split placed at [target] [size] cells, when this is placed in [rect]. */
+    fun resize(rect: CellRect, target: CellRect, size: Int): LocalLayout = when (this) {
+        is Pane -> this
+
+        is Split -> if (rect == target) {
+            val space = (if (horizontal) rect.columns else rect.rows) - 1
+            copy(ratio = size.coerceIn(1, space - 1).toFloat() / space)
+        } else {
+            val (a, b) = halves(rect)
+            copy(first = first.resize(a, target, size), second = second.resize(b, target, size))
+        }
+    }
+
+    private companion object {
+        const val HALF = 0.5f
+
+        fun Split.halves(rect: CellRect): Pair<CellRect, CellRect> {
+            val total = if (horizontal) rect.columns else rect.rows
+            val firstSize = ((total - 1) * ratio).toInt().coerceIn(1, (total - 2).coerceAtLeast(1))
+            val secondSize = (total - firstSize - 1).coerceAtLeast(1)
+            return if (horizontal) {
+                rect.copy(columns = firstSize) to rect.copy(columns = secondSize, x = rect.x + firstSize + 1)
+            } else {
+                rect.copy(rows = firstSize) to rect.copy(rows = secondSize, y = rect.y + firstSize + 1)
+            }
         }
     }
 }
