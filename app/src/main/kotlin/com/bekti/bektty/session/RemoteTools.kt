@@ -5,8 +5,11 @@ import java.net.InetSocketAddress
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -24,7 +27,7 @@ import org.connectbot.sshlib.getOrThrow
  * server's ports, forwarding them to this device, and uploading pasted images. The terminals may
  * run over Eternal Terminal, so this doesn't share their connection.
  */
-class RemoteTools internal constructor(private val connector: Connector) {
+class RemoteTools internal constructor(private val connector: Connector, private val scope: CoroutineScope) {
     private val lock = Mutex()
     private var client: SshClient? = null
 
@@ -125,7 +128,7 @@ class RemoteTools internal constructor(private val connector: Connector) {
     }
 
     private suspend fun <T> attempt(block: suspend (SshClient) -> T): T {
-        val current = client ?: connector.connect().also { client = it }
+        val current = client?.takeIf { it.isAuthenticated } ?: open()
         try {
             return block(current)
         } catch (cancel: CancellationException) {
@@ -137,6 +140,19 @@ class RemoteTools internal constructor(private val connector: Connector) {
             closeClient()
             throw error
         }
+    }
+
+    private suspend fun open(): SshClient {
+        closeClient()
+        val opened = connector.connect()
+        client = opened
+        // Forwards must stop when the connection drops. sshlib would fail the next one that a
+        // browser opens on a background thread, which ends the app.
+        scope.launch {
+            opened.disconnectedFlow.first()
+            lock.withLock { if (client === opened) closeClient() }
+        }
+        return opened
     }
 
     private suspend fun closeClient() = withContext(NonCancellable) {

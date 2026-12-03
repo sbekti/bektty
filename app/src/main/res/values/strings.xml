@@ -231,6 +231,8 @@
     <string name="ports_none">No programs listen on a TCP port other than SSH.</string>
     <string name="ports_all_addresses">All addresses</string>
     <string name="ports_program">%1$s on %2$s</string>
+    <string name="ports_program_everywhere">%1$s on all addresses</string>
+    <string name="no_browser">No app on this device opens web pages.</string>
     <string name="port_failed">Couldn\'t open port %1$d. %2$s</string>
     <string name="image_uploading">Uploading image</string>
     <string name="image_failed">Couldn\'t paste the image. %1$s</string>

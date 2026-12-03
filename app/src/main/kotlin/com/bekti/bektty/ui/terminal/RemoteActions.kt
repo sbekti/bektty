@@ -1,5 +1,6 @@
 package com.bekti.bektty.ui.terminal
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
@@ -103,8 +104,12 @@ internal fun PortsDialog(workspace: Workspace, onOpen: (ListeningPort) -> Unit, 
 
 @Composable
 private fun ListeningPort.describe(): String {
-    val where = if (target == address) address else stringResource(R.string.ports_all_addresses)
-    return program?.let { stringResource(R.string.ports_program, it, where) } ?: where
+    val everywhere = target != address
+    return when {
+        program == null -> if (everywhere) stringResource(R.string.ports_all_addresses) else address
+        everywhere -> stringResource(R.string.ports_program_everywhere, program)
+        else -> stringResource(R.string.ports_program, program, address)
+    }
 }
 
 /** An image ready to upload, in a format coding agents read. */
@@ -145,6 +150,8 @@ internal class ImageTooLarge : IOException("The image is larger than 20 MB")
 /** Says in plain words why listing ports, forwarding one, or uploading failed. */
 internal fun Resources.toolFailure(error: Throwable, host: String): String = when (error) {
     is ImageTooLarge -> getString(R.string.image_too_large)
+
+    is ActivityNotFoundException -> getString(R.string.no_browser)
 
     is ConnectFailure -> if (error.reason == ConnectFailure.Reason.Other && error.detail != null) {
         error.detail

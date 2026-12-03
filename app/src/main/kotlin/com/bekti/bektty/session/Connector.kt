@@ -120,6 +120,9 @@ internal class Connector(
             port = this@Connector.host.port
             hostKeyVerifier = verifier
             keepAliveIntervalMs = KEEP_ALIVE_MS
+            // BekTTY closes connections itself. Otherwise a command that ends, such as listing ports,
+            // would close a connection that forwards and tunnels still use.
+            autoDisconnectOnLastChannelClose = false
             handshakeTimeoutMs = TIMEOUT_MS
             if (via != null) {
                 transportFactory = via.openDirectTcpipTransport(this@Connector.host.address, this@Connector.host.port)

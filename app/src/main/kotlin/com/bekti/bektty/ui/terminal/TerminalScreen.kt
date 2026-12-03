@@ -1,6 +1,7 @@
 package com.bekti.bektty.ui.terminal
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.res.Configuration
@@ -13,7 +14,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,7 +59,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.net.toUri
 import com.bekti.bektty.MainActivity
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
@@ -76,6 +75,7 @@ import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.TerminalScheme
 import com.bekti.bektty.terminal.TerminalView
 import com.bekti.bektty.terminal.neighbor
+import com.bekti.bektty.terminal.openLink
 import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
 import com.termux.terminal.TerminalEmulator
@@ -181,7 +181,7 @@ private fun TerminalContent(
         scope.launch {
             try {
                 val local = workspace.tools.forward(port)
-                CustomTabsIntent.Builder().build().launchUrl(context, "http://$LOOPBACK:$local/".toUri())
+                if (!context.openLink("http://$LOOPBACK:$local/")) throw ActivityNotFoundException()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {

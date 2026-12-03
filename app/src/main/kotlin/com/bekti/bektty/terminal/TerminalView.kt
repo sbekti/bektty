@@ -1,9 +1,7 @@
 package com.bekti.bektty.terminal
 
 import android.annotation.SuppressLint
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -29,7 +27,6 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withTranslation
-import androidx.core.net.toUri
 import com.bekti.bektty.data.Settings
 import com.termux.terminal.TerminalEmulator
 import com.termux.view.TerminalRenderer
@@ -836,11 +833,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private fun open(link: String) {
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()))
-        } catch (_: ActivityNotFoundException) {
-            // No app opens this kind of link.
-        }
+        context.openLink(link)
     }
 
     // Keys and typed text

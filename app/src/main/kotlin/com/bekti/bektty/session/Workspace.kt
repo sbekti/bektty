@@ -90,7 +90,7 @@ abstract class Workspace internal constructor(
     internal val connector = Connector(host, vault, this)
 
     /** Ports and image uploads, over a connection of their own. */
-    val tools = RemoteTools(connector)
+    val tools = RemoteTools(connector, scope)
 
     /** The size of the terminal area in cells, shared by all tabs. */
     protected var columns = DEFAULT_COLUMNS
