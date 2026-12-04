@@ -464,6 +464,8 @@ internal class TerminalMenuActions(
     val fullScreen: () -> Unit,
     val settings: () -> Unit,
     val disconnect: () -> Unit,
+    /** Detaches tmux's other clients from the session, for workspaces with tmux. */
+    val detachOthers: (() -> Unit)?,
     val extraKeys: MenuToggle?,
     val keepScreenOn: MenuToggle
 )
@@ -531,6 +533,9 @@ private fun TerminalMenu(workspace: Workspace, actions: TerminalMenuActions) {
                 HorizontalDivider()
             }
             MenuItem(R.string.settings, R.drawable.ic_settings, close, onClick = actions.settings)
+            actions.detachOthers?.let {
+                MenuItem(R.string.detach_others, R.drawable.ic_person_remove, close, onClick = it)
+            }
             MenuItem(
                 if (workspace.keepsRunning) R.string.detach else R.string.disconnect,
                 R.drawable.ic_link_off,

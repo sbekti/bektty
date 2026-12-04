@@ -109,6 +109,7 @@
     <string name="split_down">Split down</string>
     <string name="close_pane">Close pane</string>
     <string name="detach">Detach</string>
+    <string name="detach_others">Detach other clients</string>
     <string name="disconnect">Disconnect</string>
     <string name="close_tab_title">Close %1$s?</string>
     <string name="close_pane_title">Close this pane?</string>

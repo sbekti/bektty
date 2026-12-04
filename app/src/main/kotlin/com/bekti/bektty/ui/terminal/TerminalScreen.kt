@@ -284,6 +284,7 @@ private fun TerminalContent(
                     disconnect = {
                         if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect
                     },
+                    detachOthers = workspace::takeOver.takeIf { workspace.keepsRunning },
                     extraKeys = if (keyboard) {
                         MenuToggle(settings.extraKeysWithKeyboard) {
                             onSettings { it.copy(extraKeysWithKeyboard = !it.extraKeysWithKeyboard) }
