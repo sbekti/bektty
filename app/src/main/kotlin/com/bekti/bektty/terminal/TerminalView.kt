@@ -743,6 +743,8 @@ class TerminalView(context: Context) : View(context) {
      */
     private fun scroll(pane: TerminalPane, rows: Int, x: Float, y: Float) {
         val emulator = pane.emulator
+        // One report per row, at most 32 at a time as in iTerm2, sent together.
+        val steps = abs(rows).coerceAtMost(MAX_WHEEL_REPORTS)
         when {
             pane.scrollback == 0 && emulator.isMouseTrackingActive -> {
                 val cell = cellAt(pane.id, x, y) ?: return
@@ -753,12 +755,12 @@ class TerminalView(context: Context) : View(context) {
                 } else {
                     TerminalEmulator.MOUSE_WHEELDOWN_BUTTON
                 }
-                repeat(abs(rows)) { emulator.sendMouseEvent(button, cell.column + 1, cell.row + 1, true) }
+                pane.batched { repeat(steps) { emulator.sendMouseEvent(button, cell.column + 1, cell.row + 1, true) } }
             }
 
             pane.scrollback == 0 && emulator.isAlternateBufferActive -> {
                 val key = if (rows < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
-                repeat(abs(rows)) { pane.key(key, 0) }
+                pane.batched { repeat(steps) { pane.key(key, 0) } }
             }
 
             else -> pane.scrollBy(-rows)
@@ -981,6 +983,7 @@ class TerminalView(context: Context) : View(context) {
         private const val SWIPE_DP = 80
         private const val NO_SELECTION = Int.MIN_VALUE
         private const val WHEEL_ROWS = 3
+        private const val MAX_WHEEL_REPORTS = 32
         private const val COPY = 1
         private const val PASTE = 2
     }

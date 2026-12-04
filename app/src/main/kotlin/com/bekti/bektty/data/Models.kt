@@ -122,7 +122,9 @@ data class Host(
     val agentKeys: AgentKeys = AgentKeys.ThisKey,
     val agentApproval: AgentApproval = AgentApproval.Session,
     /** Server ports forwarded to this device on every connect, added and removed from the terminal. */
-    val portForwards: List<PortForward> = emptyList()
+    val portForwards: List<PortForward> = emptyList(),
+    /** The folder on the server that pasted files go to. ~ means the home folder. */
+    val uploadFolder: String = DEFAULT_UPLOAD_FOLDER
 ) {
     val displayName: String get() = name.ifBlank { address }
 
@@ -144,6 +146,9 @@ data class Host(
         const val DEFAULT_SSH_PORT = 22
         const val DEFAULT_ET_PORT = 2022
         const val DEFAULT_TMUX_SESSION = "main"
+
+        // The standard place for short-lived files, which the system cleans.
+        const val DEFAULT_UPLOAD_FOLDER = "/tmp"
     }
 }
 

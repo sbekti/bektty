@@ -67,9 +67,9 @@ import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.ConnectFailure.Reason
-import com.bekti.bektty.session.Images
 import com.bekti.bektty.session.Status
 import com.bekti.bektty.session.Tab
+import com.bekti.bektty.session.Uploads
 import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.terminal.KeySequence
 import com.bekti.bektty.terminal.StickyModifiers
@@ -141,7 +141,7 @@ private fun TerminalContent(
     val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
     val hostName = workspace.host.displayName
     val copiedMessage = stringResource(R.string.remote_copied, hostName)
-    val uploadingMessage = stringResource(R.string.image_uploading)
+    val uploadingMessage = stringResource(R.string.upload_progress)
     var forwarding by remember { mutableStateOf(false) }
     DarkSystemBars(LocalTerminalScheme.current.dark)
 
@@ -150,18 +150,20 @@ private fun TerminalContent(
         scope.launch { input.play(sequence) }
     }
 
-    // Uploads the image, then types its path, as dropping a file on a desktop terminal does.
-    fun pasteImage(uri: Uri, done: () -> Unit = {}) {
+    // Uploads the file, then types its path, as dropping a file on a desktop terminal does.
+    fun pasteFile(uri: Uri, done: () -> Unit = {}) {
         val pane = workspace.selected?.focused ?: return done()
         scope.launch {
             val uploading = launch { snackbar.showSnackbar(uploadingMessage, duration = SnackbarDuration.Indefinite) }
             val failure = try {
-                val image = try {
-                    context.readImage(uri)
+                val file = try {
+                    context.readFile(uri)
                 } finally {
                     done()
                 }
-                pane.paste(Images.quote(workspace.tools.uploadImage(image.bytes, image.extension)) + " ")
+                pane.paste(
+                    Uploads.quote(workspace.tools.upload(file.bytes, file.name, workspace.host.uploadFolder)) + " "
+                )
                 null
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -171,20 +173,20 @@ private fun TerminalContent(
                 uploading.cancel()
             }
             failure?.let {
-                snackbar.showSnackbar(resources.getString(R.string.image_failed, resources.toolFailure(it, hostName)))
+                snackbar.showSnackbar(resources.getString(R.string.upload_failed, resources.toolFailure(it, hostName)))
             }
         }
     }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { pasteImage(it) }
+        uri?.let { pasteFile(it) }
     }
 
     fun paste() {
         val pane = workspace.selected?.focused ?: return
         val clip = clipboard.primaryClip?.takeIf { it.itemCount > 0 } ?: return
-        val image = clip.getItemAt(0).uri?.takeIf { clip.description.hasMimeType("image/*") }
-        if (image != null) return pasteImage(image)
+        // A copied file, such as an image or a PDF, comes as a link to its content. Text has none.
+        clip.getItemAt(0).uri?.let { return pasteFile(it) }
         val text = clip.getItemAt(0).coerceToText(context)?.toString()
         if (text.isNullOrEmpty()) return
         val lines = text.contains('\n') || text.contains('\r')
@@ -317,7 +319,7 @@ private fun TerminalContent(
                     onView = { view = it },
                     onShortcut = ::shortcutKey,
                     onPaste = ::paste,
-                    onImage = ::pasteImage,
+                    onImage = ::pasteFile,
                     onCopy = ::copy,
                     onFontSize = onFontSize
                 )

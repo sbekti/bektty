@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
+import java.io.ByteArrayOutputStream
 
 /**
  * One terminal: the emulator that holds its screen and history, and where its input goes.
@@ -76,7 +77,7 @@ class TerminalPane(
 
     private val output = object : TerminalOutput() {
         // Replies the emulator generates, such as cursor position reports.
-        override fun write(data: ByteArray, offset: Int, count: Int) = send(data.copyOfRange(offset, offset + count))
+        override fun write(data: ByteArray, offset: Int, count: Int) = deliver(data.copyOfRange(offset, offset + count))
 
         override fun titleChanged(oldTitle: String?, newTitle: String?) {
             title = newTitle?.filterNot(Char::isISOControl)?.take(MAX_TITLE)?.ifBlank { null }
@@ -131,7 +132,7 @@ class TerminalPane(
     /** Sends what the user typed and returns to the live screen. */
     fun type(bytes: ByteArray) {
         toLive()
-        send(bytes)
+        deliver(bytes)
     }
 
     private fun toLive() {
@@ -147,6 +148,25 @@ class TerminalPane(
      * Sends key [keyCode] with [modifiers], KeyHandler's KEYMOD flags, as the program expects it.
      * Returns false for keys that type characters.
      */
+    // What the pane sends during batched(), sent there as one write.
+    private var batch: ByteArrayOutputStream? = null
+
+    private fun deliver(bytes: ByteArray) {
+        batch?.write(bytes) ?: send(bytes)
+    }
+
+    /** Runs [block] and sends what it sends as one write, as several wheel steps go to tmux as one command. */
+    fun batched(block: () -> Unit) {
+        val bytes = ByteArrayOutputStream()
+        batch = bytes
+        try {
+            block()
+        } finally {
+            batch = null
+        }
+        if (bytes.size() > 0) send(bytes.toByteArray())
+    }
+
     fun key(keyCode: Int, modifiers: Int): Boolean {
         val code = KeyHandler.getCode(
             keyCode,

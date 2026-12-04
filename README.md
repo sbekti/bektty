@@ -61,12 +61,14 @@ a Claude Code command.
   session left disconnected for longer than a set time, 24 hours by default.
   Both are set by the client, so servers need no changes.
 
-## Images and ports
+## Files and ports
 
-- Paste an image from the clipboard, the keyboard, or Paste image in the menu.
-  BekTTY uploads it over SFTP to `~/.cache/bektty/images`, readable only by
-  you, and types its path, which Claude Code and Codex read as an image. Each
-  upload deletes BekTTY's images there that are older than a week.
+- Paste a copied file, such as an image or a PDF, or an image from the
+  keyboard or Paste image in the menu. BekTTY uploads it over SFTP to the
+  host's upload folder, `/tmp` unless you set another, readable only by you,
+  and types its path, which Claude Code and Codex can read. Images they can't
+  read, such as HEIC, become PNG. Files up to 20 MB. BekTTY never deletes
+  uploads: the system cleans `/tmp`, and other folders are yours to manage.
 - Port forwarding in the menu forwards server ports to this device, where
   apps reach them at `localhost`. Pick from the ports programs listen on, or
   type any port. Each host remembers its forwards and sets them up on every

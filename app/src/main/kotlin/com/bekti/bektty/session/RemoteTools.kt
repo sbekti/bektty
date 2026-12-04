@@ -32,7 +32,7 @@ data class Forward(val port: Int, val target: String, val program: String?, val 
 
 /**
  * Work beside the terminals, over one more SSH connection opened when first needed: listing the
- * server's ports, forwarding them to this device, and uploading pasted images. The terminals may
+ * server's ports, forwarding them to this device, and uploading pasted files. The terminals may
  * run over Eternal Terminal, so this doesn't share their connection.
  */
 class RemoteTools internal constructor(private val connector: Connector, private val scope: CoroutineScope) {
@@ -108,31 +108,27 @@ class RemoteTools internal constructor(private val connector: Connector, private
     }
 
     /**
-     * Uploads an image to ~/.cache/bektty/images, readable only by the user, and returns its full path.
-     * Also deletes images BekTTY uploaded more than a week ago.
+     * Uploads [bytes] as [fileName] to [folder] on the server, readable only by the user, and returns its
+     * full path. Missing folders are made, readable only by the user too.
      */
-    suspend fun uploadImage(bytes: ByteArray, extension: String): String = withClient { client ->
+    suspend fun upload(bytes: ByteArray, fileName: String, folder: String): String = withClient { client ->
         val sftp = client.openSftp().getOrThrow()
         sftp.use { files ->
-            var directory = files.realpath(".").getOrThrow()
-            for (name in Images.DIRECTORY) {
-                directory = "$directory/$name"
-                if (files.stat(directory).getOrNull() == null) {
-                    files.mkdir(directory, SftpAttributes(permissions = PRIVATE_DIRECTORY)).getOrThrow()
-                }
-            }
-            files.deleteExpired(directory)
-            val now = LocalDateTime.now(ZoneId.systemDefault())
-            val path = "$directory/${Images.name(now, extension)}"
+            val directory = Uploads.resolve(folder, files.realpath(".").getOrThrow())
+            files.makeDirectories(directory)
+            val path = "$directory/${Uploads.name(LocalDateTime.now(ZoneId.systemDefault()), fileName)}"
             files.write(path, bytes)
             path
         }
     }
 
-    private suspend fun SftpClient.deleteExpired(directory: String) {
-        val now = System.currentTimeMillis() / MILLIS
-        for (entry in listdir(directory).getOrNull().orEmpty()) {
-            if (Images.expired(entry.filename, entry.attrs.mtime?.toLong(), now)) remove("$directory/${entry.filename}")
+    private suspend fun SftpClient.makeDirectories(path: String) {
+        var directory = ""
+        for (name in path.split('/').filter(String::isNotEmpty)) {
+            directory = "$directory/$name"
+            if (stat(directory).getOrNull() == null) {
+                mkdir(directory, SftpAttributes(permissions = PRIVATE_DIRECTORY)).getOrThrow()
+            }
         }
     }
 
@@ -226,7 +222,6 @@ class RemoteTools internal constructor(private val connector: Connector, private
 
         // Below the 32 KiB that every SFTP server accepts in one write, with room for the header.
         const val CHUNK_BYTES = 32_000
-        const val MILLIS = 1_000
         val RESTORE_DELAYS_MS = listOf(1_000L, 5_000L, 15_000L)
     }
 }

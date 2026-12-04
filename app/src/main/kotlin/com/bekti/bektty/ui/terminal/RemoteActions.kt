@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -206,27 +207,40 @@ private fun ListeningPort.describe(): String? {
     }
 }
 
-/** An image ready to upload, in a format coding agents read. */
-internal class PastedImage(val bytes: ByteArray, val extension: String)
+/** A file ready to upload, and the name it had here. */
+internal class PastedFile(val bytes: ByteArray, val name: String)
 
-/** Reads the image at [uri]. Formats other than PNG, JPEG, GIF and WebP, such as HEIC, become PNG. */
-internal suspend fun Context.readImage(uri: Uri): PastedImage = withContext(Dispatchers.IO) {
+/**
+ * Reads the file at [uri], as it is. Images in formats coding agents can't read, such as HEIC, become
+ * PNG. Agents read PNG, JPEG, GIF, and WebP.
+ */
+internal suspend fun Context.readFile(uri: Uri): PastedFile = withContext(Dispatchers.IO) {
     val type = contentResolver.getType(uri)
-    if (type in READABLE) {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readAtMost(MAX_IMAGE_BYTES + 1) }
-            ?: throw IOException("Can't open $uri")
-        if (bytes.size > MAX_IMAGE_BYTES) throw ImageTooLarge()
-        PastedImage(bytes, MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "png")
-    } else {
+    val name = displayName(uri)
+        ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { ".$it" }
+        ?: ""
+    if (type?.startsWith("image/") == true && type !in READABLE) {
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, _, _ ->
             // Hardware bitmaps can't be compressed.
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
         val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, PNG_QUALITY, it) }
-        if (png.size() > MAX_IMAGE_BYTES) throw ImageTooLarge()
-        PastedImage(png.toByteArray(), "png")
+        if (png.size() > MAX_UPLOAD_BYTES) throw FileTooLarge()
+        PastedFile(png.toByteArray(), name.substringBeforeLast('.') + ".png")
+    } else {
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readAtMost(MAX_UPLOAD_BYTES + 1) }
+            ?: throw IOException("Can't open $uri")
+        if (bytes.size > MAX_UPLOAD_BYTES) throw FileTooLarge()
+        PastedFile(bytes, name)
     }
 }
+
+/** The name the app sharing [uri] gives it, such as report.pdf, if it gives one. */
+private fun Context.displayName(uri: Uri): String? = runCatching {
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+}.getOrNull()?.takeIf { it.isNotBlank() }
 
 private fun InputStream.readAtMost(limit: Int): ByteArray {
     val output = ByteArrayOutputStream()
@@ -239,11 +253,11 @@ private fun InputStream.readAtMost(limit: Int): ByteArray {
     return output.toByteArray()
 }
 
-internal class ImageTooLarge : IOException("The image is larger than 20 MB")
+internal class FileTooLarge : IOException("The file is larger than 20 MB")
 
 /** Says in plain words why listing ports, forwarding one, or uploading failed. */
 internal fun Resources.toolFailure(error: Throwable, host: String): String = when (error) {
-    is ImageTooLarge -> getString(R.string.image_too_large)
+    is FileTooLarge -> getString(R.string.upload_too_large)
 
     is ConnectFailure -> if (error.reason == ConnectFailure.Reason.Other && error.detail != null) {
         error.detail
@@ -259,5 +273,5 @@ private val VALID_PORTS = 1..65_535
 
 // Claude Code and Codex read these.
 private val READABLE = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
-private const val MAX_IMAGE_BYTES = 20 * 1024 * 1024
+private const val MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 private const val PNG_QUALITY = 100

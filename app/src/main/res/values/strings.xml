@@ -250,9 +250,9 @@
     <string name="port_copy">Copy %1$s</string>
     <string name="port_stop">Stop forwarding port %1$d</string>
     <string name="port_failed">Couldn\'t forward port %1$d. %2$s</string>
-    <string name="image_uploading">Uploading image</string>
-    <string name="image_failed">Couldn\'t paste the image. %1$s</string>
-    <string name="image_too_large">The image is larger than 20 MB.</string>
+    <string name="upload_progress">Uploading</string>
+    <string name="upload_failed">Couldn\'t paste the file. %1$s</string>
+    <string name="upload_too_large">The file is larger than 20 MB.</string>
     <string name="find_count">%1$d of %2$d</string>
     <string name="find_none">No results</string>
     <string name="find_older">Previous match</string>
@@ -370,6 +370,8 @@
     <string name="failure_tmux_too_old">%1$s has tmux %2$s. BekTTY needs tmux 3.2 or later.</string>
     <string name="failure_tmux">tmux didn\'t start on %1$s. Check that it\'s installed, or turn off tmux for this host.</string>
     <string name="failure_lost">The connection to %1$s dropped.</string>
+    <string name="field_upload_folder">Upload folder</string>
+    <string name="field_upload_folder_hint">Pasted files go here on the server. ~ is your home folder.</string>
     <string name="field_tmux_session_hint">Leave empty to choose from the host\'s sessions each time.</string>
     <string name="field_jump_host">Jump host</string>
     <string name="field_jump_host_hint">Connect through another saved host, as ProxyJump does.</string>

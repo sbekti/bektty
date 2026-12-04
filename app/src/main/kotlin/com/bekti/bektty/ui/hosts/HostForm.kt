@@ -87,6 +87,7 @@ fun HostFormDialog(
     val password = rememberTextFieldState(initialPassword)
     val etPort = rememberTextFieldState(initial.eternalTerminalPort.toString())
     val tmuxSession = rememberTextFieldState(initial.tmuxSession)
+    val uploadFolder = rememberTextFieldState(initial.uploadFolder)
     var auth by rememberSaveable { mutableStateOf(initial.auth) }
     var keyId by rememberSaveable { mutableStateOf(initial.keyId) }
     var eternalTerminal by rememberSaveable { mutableStateOf(initial.eternalTerminal) }
@@ -96,7 +97,10 @@ fun HostFormDialog(
     var agentKeys by rememberSaveable { mutableStateOf(initial.agentKeys) }
     var agentApproval by rememberSaveable { mutableStateOf(initial.agentApproval) }
     var advanced by rememberSaveable {
-        mutableStateOf(initial.eternalTerminal || initial.tmux || initial.jumpHostId != null || initial.agentForwarding)
+        mutableStateOf(
+            initial.eternalTerminal || initial.tmux || initial.jumpHostId != null || initial.agentForwarding ||
+                initial.uploadFolder != Host.DEFAULT_UPLOAD_FOLDER
+        )
     }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var keyError by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -148,7 +152,8 @@ fun HostFormDialog(
             agentForwarding = agentForwarding,
             // Only key sign-in has a key of its own to offer.
             agentKeys = if (auth == Host.Auth.Key) agentKeys else Host.AgentKeys.AllKeys,
-            agentApproval = agentApproval
+            agentApproval = agentApproval,
+            uploadFolder = uploadFolder.text.toString().trim().ifEmpty { Host.DEFAULT_UPLOAD_FOLDER }
         )
         onSave(host, password.text.toString())
     }
@@ -304,6 +309,12 @@ fun HostFormDialog(
                             onSelect = { agentApproval = it }
                         )
                     }
+                    FormField(
+                        state = uploadFolder,
+                        label = R.string.field_upload_folder,
+                        hint = stringResource(R.string.field_upload_folder_hint),
+                        keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
+                    )
                 }
             }
         }
