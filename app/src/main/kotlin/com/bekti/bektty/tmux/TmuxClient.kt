@@ -56,6 +56,9 @@ internal class TmuxClient(
     // Panes whose content is loading. Output that arrives before tmux starts answering is part of the
     // content, so it is skipped. Output that arrives after is held back and applied after the content.
     private val skipping = mutableSetOf<String>()
+
+    // Panes resized since the last refresh, to repaint from tmux's copy of their screen.
+    private val resized = mutableSetOf<String>()
     private val loading = mutableMapOf<String, ByteArrayOutputStream>()
 
     private class Command(val text: String, val begin: () -> Unit = {}, val done: (List<String>?) -> Unit = {})
@@ -231,7 +234,37 @@ internal class TmuxClient(
 
     private fun resizePanes(layout: String) {
         val tree = runCatching { parseTmuxLayout(layout) }.getOrNull() ?: return
-        for (leaf in tree.leaves()) panes[leaf.id]?.resize(leaf.rect.columns, leaf.rect.rows)
+        for (leaf in tree.leaves()) resizePane(leaf.id, leaf.rect.columns, leaf.rect.rows)
+    }
+
+    private fun resizePane(id: String, columns: Int, rows: Int) {
+        val pane = panes[id] ?: return
+        if (pane.emulator.mColumns == columns && pane.emulator.mRows == rows) return
+        pane.resize(columns, rows)
+        resized += id
+    }
+
+    /**
+     * Draws pane [id]'s screen as tmux has it, keeping the history here. After a resize, tmux and the
+     * emulator can differ: tmux brings back only history lines that scrolled off, not lines that
+     * rewrapping pushed up. Output before the answer is already applied, and output after it follows.
+     */
+    private fun repaint(id: String) {
+        var screen: List<String>? = null
+        commands(
+            Command("capture-pane -p -e -J -t $id") { screen = it },
+            Command("display-message -p -t $id '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y}'") { reply ->
+                val pane = panes[id]
+                val lines = screen
+                val state = reply?.firstOrNull()?.split(' ')?.mapNotNull(String::toIntOrNull).orEmpty()
+                if (pane == null || lines == null || state.size != REPAINT_STATE_FIELDS || id in loading) return@Command
+                val (columns, rows, x, y) = state
+                pane.resize(columns, rows)
+                val content =
+                    "\u001b[0m\u001b[H\u001b[2J" + lines.joinToString("\r\n") + "\u001b[0m\u001b[${y + 1};${x + 1}H"
+                pane.repaint(content.toByteArray())
+            }
+        )
     }
 
     private fun queueRefresh() {
@@ -254,6 +287,7 @@ internal class TmuxClient(
             paused.retainAll(leaves.keys)
             loading.keys.retainAll(leaves.keys)
             skipping.retainAll(leaves.keys)
+            resized.retainAll(leaves.keys)
             for ((id, leaf) in leaves) {
                 val existing = panes[id]
                 // tmux may have paused a resumed client's panes while no one read them. Continuing a
@@ -265,9 +299,11 @@ internal class TmuxClient(
                     }
                     load(id)
                 } else {
-                    existing.resize(leaf.rect.columns, leaf.rect.rows)
+                    resizePane(id, leaf.rect.columns, leaf.rect.rows)
                 }
             }
+            resized.filterNot { it in loading }.forEach(::repaint)
+            resized.clear()
             resumed = false
             windows = parsed
             val window = parsed.firstOrNull { it.active }?.tree?.rect
@@ -503,6 +539,7 @@ internal class TmuxClient(
         const val STATE_ALTERNATE = 2
         const val STATE_HISTORY = 3
         const val STATE_MODES = 4
+        const val REPAINT_STATE_FIELDS = 4
         val MODES = listOf("\u001b[?1000h", "\u001b[?1002h", "\u001b[?1003h", "\u001b[?1006h", "\u001b[?1h", "\u001b=")
     }
 }

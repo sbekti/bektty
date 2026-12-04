@@ -33,6 +33,10 @@ data class SavedWorkspace(
     }
 }
 
+/** A server [port] to forward to this device, reached on the server at [target]. */
+@Serializable
+data class PortForward(val port: Int, val target: String)
+
 /** Preferences that apply to every host. */
 @Serializable
 data class Settings(
@@ -116,7 +120,9 @@ data class Host(
     /** Lets programs on the host sign with this device's keys, as `ssh -A` does. */
     val agentForwarding: Boolean = false,
     val agentKeys: AgentKeys = AgentKeys.ThisKey,
-    val agentApproval: AgentApproval = AgentApproval.Session
+    val agentApproval: AgentApproval = AgentApproval.Session,
+    /** Server ports forwarded to this device on every connect, added and removed from the terminal. */
+    val portForwards: List<PortForward> = emptyList()
 ) {
     val displayName: String get() = name.ifBlank { address }
 

@@ -50,11 +50,29 @@ class Vault(context: Context) {
         }
         store.updateData { data ->
             val hosts = if (data.hosts.any { it.id == host.id }) {
-                data.hosts.map { if (it.id == host.id) host else it }
+                // The form doesn't edit port forwards, which the terminal changes, so the saved ones stay.
+                data.hosts.map { if (it.id == host.id) host.copy(portForwards = it.portForwards) else it }
             } else {
                 data.hosts + host
             }
             data.copy(hosts = hosts)
+        }
+    }
+
+    /** Changes the port forwards saved for host [hostId]. */
+    suspend fun updatePortForwards(hostId: String, change: (List<PortForward>) -> List<PortForward>) {
+        store.updateData { data ->
+            data.copy(
+                hosts = data.hosts.map {
+                    if (it.id ==
+                        hostId
+                    ) {
+                        it.copy(portForwards = change(it.portForwards))
+                    } else {
+                        it
+                    }
+                }
+            )
         }
     }
 

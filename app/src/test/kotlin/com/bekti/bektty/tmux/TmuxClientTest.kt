@@ -1,8 +1,8 @@
 package com.bekti.bektty.tmux
 
 import com.bekti.bektty.terminal.SplitTree
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import com.bekti.bektty.terminal.TerminalPane
+import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,8 +12,11 @@ class TmuxClientTest {
     private var windows = emptyList<TmuxWindow>()
     private var sessionName: String? = null
     private var limitedTo: Pair<Int, Int>? = null
+
+    // Runs the client's delayed work, such as the refresh after layout events, when the test advances it.
+    private val scope = TestScope()
     private val client = TmuxClient(
-        CoroutineScope(Dispatchers.Unconfined),
+        scope,
         write = { sent += it.decodeToString().trim() },
         onWindows = { windows = it },
         onLimited = { limitedTo = it },
@@ -285,6 +288,32 @@ class TmuxClientTest {
         assertEquals(60, pane.emulator.mColumns)
         assertEquals(20, pane.emulator.mRows)
     }
+
+    @Test fun repaintsAResizedPaneFromTmuxsScreenKeepingTheOrderOfOutput() {
+        oneWindow("100x3,0,0,3")
+        val pane = client.panes.getValue("%3")
+        line("%output %3 \\033[H\\033[2Jone\\015\\012two\\015\\012three\\015\\012four")
+        // Growing, the emulator brings "one" back from its history. tmux may not, as for lines that
+        // rewrapping pushed up, so the pane's screen is drawn again from tmux's copy.
+        line("%layout-change @1 ${layout("100x5,0,0,3")} ${layout("100x5,0,0,3")} *")
+        assertEquals("one", row(pane, 0))
+        sent.clear()
+        scope.testScheduler.advanceUntilIdle()
+        reply("@1 1 %3 ${layout("100x5,0,0,3")} zsh")
+        assertEquals(
+            "capture-pane -p -e -J -t %3 ; display-message -p -t %3 '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y}'",
+            sent.last()
+        )
+        reply("two", "three", "four", "", "")
+        reply("100 5 4 2")
+        // Output after the answer goes on from tmux's cursor.
+        line("%output %3 !")
+        assertEquals(listOf("two", "three", "four!"), (0..2).map { row(pane, it) })
+        assertEquals("", row(pane, 3))
+    }
+
+    private fun row(pane: TerminalPane, index: Int) =
+        pane.emulator.screen.getSelectedText(0, index, pane.emulator.mColumns - 1, index).trimEnd()
 
     @Test fun sendsKeysAsHex() {
         attach()

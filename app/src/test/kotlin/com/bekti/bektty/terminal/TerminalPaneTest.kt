@@ -83,6 +83,18 @@ class TerminalPaneTest {
         assertEquals(listOf("new"), redraws)
     }
 
+    @Test fun cropsTheAlternateScreenOnResizeAsTmuxDoes() {
+        val wide = TerminalPane("w", columns = 10, rows = 4) {}
+        wide.receive("\u001b[?1049h\u001b[H0123456789\r\nsecond\u001b[4;1H".toByteArray())
+        wide.resize(5, 3)
+        fun row(index: Int) =
+            wide.emulator.screen.getSelectedText(0, index, wide.emulator.mColumns - 1, index).trimEnd()
+        // Lines are cut, not rewrapped, and the row below the cursor goes first. Here there is none,
+        // so the top row goes.
+        assertEquals(listOf("secon", "", ""), (0..2).map(::row))
+        assertEquals(2, wide.emulator.cursorRow)
+    }
+
     @Test fun typingReturnsToTheLiveScreen() {
         pane.receive("a\r\nb\r\nc\r\nd".toByteArray())
         pane.scrollBy(1)

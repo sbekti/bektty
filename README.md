@@ -69,8 +69,9 @@ a Claude Code command.
   upload deletes BekTTY's images there that are older than a week.
 - Port forwarding in the menu forwards server ports to this device, where
   apps reach them at `localhost`. Pick from the ports programs listen on, or
-  type any port. BekTTY listens on loopback only, uses the same port number
-  when it's free, and forwards again after the connection drops.
+  type any port. Each host remembers its forwards and sets them up on every
+  connect. BekTTY listens on loopback only, uses the same port number when
+  it's free, and forwards again after the connection drops.
 
 Both use their own SSH connection and change nothing on the server.
 

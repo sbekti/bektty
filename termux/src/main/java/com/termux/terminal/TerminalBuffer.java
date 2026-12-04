@@ -1,5 +1,6 @@
 // Modified for BekTTY: times bitmap cleanup with System.nanoTime() instead of android.os.SystemClock,
-// so the emulator runs in plain JVM tests, and keeps OSC 8 hyperlinks when lines reflow.
+// so the emulator runs in plain JVM tests, keeps OSC 8 hyperlinks when lines reflow, and crops the
+// alternate screen on resize instead of reflowing it, as tmux does.
 package com.termux.terminal;
 
 import java.util.Arrays;
@@ -267,6 +268,10 @@ public final class TerminalBuffer {
      * @param cursor     An int[2] containing the (column, row) cursor location.
      */
     public void resize(int newColumns, int newRows, int newTotalRows, int[] cursor, long currentStyle, boolean altScreen) {
+        if (altScreen) {
+            resizeWithoutReflow(newColumns, newRows, cursor, currentStyle);
+            return;
+        }
         // newRows > mTotalRows should not normally happen since mTotalRows is TRANSCRIPT_ROWS (10000):
         if (newColumns == mColumns && newRows <= mTotalRows) {
             // Fast resize where just the rows changed.
@@ -535,6 +540,34 @@ public final class TerminalBuffer {
     /** The OSC 8 hyperlink of a cell, or null. */
     public String getLink(int column, int row) {
         return allocateFullLineIfNecessary(externalToInternalRow(row)).getLink(column);
+    }
+
+    /**
+     * Resizes the alternate screen the way tmux, iTerm2 and kitty do: lines are cropped or padded, never
+     * rewrapped. Shrinking drops the rows below the cursor first, then rows from the top. Growing adds rows at
+     * the bottom. Full-screen programs redraw only what changed, so the screen must match tmux's copy.
+     */
+    private void resizeWithoutReflow(int newColumns, int newRows, int[] cursor, long currentStyle) {
+        int fromTop = 0;
+        if (newRows < mScreenRows) {
+            int belowCursor = Math.max(0, mScreenRows - 1 - cursor[1]);
+            fromTop = Math.max(0, mScreenRows - newRows - belowCursor);
+        }
+        TerminalRow[] lines = new TerminalRow[newRows];
+        for (int row = 0; row < newRows; row++) {
+            lines[row] = new TerminalRow(newColumns, currentStyle);
+            int oldRow = row + fromTop;
+            TerminalRow old = oldRow < mScreenRows ? mLines[externalToInternalRow(oldRow)] : null;
+            if (old != null) lines[row].copyInterval(old, 0, Math.min(mColumns, newColumns), 0);
+        }
+        mLines = lines;
+        mTotalRows = newRows;
+        mScreenRows = newRows;
+        mScreenFirstRow = 0;
+        mActiveTranscriptRows = 0;
+        mColumns = newColumns;
+        cursor[0] = Math.min(cursor[0], newColumns - 1);
+        cursor[1] = Math.max(0, Math.min(cursor[1] - fromTop, newRows - 1));
     }
 
     public void setChar(int column, int row, int codePoint, long style) {

@@ -61,15 +61,31 @@ class RemoteTools internal constructor(private val connector: Connector, private
         }
     }
 
+    /** Lists server [port] as forwarded but not listening yet, for [restoreForwards] to start. */
+    internal fun remember(port: Int, target: String) {
+        if (forwards.none { it.port == port }) forwards += Forward(port, target, program = null, local = null)
+    }
+
     /** Stops forwarding server [port]. */
     suspend fun stopForwarding(port: Int) = lock.withLock {
         withContext(NonCancellable) { forwarders.remove(port)?.let { runCatching { it.stop() } } }
         forwards.removeAll { it.port == port }
     }
 
-    /** Forwards again the ports whose forward stopped when the connection dropped. */
+    /**
+     * Forwards the listed ports that aren't listening, as after the connection dropped. One that fails
+     * stays listed as not listening, for the next try.
+     */
     suspend fun restoreForwards() {
-        for (forward in forwards.filter { it.local == null }) forward(forward.port, forward.target, forward.program)
+        for (forward in forwards.filter { it.local == null }) {
+            try {
+                forward(forward.port, forward.target, forward.program)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Listed as not listening.
+            }
+        }
     }
 
     /** Listens on this device for server [port] and returns the local port: the same number when it's free. */
@@ -182,13 +198,7 @@ class RemoteTools internal constructor(private val connector: Connector, private
             for (wait in RESTORE_DELAYS_MS) {
                 if (forwards.none { it.local == null }) break
                 delay(wait)
-                try {
-                    restoreForwards()
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    // The next attempt, or the workspace reconnecting, tries again.
-                }
+                restoreForwards()
             }
         }
         return opened

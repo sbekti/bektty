@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bekti.bektty.data.Host
+import com.bekti.bektty.data.PortForward
 import com.bekti.bektty.data.SavedWorkspace
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
@@ -101,6 +102,25 @@ abstract class Workspace internal constructor(
     /** The columns and rows another tmux client holds the window to, while smaller than this screen. */
     var limitedTo: Pair<Int, Int>? by mutableStateOf(null)
         protected set
+
+    /** Forwards server [port] to this device, now and on every connect. */
+    suspend fun forward(port: Int, target: String, program: String?) {
+        tools.forward(port, target, program)
+        vault.updatePortForwards(host.id) { saved ->
+            if (saved.any { it.port == port }) saved else saved + PortForward(port, target)
+        }
+    }
+
+    /** Stops forwarding server [port], and stops forwarding it on connect. */
+    suspend fun stopForwarding(port: Int) {
+        tools.stopForwarding(port)
+        vault.updatePortForwards(host.id) { saved -> saved.filterNot { it.port == port } }
+    }
+
+    private suspend fun forwardSavedPorts() {
+        vault.host(host.id)?.portForwards.orEmpty().forEach { tools.remember(it.port, it.target) }
+        tools.restoreForwards()
+    }
 
     /** Detaches tmux's other clients, so the window takes this screen's size. */
     open fun takeOver() = Unit
@@ -234,7 +254,7 @@ abstract class Workspace internal constructor(
                     open()
                     started = true
                     status = Status.Connected
-                    if (!first) launch { runCatching { tools.restoreForwards() } }
+                    launch { if (first) forwardSavedPorts() else tools.restoreForwards() }
                     return@launch
                 } catch (cancel: CancellationException) {
                     throw cancel

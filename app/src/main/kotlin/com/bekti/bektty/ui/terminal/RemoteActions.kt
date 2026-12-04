@@ -87,7 +87,7 @@ internal fun PortForwardingDialog(workspace: Workspace, onCopy: (String) -> Unit
         failure = null
         scope.launch {
             try {
-                tools.forward(port, target, program)
+                workspace.forward(port, target, program)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -156,7 +156,7 @@ internal fun PortForwardingDialog(workspace: Workspace, onCopy: (String) -> Unit
                     )
                 }
                 tools.forwards.forEach { forward ->
-                    ForwardRow(forward, onCopy) { scope.launch { tools.stopForwarding(forward.port) } }
+                    ForwardRow(forward, onCopy) { scope.launch { workspace.stopForwarding(forward.port) } }
                 }
             }
         },

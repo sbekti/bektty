@@ -22,8 +22,9 @@ Six files are modified, each marked at the top:
 - `terminal/TerminalColors.java` adds `setTheme()` for per-terminal default
   colors, the 16 ANSI colors included.
 - `terminal/TerminalBuffer.java` times bitmap cleanup with `System.nanoTime()`, so
-  the emulator runs in plain JVM unit tests, and keeps hyperlinks when lines
-  reflow on resize.
+  the emulator runs in plain JVM unit tests, keeps hyperlinks when lines
+  reflow on resize, and crops the alternate screen on resize instead of
+  reflowing it, as tmux does.
 
 The other files are unchanged. BekTTY doesn't use `TerminalSession` or `JNI`,
 which start local shells in Termux, but keeps them because

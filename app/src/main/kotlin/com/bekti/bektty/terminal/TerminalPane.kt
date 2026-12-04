@@ -219,6 +219,9 @@ class TerminalPane(
         changed()
     }
 
+    /** Draws [content] over the screen, keeping the history, as tmux sends a pane's screen. Not new output. */
+    fun repaint(content: ByteArray) = append(content)
+
     /**
      * Starts over with [content] as the screen and history, as tmux sends a pane's current content.
      * Unlike [receive], this isn't new output.
