@@ -316,7 +316,8 @@ abstract class Workspace internal constructor(
             Reason.KeyMissing,
             Reason.SignInRejected,
             Reason.Canceled,
-            Reason.Tmux
+            Reason.Tmux,
+            Reason.TmuxTooOld
         )
     }
 }

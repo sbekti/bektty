@@ -1,9 +1,11 @@
 package com.bekti.bektty.tmux
 
+import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,8 +48,9 @@ class TmuxClientTest {
         reply() // The reply to the attach itself.
     }
 
-    /** Answers the commands sent after attaching: pause-after, the session id, the size, and the window's size. */
+    /** Answers the commands sent after attaching: the version, pause-after, the session id, the size, and the window's size. */
     private fun started(window: String = "100 30") {
+        reply("3.5a")
         reply()
         reply("\$1 work 0")
         reply()
@@ -61,7 +64,7 @@ class TmuxClientTest {
     private fun answerLoad(screen: String, x: Int = 0, y: Int = 1) {
         reply(screen.lineSequence().first())
         reply(*screen.lines().toTypedArray())
-        reply("$x $y 0 0 0 0 0 0 0 0")
+        reply("cursor_x=$x\tcursor_y=$y\thistory_size=0\talternate_on=0")
         reply()
     }
 
@@ -91,7 +94,7 @@ class TmuxClientTest {
         line("%output %3 old")
         assertEquals(1, sent.size)
         reply(marker)
-        assertTrue(sent[1].startsWith("refresh-client -f pause-after"))
+        assertTrue(sent[1].startsWith("display-message -p '#{version}'"))
         started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         answerLoad("screen")
@@ -199,7 +202,7 @@ class TmuxClientTest {
         // While the alternate screen is on, tmux's screen is the program's, and -a gives the saved one.
         reply("history")
         reply("vim screen")
-        reply("0 0 1 1 0 0 0 0 0 0")
+        reply("alternate_on=1\thistory_size=1\tcursor_x=0\tcursor_y=0")
         reply("\$ vim")
         val pane = client.panes.getValue("%3")
         assertEquals("vim screen", pane.emulator.screen.transcriptText.trim())
@@ -314,6 +317,37 @@ class TmuxClientTest {
 
     private fun row(pane: TerminalPane, index: Int) =
         pane.emulator.screen.getSelectedText(0, index, pane.emulator.mColumns - 1, index).trimEnd()
+
+    @Test fun leavesRepliesToCommandsItDidNotSendToOthers() {
+        attach()
+        started()
+        // A hook's command runs as the server's, flagged 0, between tmux's answers to ours.
+        line("%begin 1 900 0")
+        line("hooked")
+        line("%end 1 900 0")
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        assertEquals(listOf("@1"), windows.map { it.id })
+    }
+
+    @Test fun failsOnTmuxOlderThan32() {
+        attach()
+        val failure = assertThrows(ConnectFailure::class.java) { reply("3.1c") }
+        assertEquals(ConnectFailure.Reason.TmuxTooOld, failure.reason)
+        assertEquals("3.1c", failure.detail)
+    }
+
+    @Test fun leavesOutBlankLinesAtTheEndOfTheHistory() {
+        attach()
+        started()
+        reply("@1 1 %3 ${layout("100x3,0,0,3")} zsh")
+        // Like the line a shell's partial-line mark leaves, which tmux doesn't bring back on growing.
+        reply("old", "\u001b[49m   ", "")
+        reply("prompt", "", "")
+        reply("cursor_x=6\tcursor_y=0\thistory_size=3\talternate_on=0")
+        reply()
+        val pane = client.panes.getValue("%3")
+        assertEquals(1, pane.history)
+    }
 
     @Test fun sendsKeysAsHex() {
         attach()

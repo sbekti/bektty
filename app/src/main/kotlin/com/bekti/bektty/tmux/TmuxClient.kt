@@ -1,5 +1,6 @@
 package com.bekti.bektty.tmux
 
+import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.shellQuote
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
@@ -42,6 +43,7 @@ internal class TmuxClient(
     private val queued = ArrayDeque<List<Command>>()
     private val waiting = ArrayDeque<Command>()
     private var reply: MutableList<String>? = null
+    private var replyIsOurs = true
     private var refresh: Job? = null
     private var size: Pair<Int, Int>? = null
     private var session: String? = null
@@ -70,7 +72,10 @@ internal class TmuxClient(
         when {
             token == "%begin" -> {
                 reply = mutableListOf()
-                if (ready) waiting.firstOrNull()?.begin?.invoke()
+                // %begin time number flags. Bit 1 marks the answer to a command this client sent. Others,
+                // such as the attach command's or a hook's, answer none of the waiting commands.
+                replyIsOurs = text.split(' ').getOrNull(BEGIN_FLAGS_FIELD)?.toIntOrNull()?.let { it and 1 == 1 } ?: true
+                if (ready && replyIsOurs) waiting.firstOrNull()?.begin?.invoke()
             }
 
             token == "%end" || token == "%error" -> {
@@ -85,7 +90,7 @@ internal class TmuxClient(
                         ready = true
                         start()
                     }
-                } else {
+                } else if (replyIsOurs) {
                     waiting.removeFirstOrNull()?.done?.invoke(if (token == "%end") lines else null)
                 }
             }
@@ -157,6 +162,7 @@ internal class TmuxClient(
     }
 
     private fun start() {
+        command("display-message -p '#{version}'") { reply -> checkVersion(reply?.firstOrNull()) }
         command("refresh-client -f pause-after=$PAUSE_AFTER_SECONDS")
         // The session's id, and its name, which a new session gets from tmux.
         command("display-message -p '#{session_id} #{session_name}'") { reply ->
@@ -167,6 +173,17 @@ internal class TmuxClient(
         size?.let { (columns, rows) -> command("refresh-client -C ${columns}x$rows") }
         checkLimit()
         refresh()
+    }
+
+    /**
+     * Fails the connection on tmux older than 3.2, which lacks the pause-after flow control and extended
+     * output this client relies on. Versions it can't read, such as builds from source, pass.
+     */
+    private fun checkVersion(version: String?) {
+        val (major, minor) = VERSION.find(version.orEmpty())?.destructured ?: return
+        if (major.toInt() * VERSION_MINOR_SCALE + minor.toInt() < MINIMUM_VERSION) {
+            throw ConnectFailure(ConnectFailure.Reason.TmuxTooOld, version)
+        }
     }
 
     /**
@@ -338,13 +355,13 @@ internal class TmuxClient(
         val pausedBefore = id in paused
         var history: List<String>? = null
         var screen: List<String>? = null
-        var state = emptyList<String>()
+        var state = PaneState.parse(null)
         commands(
             Command("capture-pane -p -e -J -S -$HISTORY_LINES -E -1 -t $id", begin = { skipping -= id }) {
                 history = it
             },
             Command("capture-pane -p -e -J -t $id") { screen = it },
-            Command("display-message -p -t $id '$PANE_STATE'") { state = it?.firstOrNull()?.split(' ').orEmpty() },
+            Command("display-message -p -t $id '${PaneState.FORMAT}'") { state = PaneState.parse(it?.firstOrNull()) },
             Command("capture-pane -a -p -e -q -J -t $id") { saved ->
                 show(id, PaneContent(history, screen, saved, state))
                 loaded(id, pausedBefore)
@@ -357,17 +374,18 @@ internal class TmuxClient(
         history: List<String>?,
         screen: List<String>?,
         saved: List<String>?,
-        val state: List<String>
+        val state: PaneState
     ) {
-        val alternate = state.getOrNull(STATE_ALTERNATE) == "1"
+        // With no history, tmux answers a history capture with the screen's first line instead. Blank lines at
+        // the end of the history are left out, as iTerm2 does: tmux doesn't bring back lines like these, which
+        // rewrapping pushed up, when the pane grows, and the emulator would.
+        private val historyLines =
+            if (state.historySize > 0) history.orEmpty().dropLastWhile(::isBlankLine) else emptyList()
 
-        // With no history, tmux answers a history capture with the screen's first line instead.
-        private val historyLines = if (field(STATE_HISTORY) > 0) history.orEmpty() else emptyList()
+        val normal: List<String> = historyLines + (if (state.alternate) saved else screen).orEmpty()
+        val alternateScreen: List<String>? = if (state.alternate) screen.orEmpty() else null
 
-        val normal: List<String> = historyLines + (if (alternate) saved else screen).orEmpty()
-        val alternateScreen: List<String>? = if (alternate) screen.orEmpty() else null
-
-        fun field(index: Int): Int = state.getOrNull(index)?.toIntOrNull() ?: 0
+        private fun isBlankLine(line: String) = line.replace(SGR, "").isBlank()
     }
 
     /** Lets a paused pane continue, or loads it again when it paused partway through this load. */
@@ -386,14 +404,13 @@ internal class TmuxClient(
         val screen = StringBuilder("\u001b[?7h")
         screen.append(content.normal.joinToString("\r\n"))
         content.alternateScreen?.let { alternate ->
+            // Entering the alternate screen saves the cursor, for leaving it to restore.
+            content.state.alternateSavedCursor?.let { (x, y) -> screen.append(PaneState.moveTo(x, y)) }
             screen.append("\u001b[?1049h\u001b[H")
             screen.append(alternate.joinToString("\r\n"))
         }
         screen.append("\u001b[0m")
-        screen.append("\u001b[${content.field(STATE_CURSOR_Y) + 1};${content.field(STATE_CURSOR_X) + 1}H")
-        MODES.forEachIndexed { index, mode ->
-            if (content.state.getOrNull(STATE_MODES + index) == "1") screen.append(mode)
-        }
+        screen.append(content.state.restore(pane.emulator.mRows))
         pane.restore(screen.toString().toByteArray())
         loading.remove(id)?.toByteArray()?.let { if (it.isNotEmpty()) pane.receive(it) }
     }
@@ -530,16 +547,11 @@ internal class TmuxClient(
             "%unlinked-window-close", "%window-pane-changed", "%session-window-changed", "%session-changed"
         )
 
-        // Cursor position, alternate screen, history size, then the terminal modes in MODES order.
-        // Pastes go through tmux, which knows itself whether the program wants bracketed paste.
-        const val PANE_STATE = "#{cursor_x} #{cursor_y} #{alternate_on} #{history_size} #{mouse_standard_flag} " +
-            "#{mouse_button_flag} #{mouse_any_flag} #{mouse_sgr_flag} #{keypad_cursor_flag} #{keypad_flag}"
-        const val STATE_CURSOR_X = 0
-        const val STATE_CURSOR_Y = 1
-        const val STATE_ALTERNATE = 2
-        const val STATE_HISTORY = 3
-        const val STATE_MODES = 4
+        const val BEGIN_FLAGS_FIELD = 3
+        val VERSION = Regex("([0-9]+)\\.([0-9]+)")
+        const val VERSION_MINOR_SCALE = 100
+        const val MINIMUM_VERSION = 302
+        val SGR = Regex("\u001b\\[[0-9;:]*m")
         const val REPAINT_STATE_FIELDS = 4
-        val MODES = listOf("\u001b[?1000h", "\u001b[?1002h", "\u001b[?1003h", "\u001b[?1006h", "\u001b[?1h", "\u001b=")
     }
 }

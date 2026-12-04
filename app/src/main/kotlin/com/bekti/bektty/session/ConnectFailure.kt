@@ -17,6 +17,9 @@ class ConnectFailure(val reason: Reason, val detail: String? = null) : Exception
         Canceled,
         EternalTerminal,
         Tmux,
+
+        /** tmux on the host is older than BekTTY needs. The detail is its version. */
+        TmuxTooOld,
         Lost,
         JumpHostMissing,
         JumpHostLoop,

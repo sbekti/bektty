@@ -89,7 +89,7 @@ internal fun StatusBanner(workspace: Workspace, status: Status) {
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = workspace::takeOver) { Text(stringResource(R.string.take_over)) }
+                TextButton(onClick = workspace::takeOver) { Text(stringResource(R.string.detach_others_short)) }
             }
         }
 
@@ -102,7 +102,7 @@ private fun FailureText(failure: ConnectFailure, host: String, align: TextAlign)
     Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(LocalResources.current.failureMessage(failure, host), color = TerminalForeground, textAlign = align)
         // What the server or library said, for the cases where it helps.
-        failure.detail?.takeIf { failure.reason != Reason.HostKeyChanged }?.let {
+        failure.detail?.takeIf { failure.reason !in MESSAGE_HAS_DETAIL }?.let {
             Text(
                 it,
                 color = TerminalForeground.copy(alpha = 0.7f),
@@ -124,8 +124,12 @@ internal fun Resources.failureMessage(failure: ConnectFailure, host: String): St
     Reason.Canceled -> getString(R.string.failure_canceled)
     Reason.EternalTerminal -> getString(R.string.failure_eternal_terminal, host)
     Reason.Tmux -> getString(R.string.failure_tmux, host)
+    Reason.TmuxTooOld -> getString(R.string.failure_tmux_too_old, host, failure.detail)
     Reason.Lost -> getString(R.string.failure_lost, host)
     Reason.JumpHostMissing -> getString(R.string.failure_jump_host_missing)
     Reason.JumpHostLoop -> getString(R.string.failure_jump_host_loop)
     Reason.Other -> getString(R.string.failure_other, host)
 }
+
+// Failures whose message already says what the detail would.
+private val MESSAGE_HAS_DETAIL = setOf(Reason.HostKeyChanged, Reason.TmuxTooOld)
