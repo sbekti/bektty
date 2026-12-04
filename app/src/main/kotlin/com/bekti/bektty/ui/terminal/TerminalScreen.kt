@@ -11,7 +11,6 @@ import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -178,7 +177,8 @@ private fun TerminalContent(
         }
     }
 
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    // Android's file picker, where Photos, Downloads, and Drive are all sources.
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { pasteFile(it) }
     }
 
@@ -277,8 +277,8 @@ private fun TerminalContent(
                 menu = TerminalMenuActions(
                     closePane = { confirm = Confirm.ClosePane },
                     find = { finding = true },
-                    pasteImage = {
-                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    uploadFile = {
+                        pickFile.launch(arrayOf("*/*"))
                     },
                     portForwarding = { forwarding = true },
                     fullScreen = { fullScreen = true },

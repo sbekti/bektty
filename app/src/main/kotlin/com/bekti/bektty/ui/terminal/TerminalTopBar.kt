@@ -459,7 +459,7 @@ private fun TabSwitcher(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
 internal class TerminalMenuActions(
     val closePane: () -> Unit,
     val find: () -> Unit,
-    val pasteImage: () -> Unit,
+    val uploadFile: () -> Unit,
     val portForwarding: () -> Unit,
     val fullScreen: () -> Unit,
     val settings: () -> Unit,
@@ -513,7 +513,7 @@ private fun TerminalMenu(workspace: Workspace, actions: TerminalMenuActions) {
                 }
                 HorizontalDivider()
                 MenuItem(R.string.find, R.drawable.ic_search, close, Shortcut.keys(Shortcut.Find), actions.find)
-                MenuItem(R.string.paste_image, R.drawable.ic_image, close, onClick = actions.pasteImage)
+                MenuItem(R.string.upload_file, R.drawable.ic_upload_file, close, onClick = actions.uploadFile)
                 MenuItem(
                     R.string.port_forwarding,
                     R.drawable.ic_settings_ethernet,

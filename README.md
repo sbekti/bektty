@@ -1,17 +1,40 @@
 # BekTTY
 
-An SSH terminal for Android tablets and phones, built for long-running remote
-sessions such as coding agents. It supports Eternal Terminal for connections
-that survive network changes, and tmux control mode so tmux windows and panes
-appear as native tabs and splits.
+BekTTY is an SSH terminal for Android tablets and phones. I built it to run
+coding agents such as Claude Code and Codex on remote machines from a tablet,
+so it keeps sessions alive through network changes and app restarts, and shows
+tmux windows and panes as native tabs and splits.
 
-BekTTY is under active development and not yet released.
+It is under active development. There are no releases yet, so you build it
+from source (see [Build](#build)).
+
+## What it does
+
+- Connects over SSH, optionally through a jump host, with keys generated on the
+  device, pasted, or imported.
+- Uses Eternal Terminal, if the server runs it, so a connection survives
+  switching networks or sleeping the device.
+- Drives tmux in control mode (`tmux -CC`), like iTerm2: each tmux window is a
+  tab and each pane a split, with local scrollback and text selection.
+- Reopens tmux and Eternal Terminal workspaces after the app restarts.
+- Uploads pasted files and images for agents to read, and forwards server ports
+  to the device.
+- Turns agent notifications and the terminal bell into Android notifications.
+
+## Server requirements
+
+- An SSH server.
+- tmux 3.2 or later, for tmux mode.
+- Eternal Terminal's `etserver`, if you turn Eternal Terminal on for a host.
+
+BekTTY changes nothing on the server. Everything it needs, such as Eternal
+Terminal's disconnect timeout, is set from the client.
 
 ## Keyboard shortcuts
 
 Shortcuts follow Chrome where its keys don't take ones the shell needs. The
-rest use Ctrl+Shift, as in other terminals, so Ctrl+T, Ctrl+W, and Ctrl+F
-still reach the shell. Android lists them when you press Meta+/.
+rest use Ctrl+Shift, as other terminals do, so Ctrl+T, Ctrl+W, and Ctrl+F still
+reach the shell. Press Meta+/ to see them in Android's shortcut list.
 
 | Shortcut | Action |
 |---|---|
@@ -32,11 +55,12 @@ still reach the shell. Android lists them when you press Meta+/.
 
 ## Extra keys and shortcuts
 
-On touch keyboards, a row of extra keys sits above the keyboard. Its bolt key
-opens a panel of shortcuts for Claude Code, Codex, tmux, and your own custom
-keys. Settings, Keyboard chooses the keys on the row and their order.
+With a touch keyboard, a row of extra keys sits above it. The bolt key on that
+row opens a panel of shortcuts for Claude Code, Codex, tmux, and keys you
+define yourself. Settings > Keyboard chooses which keys the row shows, and in
+what order.
 
-Custom keys send keys and text as steps separated by commas:
+A custom key sends a list of steps separated by commas:
 
 | Step | Sends |
 |---|---|
@@ -44,51 +68,54 @@ Custom keys send keys and text as steps separated by commas:
 | `Esc`, `Tab`, `Enter`, `Up`, `PgUp`, `F5` | A named key |
 | `text:git status` | Text as it is. Write `\,` for a comma |
 
-For example, `C-b, c` opens a tmux window, and `text:/compact, Enter` runs
-a Claude Code command.
+For example, `C-b, c` opens a tmux window, and `text:/compact, Enter` runs a
+Claude Code command.
 
 ## Connections
 
-- A host can connect through another saved host, as OpenSSH's ProxyJump does,
-  and forward an agent so git and ssh on it can use the device's keys. Each
-  host chooses which keys to offer and when to ask.
-- With tmux and no session name, connecting lists the host's sessions.
-- When another tmux client keeps a window smaller than this screen, as iTerm2
-  does with the size of its tabs, a banner offers to take over: BekTTY
-  detaches the other clients and the window takes its size.
+- A host can connect through another saved host, as OpenSSH's ProxyJump does.
+  It can also forward an agent, so git and ssh on the server can use the
+  device's keys. Each host chooses which keys to offer and when to ask first.
+- In tmux mode, a host without a session name lists the server's sessions when
+  you connect.
+- When another tmux client keeps a window smaller than your screen, a banner
+  says so, and its Detach others button detaches the other clients so the
+  window takes your size. Detach other clients in the menu does the same at
+  any time.
 - tmux and Eternal Terminal workspaces reopen when BekTTY restarts. Eternal
-  Terminal shells resume where they were, and BekTTY asks each server to end a
-  session left disconnected for longer than a set time, 24 hours by default.
-  Both are set by the client, so servers need no changes.
+  Terminal shells pick up where they were. BekTTY asks each server to end a
+  session that stays disconnected longer than a set time, 24 hours by default.
 
 ## Files and ports
 
-- Paste a copied file, such as an image or a PDF, or an image from the
-  keyboard or Paste image in the menu. BekTTY uploads it over SFTP to the
-  host's upload folder, `/tmp` unless you set another, readable only by you,
-  and types its path, which Claude Code and Codex can read. Images they can't
-  read, such as HEIC, become PNG. Files up to 20 MB. BekTTY never deletes
-  uploads: the system cleans `/tmp`, and other folders are yours to manage.
-- Port forwarding in the menu forwards server ports to this device, where
-  apps reach them at `localhost`. Pick from the ports programs listen on, or
-  type any port. Each host remembers its forwards and sets them up on every
-  connect. BekTTY listens on loopback only, uses the same port number when
-  it's free, and forwards again after the connection drops.
+- Paste a copied file, such as an image or a PDF, and BekTTY uploads it over
+  SFTP and types its path, which Claude Code and Codex can read. Upload file in
+  the menu does the same with a file you pick, and images from the keyboard
+  work too. Images agents can't read, such as HEIC, become PNG. The limit is
+  20 MB.
+- Uploads go to the host's upload folder, `/tmp` unless you set another, and
+  only you can read them. BekTTY never deletes uploads: the system cleans
+  `/tmp`, and any other folder is yours to manage.
+- Port forwarding in the menu makes a server port reachable on the device at
+  `localhost`. Pick from the ports programs are listening on, or type any
+  port. BekTTY listens on loopback only and uses the same port number when it
+  is free. Each host remembers its forwards and sets them up again on every
+  connect, and after a dropped connection.
 
-Both use their own SSH connection and change nothing on the server.
+Uploads and forwards use an SSH connection of their own.
 
 ## Links
 
 Tap a web address to open it in your default browser. Programs can also mark
 text as a link with OSC 8, as Claude Code does inside tmux 3.4 or later, so
-links that wrap onto several lines or show a title still open. Elsewhere,
+links that wrap across lines or show a title still open. Elsewhere,
 `FORCE_HYPERLINK=1` turns them on in Claude Code. Only web links open.
 
 ## Tabs
 
-- A faint dot on a tab in the background means new output. An amber dot means
-  a program rang the bell or sent a notification, as coding agents do when
-  they need you.
+- A faint dot on a background tab means new output. An amber dot means a
+  program rang the bell or sent a notification, as agents do when they need
+  you.
 - Drag a tab sideways to move it, with a mouse, touchpad, or finger.
 - Right-click or long-press a tab to rename or move it. With tmux, this
   renames and moves the tmux window.
@@ -100,11 +127,11 @@ links that wrap onto several lines or show a title still open. Elsewhere,
 - Swipe sideways with two fingers to switch tabs: left for the next tab.
 - Double-tap to paste, and pinch to resize text.
 
-Each gesture has a switch under Settings, Terminal, Gestures.
+Settings > Terminal > Gestures can turn each of these off.
 
 ## Notifications from agents
 
-When a terminal isn't on screen, BekTTY turns notifications that programs send
+When a terminal isn't on screen, BekTTY turns the notifications programs send
 (OSC 9 and OSC 777) and the bell into Android notifications. Tapping one opens
 that host. To have agents send them:
 
@@ -112,19 +139,15 @@ that host. To have agents send them:
   `notification_method = "osc9"` under `[tui]`.
 - Claude Code: set `"preferredNotifChannel": "iterm2"` in its settings.
 
-With BekTTY's tmux mode, these reach BekTTY directly. In tmux you start
+In BekTTY's tmux mode these reach the app directly. In a tmux session you start
 yourself, also set `set -g allow-passthrough on`.
-
-## Requirements
-
-- Android 12 or newer on arm64
-- An x86-64 Linux build host with Docker
-- `adb` from Android platform-tools, to install on a device
 
 ## Build
 
-The Docker image in `Dockerfile` pins the JDK, Android SDK, NDK, and CMake, so
-the host needs nothing else.
+You need an x86-64 Linux machine with Docker. The image in `Dockerfile` pins
+the JDK, Android SDK, NDK, and CMake, so the machine needs nothing else. To
+install on a device you also need `adb` from Android platform-tools. BekTTY
+runs on Android 12 or later, on arm64.
 
 ```sh
 scripts/build-apk              # release APK, unit tests, and lint
@@ -132,27 +155,35 @@ scripts/build-apk debug        # debug APK and unit tests
 scripts/deploy                 # release build, install on a device, and open
 ```
 
-Every build is signed with a key in `${XDG_DATA_HOME:-~/.local/share}/bektty`,
-created on first use. Debug and release builds share one application ID
-(`com.bekti.bektty`), so a device only ever has one BekTTY. Keep the key to
-install updates over an existing app.
+The first build creates a signing key in
+`${XDG_DATA_HOME:-~/.local/share}/bektty` and signs every build with it. Debug
+and release builds share one application ID (`com.bekti.bektty`), so a device
+only ever has one BekTTY. Keep the key: Android only installs an update signed
+with the same key.
 
-## Test
+## Tests
 
-Unit tests run with every build and cover SSH keys, the tmux control-mode
-client, pane layout, and the terminal emulator changes. Connections are tested
-by hand on a device against SSH, tmux, and Eternal Terminal hosts.
+Unit tests run with every build. They cover SSH keys, the tmux control-mode
+client, pane layout, and the changes to the terminal emulator. Connections are
+tested by hand on a device against SSH, tmux, and Eternal Terminal hosts.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `app/` | The Android app |
-| `termux/` | Termux terminal emulator, vendored (see its README) |
-| `native/` | Eternal Terminal client build and its JNI bridge |
+| `termux/` | The Termux terminal emulator, vendored with a few changes (see its README) |
+| `native/` | The Eternal Terminal client build and its JNI bridge |
 | `scripts/` | Build and deploy scripts |
+
+## Acknowledgments
+
+BekTTY's terminal emulator comes from [Termux](https://github.com/termux/termux-app),
+its SSH client is [sshlib](https://github.com/connectbot/sshlib) from ConnectBot,
+and it embeds the [Eternal Terminal](https://github.com/MisterTea/EternalTerminal)
+client. Its tmux integration follows [iTerm2](https://github.com/gnachman/iTerm2)'s.
 
 ## License
 
-Apache License 2.0. See `LICENSE` and, for included third-party software,
-`NOTICE`.
+Apache License 2.0. See `LICENSE`, and `NOTICE` for the third-party software
+BekTTY includes.

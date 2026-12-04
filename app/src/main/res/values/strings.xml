@@ -226,7 +226,7 @@
 
     <!-- Terminal input -->
     <string name="find">Find</string>
-    <string name="paste_image">Paste image</string>
+    <string name="upload_file">Upload file</string>
     <string name="full_screen">Full screen</string>
     <string name="full_screen_hint">Press F11 or go back to leave full screen.</string>
     <string name="keep_screen_on">Keep the screen on</string>
