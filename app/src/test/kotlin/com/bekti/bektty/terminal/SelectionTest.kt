@@ -16,6 +16,20 @@ class SelectionTest {
         assertEquals("/usr/local/share/doc/x", word?.let(emulator::text))
     }
 
+    @Test fun findsEveryMatchIgnoringCaseByRowAndColumn() {
+        show("a Match and match\nnone\nmatch")
+        assertEquals(listOf(2..6, 12..16), emulator.findInRow("match", 0))
+        assertEquals(emptyList<IntRange>(), emulator.findInRow("match", 1))
+        assertEquals(
+            listOf(
+                Selection(Cell(2, 0), Cell(6, 0)),
+                Selection(Cell(12, 0), Cell(16, 0)),
+                Selection(Cell(0, 2), Cell(4, 2))
+            ),
+            emulator.find("match")
+        )
+    }
+
     @Test fun findsLinksWithoutTheSentenceAroundThem() {
         show("(https://a.io/x).\nhttps://w.org/A_(b)")
         assertEquals("https://a.io/x", emulator.linkAt(Cell(3, 0)))

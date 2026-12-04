@@ -1,6 +1,5 @@
 package com.bekti.bektty.ui.terminal
 
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.res.Configuration
@@ -69,7 +68,6 @@ import com.bekti.bektty.data.Settings
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.session.Images
-import com.bekti.bektty.session.ListeningPort
 import com.bekti.bektty.session.Status
 import com.bekti.bektty.session.Tab
 import com.bekti.bektty.session.Workspace
@@ -79,7 +77,6 @@ import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.TerminalScheme
 import com.bekti.bektty.terminal.TerminalView
 import com.bekti.bektty.terminal.neighbor
-import com.bekti.bektty.terminal.openLink
 import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
 import com.termux.terminal.TerminalEmulator
@@ -145,7 +142,7 @@ private fun TerminalContent(
     val hostName = workspace.host.displayName
     val copiedMessage = stringResource(R.string.remote_copied, hostName)
     val uploadingMessage = stringResource(R.string.image_uploading)
-    var showPorts by remember { mutableStateOf(false) }
+    var forwarding by remember { mutableStateOf(false) }
     DarkSystemBars(LocalTerminalScheme.current.dark)
 
     fun send(sequence: KeySequence) {
@@ -181,21 +178,6 @@ private fun TerminalContent(
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { pasteImage(it) }
-    }
-
-    fun openPort(port: ListeningPort) {
-        showPorts = false
-        scope.launch {
-            try {
-                val local = workspace.tools.forward(port)
-                if (!context.openLink("http://$LOOPBACK:$local/")) throw ActivityNotFoundException()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Exception) {
-                val reason = resources.toolFailure(error, hostName)
-                snackbar.showSnackbar(resources.getString(R.string.port_failed, port.port, reason))
-            }
-        }
     }
 
     fun paste() {
@@ -262,9 +244,9 @@ private fun TerminalContent(
 
             Shortcut.Hosts -> onBack()
 
-            Shortcut.MoveTabLeft -> tab?.let { workspace.move(it, right = false) }
+            Shortcut.MoveTabLeft -> tab?.let { workspace.move(it, workspace.tabs.indexOf(it) - 1) }
 
-            Shortcut.MoveTabRight -> tab?.let { workspace.move(it, right = true) }
+            Shortcut.MoveTabRight -> tab?.let { workspace.move(it, workspace.tabs.indexOf(it) + 1) }
 
             Shortcut.FullScreen -> fullScreen = !fullScreen
         }
@@ -290,22 +272,29 @@ private fun TerminalContent(
                 workspace = workspace,
                 onBack = onBack,
                 onCloseTab = { confirm = Confirm.CloseTab(it) },
-                onClosePane = { confirm = Confirm.ClosePane },
-                onFind = { finding = true },
-                onPasteImage = {
-                    pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                onPorts = { showPorts = true },
-                onSettings = onOpenSettings,
-                onFullScreen = { fullScreen = true },
-                onDisconnect = { if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect },
-                extraKeys = if (keyboard) {
-                    ExtraKeysToggle(settings.extraKeysWithKeyboard) {
-                        onSettings { it.copy(extraKeysWithKeyboard = !it.extraKeysWithKeyboard) }
+                menu = TerminalMenuActions(
+                    closePane = { confirm = Confirm.ClosePane },
+                    find = { finding = true },
+                    pasteImage = {
+                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    portForwarding = { forwarding = true },
+                    fullScreen = { fullScreen = true },
+                    settings = onOpenSettings,
+                    disconnect = {
+                        if (workspace.keepsRunning) workspace.disconnect() else confirm = Confirm.Disconnect
+                    },
+                    extraKeys = if (keyboard) {
+                        MenuToggle(settings.extraKeysWithKeyboard) {
+                            onSettings { it.copy(extraKeysWithKeyboard = !it.extraKeysWithKeyboard) }
+                        }
+                    } else {
+                        null
+                    },
+                    keepScreenOn = MenuToggle(settings.keepScreenOn) {
+                        onSettings { it.copy(keepScreenOn = !it.keepScreenOn) }
                     }
-                } else {
-                    null
-                }
+                )
             )
         }
         val status = workspace.status
@@ -366,7 +355,7 @@ private fun TerminalContent(
     }
 
     workspace.prompt?.let { PromptDialog(it) }
-    if (showPorts) PortsDialog(workspace, ::openPort) { showPorts = false }
+    if (forwarding) PortForwardingDialog(workspace, onCopy = { copy(it, remote = false) }) { forwarding = false }
 
     when (val pending = confirm) {
         null -> Unit
@@ -550,5 +539,3 @@ private fun DarkSystemBars(dark: Boolean) {
         onDispose { controller?.setSystemBarsAppearance(previous and light, light) }
     }
 }
-
-private const val LOOPBACK = "127.0.0.1"

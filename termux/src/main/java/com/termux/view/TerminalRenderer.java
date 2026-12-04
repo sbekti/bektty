@@ -1,6 +1,6 @@
 // Modified for BekTTY: renders a given number of rows, can show the primary buffer
-// while an app uses the alternate screen, draws a hollow cursor in unfocused panes, and exposes
-// where the first row starts.
+// while an app uses the alternate screen, draws a hollow cursor in unfocused panes, exposes
+// where the first row starts, and highlights cells such as find matches.
 package com.termux.view;
 
 import android.graphics.Bitmap;
@@ -24,6 +24,15 @@ import com.termux.terminal.WcWidth;
  * Saves font metrics, so needs to be recreated each time the typeface or font size changes.
  */
 public final class TerminalRenderer {
+
+    /** Cells to draw in black on yellow, as find matches are in iTerm2. */
+    public interface Highlights {
+        /** The highlighted columns in {@code row}, as pairs of first and last column, or null for none. */
+        int[] columns(int row);
+    }
+
+    private static final int HIGHLIGHT_BACKGROUND = 0xFFFFFF00;
+    private static final int HIGHLIGHT_FOREGROUND = 0xFF000000;
 
     final int mTextSize;
     final Typeface mTypeface;
@@ -60,9 +69,13 @@ public final class TerminalRenderer {
         }
     }
 
-    /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
+    /**
+     * Render the terminal to a canvas with at a specified row scroll, an optional rectangular selection, and
+     * optional highlights, which the selection covers.
+     */
     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow, int visibleRows,
-                             int selectionY1, int selectionY2, int selectionX1, int selectionX2, boolean showHistory, boolean paneFocused) {
+                             int selectionY1, int selectionY2, int selectionX1, int selectionX2, Highlights highlights,
+                             boolean showHistory, boolean paneFocused) {
         final boolean reverseVideo = mEmulator.isReverseVideo();
         final int endRow = Math.min(topRow + visibleRows, mEmulator.mRows);
         final int columns = mEmulator.mColumns;
@@ -88,6 +101,8 @@ public final class TerminalRenderer {
                 selx2 = (row == selectionY2) ? selectionX2 : mEmulator.mColumns;
             }
 
+            final int[] highlightedColumns = highlights == null ? null : highlights.columns(row);
+
             TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
             final char[] line = lineObject.mText;
             final int charsUsedInLine = lineObject.getSpaceUsed();
@@ -95,6 +110,7 @@ public final class TerminalRenderer {
             long lastRunStyle = 0;
             boolean lastRunInsideCursor = false;
             boolean lastRunInsideSelection = false;
+            boolean lastRunHighlighted = false;
             int lastRunStartColumn = -1;
             int lastRunStartIndex = 0;
             boolean lastRunFontWidthMismatch = false;
@@ -129,6 +145,7 @@ public final class TerminalRenderer {
                 final int codePointWcWidth = WcWidth.width(codePoint);
                 final boolean insideCursor = (cursorX == column || (codePointWcWidth == 2 && cursorX == column + 1));
                 final boolean insideSelection = column >= selx1 && column <= selx2;
+                final boolean highlighted = !insideSelection && contains(highlightedColumns, column);
 
                 // Check if the measured text width for this code point is not the same as that expected by wcwidth().
                 // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
@@ -138,7 +155,8 @@ public final class TerminalRenderer {
                     currentCharIndex, charsForCodePoint);
                 final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
-                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch) {
+                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection
+                    || highlighted != lastRunHighlighted || fontWidthMismatch || lastRunFontWidthMismatch) {
                     if (column == 0 || column == lastRunStartColumn) {
                         // Skip first column as there is nothing to draw, just record the current style.
                     } else {
@@ -151,12 +169,14 @@ public final class TerminalRenderer {
                         }
                         drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
                             lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                            cursorColor, cursorShape, hollowCursor, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                            cursorColor, cursorShape, hollowCursor, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection,
+                            lastRunHighlighted);
                     }
                     measuredWidthForRun = 0.f;
                     lastRunStyle = style;
                     lastRunInsideCursor = insideCursor;
                     lastRunInsideSelection = insideSelection;
+                    lastRunHighlighted = highlighted;
                     lastRunStartColumn = column;
                     lastRunStartIndex = currentCharIndex;
                     lastRunFontWidthMismatch = fontWidthMismatch;
@@ -179,13 +199,22 @@ public final class TerminalRenderer {
                 invertCursorTextColor = true;
             }
             drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
-                measuredWidthForRun, cursorColor, cursorShape, hollowCursor, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                measuredWidthForRun, cursorColor, cursorShape, hollowCursor, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection,
+                lastRunHighlighted);
         }
+    }
+
+    private static boolean contains(int[] ranges, int column) {
+        if (ranges == null) return false;
+        for (int i = 0; i + 1 < ranges.length; i += 2) {
+            if (column >= ranges[i] && column <= ranges[i + 1]) return true;
+        }
+        return false;
     }
 
     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,
                              int startCharIndex, int runWidthChars, float mes, int cursor, int cursorStyle, boolean hollowCursor,
-                             long textStyle, boolean reverseVideo) {
+                             long textStyle, boolean reverseVideo, boolean highlighted) {
         int foreColor = TextStyle.decodeForeColor(textStyle);
         final int effect = TextStyle.decodeEffect(textStyle);
         int backColor = TextStyle.decodeBackColor(textStyle);
@@ -211,6 +240,10 @@ public final class TerminalRenderer {
             int tmp = foreColor;
             foreColor = backColor;
             backColor = tmp;
+        }
+        if (highlighted) {
+            foreColor = HIGHLIGHT_FOREGROUND;
+            backColor = HIGHLIGHT_BACKGROUND;
         }
 
         float left = startColumn * mFontWidth;

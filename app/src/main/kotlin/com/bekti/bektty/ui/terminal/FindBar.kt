@@ -68,9 +68,17 @@ internal fun FindBar(pane: TerminalPane?, onShortcut: (KeyEvent) -> Boolean, onC
         position = matches.indexOf(match) + 1 to matches.size
     }
 
-    LaunchedEffect(query, pane) { step(older = true, restart = true) }
+    LaunchedEffect(query, pane) {
+        pane?.findQuery = query
+        step(older = true, restart = true)
+    }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    DisposableEffect(pane) { onDispose { pane?.select(null) } }
+    DisposableEffect(pane) {
+        onDispose {
+            pane?.select(null)
+            pane?.findQuery = null
+        }
+    }
 
     CompositionLocalProvider(LocalContentColor provides TerminalForeground) {
         Row(

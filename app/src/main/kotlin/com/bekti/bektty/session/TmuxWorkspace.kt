@@ -214,10 +214,14 @@ internal class TmuxWorkspace(
         tmux?.renameWindow(tab.id, name.trim())
     }
 
-    override fun move(tab: Tab, right: Boolean) {
-        val index = tabs.indexOf(tab)
-        val other = tabs.getOrNull(index + if (right) 1 else -1) ?: return
-        tmux?.swapWindows(tab.id, other.id)
+    // The tabs take the new order at once. tmux then moves the window past each tab in between.
+    override fun move(tab: Tab, index: Int) {
+        val from = tabs.indexOf(tab)
+        if (from < 0 || index !in tabs.indices || index == from) return
+        val passed = if (index > from) tabs.subList(from + 1, index + 1) else tabs.subList(index, from).asReversed()
+        val others = passed.map { it.id }
+        super.move(tab, index)
+        tmux?.moveWindow(tab.id, others)
     }
 
     /** Detaches, leaving the session running. Ends without waiting if tmux doesn't answer. */

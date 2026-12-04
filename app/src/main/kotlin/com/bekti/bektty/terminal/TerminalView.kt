@@ -377,6 +377,7 @@ class TerminalView(context: Context) : View(context) {
                         pane.emulator, this, -pane.scrollback, rect.rows,
                         selection?.start?.row ?: NO_SELECTION, selection?.end?.row ?: NO_SELECTION,
                         selection?.start?.column ?: 0, selection?.end?.column ?: -1,
+                        pane.findQuery?.let { query -> findMatches(pane, query) },
                         false, focused
                     )
                 }
@@ -783,6 +784,13 @@ class TerminalView(context: Context) : View(context) {
     private fun focus(paneId: String) {
         onFocusPane(paneId)
         requestFocus()
+    }
+
+    /** Where [query] appears in each row [pane] draws, for the renderer to highlight. */
+    private fun findMatches(pane: TerminalPane, query: String) = TerminalRenderer.Highlights { row ->
+        pane.emulator.findInRow(query, row).flatMap {
+            listOf(it.first, it.last)
+        }.toIntArray().takeIf { it.isNotEmpty() }
     }
 
     /** Selects [selection] in [pane], and nothing in the other panes. */

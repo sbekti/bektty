@@ -20,7 +20,7 @@ still reach the shell. Android lists them when you press Meta+/.
 | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
 | Ctrl+Page Down, Ctrl+Page Up | Next tab, previous tab |
 | Ctrl+1 to 8, Ctrl+9 | Go to a tab, go to the last tab |
-| Ctrl+Shift+D, Ctrl+Shift+E | Split right, split down |
+| Ctrl+Shift+D, Ctrl+Shift+E | Split down, split right |
 | Ctrl+Shift+Arrow | Go to the pane in that direction |
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy, paste |
 | Ctrl+Shift+F | Find |
@@ -67,9 +67,10 @@ a Claude Code command.
   BekTTY uploads it over SFTP to `~/.cache/bektty/images`, readable only by
   you, and types its path, which Claude Code and Codex read as an image. Each
   upload deletes BekTTY's images there that are older than a week.
-- Open port lists the TCP ports programs listen on, except SSH, and opens one
-  in the browser through the SSH connection. It uses the same port number on
-  this device when that's free, so links between local servers keep working.
+- Port forwarding in the menu forwards server ports to this device, where
+  apps reach them at `localhost`. Pick from the ports programs listen on, or
+  type any port. BekTTY listens on loopback only, uses the same port number
+  when it's free, and forwards again after the connection drops.
 
 Both use their own SSH connection and change nothing on the server.
 
@@ -85,9 +86,9 @@ links that wrap onto several lines or show a title still open. Elsewhere,
 - A faint dot on a tab in the background means new output. An amber dot means
   a program rang the bell or sent a notification, as coding agents do when
   they need you.
-- Right-click or long-press a tab to rename or move it. To move it, you can
-  also drag it with a mouse, or long-press and drag it by touch. With tmux,
-  this renames and moves the tmux window.
+- Drag a tab sideways to move it, with a mouse, touchpad, or finger.
+- Right-click or long-press a tab to rename or move it. With tmux, this
+  renames and moves the tmux window.
 
 ## Gestures
 

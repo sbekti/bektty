@@ -8,7 +8,8 @@ Six files are modified, each marked at the top:
 
 - `view/TerminalRenderer.java` renders a given number of rows, can show the
   primary buffer while an app uses the alternate screen, draws a hollow
-  cursor in unfocused panes, and exposes where the first row starts.
+  cursor in unfocused panes, exposes where the first row starts, and
+  highlights given cells in black on yellow, as for find matches.
 - `terminal/TerminalEmulator.java` adds `getPrimaryBuffer()`, ignores the
   screen title string (`ESC k title ESC \`), which shells send inside tmux and
   tmux control mode passes on, passes on OSC 9 and OSC 777 notifications,

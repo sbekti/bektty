@@ -43,19 +43,20 @@ fun TerminalEmulator.linkAt(cell: Cell): String? {
 }
 
 /** Every place [query] appears, ignoring case, from the oldest line to the newest. */
-fun TerminalEmulator.find(query: String): List<Selection> {
+fun TerminalEmulator.find(query: String): List<Selection> = (-screen.activeTranscriptRows until mRows).flatMap { row ->
+    findInRow(query, row).map { Selection(Cell(it.first, row), Cell(it.last, row)) }
+}
+
+/** The columns where [query] appears in [row], ignoring case. */
+fun TerminalEmulator.findInRow(query: String, row: Int): List<IntRange> {
     if (query.isEmpty()) return emptyList()
-    val matches = mutableListOf<Selection>()
-    for (row in -screen.activeTranscriptRows until mRows) {
-        val line = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row))
-        val text = String(line.mText, 0, line.spaceUsed)
-        var index = text.indexOf(query, ignoreCase = true)
-        while (index >= 0) {
-            val start = columnOf(line, index)
-            val end = columnOf(line, index + query.length - 1)
-            matches += Selection(Cell(start, row), Cell(end, row))
-            index = text.indexOf(query, index + query.length, ignoreCase = true)
-        }
+    val line = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row))
+    val text = String(line.mText, 0, line.spaceUsed)
+    val matches = mutableListOf<IntRange>()
+    var index = text.indexOf(query, ignoreCase = true)
+    while (index >= 0) {
+        matches += columnOf(line, index)..columnOf(line, index + query.length - 1)
+        index = text.indexOf(query, index + query.length, ignoreCase = true)
     }
     return matches
 }

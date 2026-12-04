@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,7 +37,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
@@ -180,14 +182,27 @@ fun FormDialog(
     }
 }
 
-/** Calls [action] on a right-click, so pointer users get the same menu as a long-press. */
+/**
+ * Calls [action] when the right button is pressed, so pointer users get the same menu as a
+ * long-press. It sees the press before the element's own click handling, which then ignores it.
+ */
 fun Modifier.onSecondaryClick(action: () -> Unit): Modifier = pointerInput(action) {
     awaitEachGesture {
-        val event = awaitPointerEvent()
-        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-            event.changes.forEach { it.consume() }
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (currentEvent.buttons.isSecondaryPressed) {
+            consumeUntilUp()
             action()
         }
+    }
+}
+
+/** Consumes the current gesture's events until every pointer is up, before other handlers see them. */
+suspend fun AwaitPointerEventScope.consumeUntilUp() {
+    var event = currentEvent
+    while (true) {
+        event.changes.forEach { it.consume() }
+        if (event.changes.none { it.pressed }) return
+        event = awaitPointerEvent(PointerEventPass.Initial)
     }
 }
 

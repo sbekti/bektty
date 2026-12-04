@@ -155,12 +155,11 @@ abstract class Workspace internal constructor(
         tab.name = name.trim().ifEmpty { null }
     }
 
-    /** Moves [tab] one place left, or right when [right]. */
-    open fun move(tab: Tab, right: Boolean) {
-        val index = tabs.indexOf(tab)
-        val target = index + if (right) 1 else -1
-        if (index < 0 || target !in tabs.indices) return
-        tabs.add(target, tabs.removeAt(index))
+    /** Moves [tab] to [index] among the tabs. */
+    open fun move(tab: Tab, index: Int) {
+        val from = tabs.indexOf(tab)
+        if (from < 0 || index !in tabs.indices || index == from) return
+        tabs.add(index, tabs.removeAt(from))
     }
 
     /** Ends the workspace and stops its programs. With tmux, detaches and leaves the session running. */
@@ -235,6 +234,7 @@ abstract class Workspace internal constructor(
                     open()
                     started = true
                     status = Status.Connected
+                    if (!first) launch { runCatching { tools.restoreForwards() } }
                     return@launch
                 } catch (cancel: CancellationException) {
                     throw cancel

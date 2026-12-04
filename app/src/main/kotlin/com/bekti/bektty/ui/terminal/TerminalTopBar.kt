@@ -1,12 +1,11 @@
 package com.bekti.bektty.ui.terminal
 
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,10 +40,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,10 +54,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -71,12 +70,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.bekti.bektty.R
 import com.bekti.bektty.session.Activity
 import com.bekti.bektty.session.Tab
 import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.ui.components.MenuItem
 import com.bekti.bektty.ui.components.TooltipIconButton
+import com.bekti.bektty.ui.components.consumeUntilUp
 import com.bekti.bektty.ui.components.isCompactWidth
 import com.bekti.bektty.ui.components.onSecondaryClick
 import kotlin.math.abs
@@ -91,14 +92,7 @@ internal fun TerminalTopBar(
     workspace: Workspace,
     onBack: () -> Unit,
     onCloseTab: (Tab) -> Unit,
-    onClosePane: () -> Unit,
-    onFind: () -> Unit,
-    onPasteImage: () -> Unit,
-    onPorts: () -> Unit,
-    onSettings: () -> Unit,
-    onFullScreen: () -> Unit,
-    onDisconnect: () -> Unit,
-    extraKeys: ExtraKeysToggle?
+    menu: TerminalMenuActions
 ) {
     val compact = isCompactWidth()
     val hostName = workspace.host.displayName
@@ -141,17 +135,7 @@ internal fun TerminalTopBar(
                     focusable = false
                 )
             }
-            TerminalMenu(
-                workspace,
-                onClosePane,
-                onFind,
-                onPasteImage,
-                onPorts,
-                onSettings,
-                onFullScreen,
-                onDisconnect,
-                extraKeys
-            )
+            TerminalMenu(workspace, menu)
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = TerminalBackground,
@@ -166,8 +150,10 @@ internal fun TerminalTopBar(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TabStrip(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
-    val selected = workspace.tabs.indexOf(workspace.selected).coerceAtLeast(0)
     var renaming by remember { mutableStateOf<Tab?>(null) }
+    val drag = remember(workspace) { TabDrag(workspace) }
+    val tabs = drag.order ?: workspace.tabs
+    val selected = tabs.indexOf(workspace.selected).coerceAtLeast(0)
     SecondaryScrollableTabRow(
         selectedTabIndex = selected,
         containerColor = Color.Transparent,
@@ -178,9 +164,9 @@ private fun TabStrip(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
         },
         divider = {}
     ) {
-        workspace.tabs.forEach { tab ->
+        tabs.forEach { tab ->
             key(tab.id) {
-                TabItem(workspace, tab, onCloseTab, onRename = { renaming = tab })
+                TabItem(workspace, tab, drag, onCloseTab, onRename = { renaming = tab })
             }
         }
     }
@@ -188,59 +174,104 @@ private fun TabStrip(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
 }
 
 /**
- * One tab. Right-click or long-press for its menu. Drag it sideways with a mouse, or long-press and
- * drag by touch, to move it, as tabs move in Chrome.
+ * A tab being dragged. While it is, the tabs show in [order], and the tab takes a neighbor's place
+ * once dragged past half of the neighbor. The workspace takes the new order when the tab is let go.
  */
-@Composable
-private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, onRename: () -> Unit) {
-    val title = tab.title ?: stringResource(R.string.shell)
-    var menu by remember { mutableStateOf(false) }
-    var offset by remember { mutableFloatStateOf(0f) }
-    var width by remember { mutableIntStateOf(1) }
-    var moved by remember { mutableStateOf(false) }
+@Stable
+private class TabDrag(private val workspace: Workspace) {
+    var dragged by mutableStateOf<Tab?>(null)
+        private set
+    var order by mutableStateOf<List<Tab>?>(null)
+        private set
 
-    // The tab moves to its neighbor's place once dragged most of a tab's width.
-    fun dragBy(amount: Float) {
+    /** How far the dragged tab is from its place in [order], in pixels. */
+    var offset by mutableFloatStateOf(0f)
+        private set
+
+    /** Each tab's width, by tab id. */
+    val widths = mutableMapOf<String, Int>()
+
+    fun start(tab: Tab) {
+        dragged = tab
+        order = workspace.tabs.toList()
+        offset = 0f
+    }
+
+    fun by(amount: Float) {
+        val tab = dragged ?: return
         offset += amount
-        if (abs(offset) > width * MOVE_FRACTION) {
-            val right = offset > 0
-            workspace.move(tab, right)
-            offset -= if (right) width.toFloat() else -width.toFloat()
-            moved = true
+        while (true) {
+            val tabs = order ?: return
+            val index = tabs.indexOf(tab)
+            val next = index + if (offset > 0) 1 else -1
+            val width = tabs.getOrNull(next)?.let { widths[it.id] } ?: return
+            if (abs(offset) <= width / 2f) return
+            order = tabs.toMutableList().apply { add(next, removeAt(index)) }
+            offset -= if (next > index) width else -width
         }
     }
-    val touchDrag = Modifier.pointerInput(tab) {
-        detectDragGesturesAfterLongPress(
-            onDragStart = {
-                moved = false
-                offset = 0f
-            },
-            onDrag = { change, amount ->
-                change.consume()
-                dragBy(amount.x)
-            },
-            onDragEnd = {
-                if (!moved && abs(offset) < width * MOVE_FRACTION) menu = true
-                offset = 0f
-            },
-            onDragCancel = { offset = 0f }
-        )
+
+    fun end() {
+        val tab = dragged
+        val index = order?.indexOf(tab) ?: -1
+        dragged = null
+        order = null
+        offset = 0f
+        if (tab != null && index >= 0) workspace.move(tab, index)
     }
-    // A mouse drags at once. Moving past the slop consumes the press, so it doesn't count as a click.
-    val mouseDrag = Modifier.pointerInput(tab) {
+}
+
+/**
+ * One tab. Right-click, or long-press by touch, opens its menu without selecting it. Dragging it
+ * sideways with a mouse, touchpad, or finger moves it at once, as tabs move in Chrome.
+ */
+@Composable
+private fun TabItem(workspace: Workspace, tab: Tab, drag: TabDrag, onCloseTab: (Tab) -> Unit, onRename: () -> Unit) {
+    val title = tab.title ?: stringResource(R.string.shell)
+    var menu by remember { mutableStateOf(false) }
+    val dragged = drag.dragged == tab
+    // Gestures run before the tab's click handling, which takes the press. Once the pointer moves
+    // past the touch slop, the drag takes the gesture, and the tab isn't clicked.
+    val gestures = Modifier.pointerInput(tab) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (down.type != PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
-            offset = 0f
-            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-                change.consume()
-                dragBy(over)
-            } ?: return@awaitEachGesture
-            horizontalDrag(start.id) { change ->
-                change.consume()
-                dragBy(change.positionChange().x)
+            // A right-click was taken by onSecondaryClick, before this.
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            val mouse = down.type == PointerType.Mouse
+            if (mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+            // A finger held still opens the menu. A mouse has its right button for that.
+            var dragging = false
+            val decided = withTimeoutOrNull(if (mouse) Long.MAX_VALUE else viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                    if (change == null || !change.pressed) break
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                        change.consume()
+                        dragging = true
+                        break
+                    }
+                }
             }
-            offset = 0f
+            when {
+                decided == null -> {
+                    menu = true
+                    consumeUntilUp()
+                }
+
+                dragging -> try {
+                    drag.start(tab)
+                    drag.by(currentEvent.changes.first { it.id == down.id }.position.x - down.position.x)
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull {
+                            it.id == down.id
+                        }
+                        if (change == null || !change.pressed) break
+                        drag.by(change.position.x - change.previousPosition.x)
+                        change.consume()
+                    }
+                } finally {
+                    drag.end()
+                }
+            }
         }
     }
     Box {
@@ -248,11 +279,11 @@ private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, o
             selected = tab == workspace.selected,
             onClick = { workspace.select(tab) },
             modifier = NotFocusable
-                .onSizeChanged { width = it.width.coerceAtLeast(1) }
-                .graphicsLayer { translationX = offset }
+                .onSizeChanged { drag.widths[tab.id] = it.width }
+                .zIndex(if (dragged) 1f else 0f)
+                .graphicsLayer { translationX = if (dragged) drag.offset else 0f }
                 .onSecondaryClick { menu = true }
-                .then(mouseDrag)
-                .then(touchDrag),
+                .then(gestures),
             selectedContentColor = TerminalForeground,
             unselectedContentColor = TerminalForeground.copy(alpha = UNSELECTED_ALPHA)
         ) {
@@ -285,7 +316,7 @@ private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, o
                     close,
                     Shortcut.keys(Shortcut.MoveTabLeft)
                 ) {
-                    workspace.move(tab, right = false)
+                    workspace.move(tab, index - 1)
                 }
             }
             if (index < workspace.tabs.lastIndex) {
@@ -294,7 +325,7 @@ private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, o
                     R.drawable.ic_chevron_right,
                     close,
                     Shortcut.keys(Shortcut.MoveTabRight)
-                ) { workspace.move(tab, right = true) }
+                ) { workspace.move(tab, index + 1) }
             }
             MenuItem(R.string.close_tab_short, R.drawable.ic_close, close) { onCloseTab(tab) }
         }
@@ -424,18 +455,24 @@ private fun TabSwitcher(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
     }
 }
 
+/** What the terminal's menu does. [extraKeys] is there only while a hardware keyboard is attached. */
+internal class TerminalMenuActions(
+    val closePane: () -> Unit,
+    val find: () -> Unit,
+    val pasteImage: () -> Unit,
+    val portForwarding: () -> Unit,
+    val fullScreen: () -> Unit,
+    val settings: () -> Unit,
+    val disconnect: () -> Unit,
+    val extraKeys: MenuToggle?,
+    val keepScreenOn: MenuToggle
+)
+
+/** A setting the menu turns on and off, with a check mark while [on]. */
+internal class MenuToggle(val on: Boolean, val onToggle: () -> Unit)
+
 @Composable
-private fun TerminalMenu(
-    workspace: Workspace,
-    onClosePane: () -> Unit,
-    onFind: () -> Unit,
-    onPasteImage: () -> Unit,
-    onPorts: () -> Unit,
-    onSettings: () -> Unit,
-    onFullScreen: () -> Unit,
-    onDisconnect: () -> Unit,
-    extraKeys: ExtraKeysToggle?
-) {
+private fun TerminalMenu(workspace: Workspace, actions: TerminalMenuActions) {
     var open by remember { mutableStateOf(false) }
     Box {
         TooltipIconButton(
@@ -469,49 +506,55 @@ private fun TerminalMenu(
                         R.drawable.ic_close,
                         close,
                         Shortcut.keys(Shortcut.Close),
-                        onClosePane
+                        actions.closePane
                     )
                 }
                 HorizontalDivider()
-                MenuItem(R.string.find, R.drawable.ic_search, close, Shortcut.keys(Shortcut.Find), onFind)
-                MenuItem(R.string.paste_image, R.drawable.ic_image, close, onClick = onPasteImage)
-                MenuItem(R.string.open_port, R.drawable.ic_open_in_browser, close, onClick = onPorts)
+                MenuItem(R.string.find, R.drawable.ic_search, close, Shortcut.keys(Shortcut.Find), actions.find)
+                MenuItem(R.string.paste_image, R.drawable.ic_image, close, onClick = actions.pasteImage)
+                MenuItem(
+                    R.string.port_forwarding,
+                    R.drawable.ic_settings_ethernet,
+                    close,
+                    onClick = actions.portForwarding
+                )
+                HorizontalDivider()
                 MenuItem(
                     R.string.full_screen,
                     R.drawable.ic_fullscreen,
                     close,
                     Shortcut.keys(Shortcut.FullScreen),
-                    onFullScreen
+                    actions.fullScreen
                 )
-                extraKeys?.let { toggle ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.extra_keys)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_keyboard), contentDescription = null) },
-                        trailingIcon = {
-                            if (toggle.shown) Icon(painterResource(R.drawable.ic_check), contentDescription = null)
-                        },
-                        modifier = Modifier.semantics { selected = toggle.shown },
-                        onClick = {
-                            close()
-                            toggle.onToggle()
-                        }
-                    )
-                }
+                actions.extraKeys?.let { ToggleItem(R.string.extra_keys, R.drawable.ic_keyboard, it, close) }
+                ToggleItem(R.string.keep_screen_on, R.drawable.ic_visibility, actions.keepScreenOn, close)
                 HorizontalDivider()
             }
-            MenuItem(R.string.settings, R.drawable.ic_settings, close, onClick = onSettings)
+            MenuItem(R.string.settings, R.drawable.ic_settings, close, onClick = actions.settings)
             MenuItem(
                 if (workspace.keepsRunning) R.string.detach else R.string.disconnect,
                 R.drawable.ic_link_off,
                 close,
-                onClick = onDisconnect
+                onClick = actions.disconnect
             )
         }
     }
 }
 
-/** Shows or hides the extra keys while a hardware keyboard is attached. */
-internal class ExtraKeysToggle(val shown: Boolean, val onToggle: () -> Unit)
+/** A menu item for a [toggle], checked while it is on. */
+@Composable
+private fun ToggleItem(@StringRes label: Int, @DrawableRes icon: Int, toggle: MenuToggle, close: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(stringResource(label)) },
+        leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
+        trailingIcon = { if (toggle.on) Icon(painterResource(R.drawable.ic_check), contentDescription = null) },
+        modifier = Modifier.semantics { selected = toggle.on },
+        onClick = {
+            close()
+            toggle.onToggle()
+        }
+    )
+}
 
 private const val UNSELECTED_ALPHA = 0.7f
 
@@ -520,4 +563,3 @@ private val NotFocusable = Modifier.focusProperties { canFocus = false }
 
 // Amber, which reads on light and dark terminal backgrounds.
 private val ATTENTION = Color(0xFFF9AB00)
-private const val MOVE_FRACTION = 0.6f

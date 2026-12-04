@@ -58,7 +58,7 @@ internal class TmuxClient(
     private val skipping = mutableSetOf<String>()
     private val loading = mutableMapOf<String, ByteArrayOutputStream>()
 
-    private class Command(val text: String, val begin: () -> Unit = {}, val done: (List<String>?) -> Unit)
+    private class Command(val text: String, val begin: () -> Unit = {}, val done: (List<String>?) -> Unit = {})
 
     fun accept(line: ByteArray) {
         val text = line.decodeToString()
@@ -288,8 +288,11 @@ internal class TmuxClient(
     }
 
     /**
-     * Loads pane [id]'s screen and history into its emulator, then its terminal modes. The three
-     * commands go on one line, so tmux runs them with no output from the pane in between.
+     * Loads pane [id]'s history, screen, and terminal modes into its emulator. The commands go on one
+     * line, so tmux runs them with no output from the pane in between.
+     *
+     * While a program such as a full-screen editor uses the alternate screen, tmux's screen is the
+     * alternate one, and `capture-pane -a` gives the normal screen it saved.
      */
     private fun load(id: String) {
         if (id in loading) return
@@ -297,16 +300,38 @@ internal class TmuxClient(
         skipping += id
         // Paused before this load started, so what it captures is current.
         val pausedBefore = id in paused
-        var primary: List<String>? = null
+        var history: List<String>? = null
+        var screen: List<String>? = null
         var state = emptyList<String>()
         commands(
-            Command("capture-pane -p -e -J -S -$HISTORY_LINES -t $id", begin = { skipping -= id }) { primary = it },
+            Command("capture-pane -p -e -J -S -$HISTORY_LINES -E -1 -t $id", begin = { skipping -= id }) {
+                history = it
+            },
+            Command("capture-pane -p -e -J -t $id") { screen = it },
             Command("display-message -p -t $id '$PANE_STATE'") { state = it?.firstOrNull()?.split(' ').orEmpty() },
-            Command("capture-pane -a -p -e -q -J -t $id") { alternate ->
-                show(id, primary, alternate.takeIf { state.getOrNull(STATE_ALTERNATE) == "1" }, state)
+            Command("capture-pane -a -p -e -q -J -t $id") { saved ->
+                show(id, PaneContent(history, screen, saved, state))
                 loaded(id, pausedBefore)
             }
         )
+    }
+
+    /** What tmux sent for a pane: its history, current screen, saved normal screen, and [state]. */
+    private class PaneContent(
+        history: List<String>?,
+        screen: List<String>?,
+        saved: List<String>?,
+        val state: List<String>
+    ) {
+        val alternate = state.getOrNull(STATE_ALTERNATE) == "1"
+
+        // With no history, tmux answers a history capture with the screen's first line instead.
+        private val historyLines = if (field(STATE_HISTORY) > 0) history.orEmpty() else emptyList()
+
+        val normal: List<String> = historyLines + (if (alternate) saved else screen).orEmpty()
+        val alternateScreen: List<String>? = if (alternate) screen.orEmpty() else null
+
+        fun field(index: Int): Int = state.getOrNull(index)?.toIntOrNull() ?: 0
     }
 
     /** Lets a paused pane continue, or loads it again when it paused partway through this load. */
@@ -320,21 +345,18 @@ internal class TmuxClient(
         }
     }
 
-    private fun show(id: String, primary: List<String>?, alternate: List<String>?, state: List<String>) {
+    private fun show(id: String, content: PaneContent) {
         val pane = panes[id] ?: return
-        val rows = pane.emulator.mRows
         val screen = StringBuilder("\u001b[?7h")
-        screen.append(primary.orEmpty().joinToString("\r\n"))
-        if (alternate != null) {
+        screen.append(content.normal.joinToString("\r\n"))
+        content.alternateScreen?.let { alternate ->
             screen.append("\u001b[?1049h\u001b[H")
-            screen.append(alternate.takeLast(rows).joinToString("\r\n"))
+            screen.append(alternate.joinToString("\r\n"))
         }
         screen.append("\u001b[0m")
-        val x = state.getOrNull(STATE_CURSOR_X)?.toIntOrNull() ?: 0
-        val y = state.getOrNull(STATE_CURSOR_Y)?.toIntOrNull() ?: 0
-        screen.append("\u001b[${y + 1};${x + 1}H")
+        screen.append("\u001b[${content.field(STATE_CURSOR_Y) + 1};${content.field(STATE_CURSOR_X) + 1}H")
         MODES.forEachIndexed { index, mode ->
-            if (state.getOrNull(STATE_MODES + index) == "1") screen.append(mode)
+            if (content.state.getOrNull(STATE_MODES + index) == "1") screen.append(mode)
         }
         pane.restore(screen.toString().toByteArray())
         loading.remove(id)?.toByteArray()?.let { if (it.isNotEmpty()) pane.receive(it) }
@@ -405,8 +427,18 @@ internal class TmuxClient(
         }
     )
 
-    /** Swaps windows [id] and [other], keeping the current window. */
-    fun swapWindows(id: String, other: String) = command("swap-window -d -s $id -t $other") { refresh() }
+    /**
+     * Moves window [id] past the windows [others], in order, by swapping it with each. A swap keeps the
+     * current place, not the current window, so the current window is selected again after. tmux
+     * doesn't announce swaps, so the windows are listed again too.
+     */
+    fun moveWindow(id: String, others: List<String>) {
+        if (others.isEmpty()) return
+        val swaps = others.map { Command("swap-window -d -s $id -t $it") }
+        val current = windows.firstOrNull { it.active }?.id
+        commands(*(swaps + listOfNotNull(current?.let { Command("select-window -t $it") })).toTypedArray())
+        refresh()
+    }
 
     fun killWindow(id: String) = command("kill-window -t $id")
 
@@ -462,14 +494,15 @@ internal class TmuxClient(
             "%unlinked-window-close", "%window-pane-changed", "%session-window-changed", "%session-changed"
         )
 
-        // Cursor position, alternate screen, then the terminal modes in MODES order. Pastes go through
-        // tmux, which knows itself whether the program wants bracketed paste.
-        const val PANE_STATE = "#{cursor_x} #{cursor_y} #{alternate_on} #{mouse_standard_flag} #{mouse_button_flag} " +
-            "#{mouse_any_flag} #{mouse_sgr_flag} #{keypad_cursor_flag} #{keypad_flag}"
+        // Cursor position, alternate screen, history size, then the terminal modes in MODES order.
+        // Pastes go through tmux, which knows itself whether the program wants bracketed paste.
+        const val PANE_STATE = "#{cursor_x} #{cursor_y} #{alternate_on} #{history_size} #{mouse_standard_flag} " +
+            "#{mouse_button_flag} #{mouse_any_flag} #{mouse_sgr_flag} #{keypad_cursor_flag} #{keypad_flag}"
         const val STATE_CURSOR_X = 0
         const val STATE_CURSOR_Y = 1
         const val STATE_ALTERNATE = 2
-        const val STATE_MODES = 3
+        const val STATE_HISTORY = 3
+        const val STATE_MODES = 4
         val MODES = listOf("\u001b[?1000h", "\u001b[?1002h", "\u001b[?1003h", "\u001b[?1006h", "\u001b[?1h", "\u001b=")
     }
 }

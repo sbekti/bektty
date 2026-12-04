@@ -15,8 +15,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.ComposeUiFlags
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.ui.BekttyApp
@@ -29,11 +27,7 @@ class MainActivity : ComponentActivity() {
     /** The host a notification asked to open. The app opens it, then clears this. */
     private var hostToOpen by mutableStateOf<String?>(null)
 
-    @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        // With a keyboard attached, Compose focuses the first control of each new screen and scrolls
-        // to it, and takes focus from the terminal when a control appears. Focus moves on Tab instead.
-        ComposeUiFlags.isInitialFocusOnFocusableAvailable = false
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val vault = (application as BekttyApplication).vault

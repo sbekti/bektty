@@ -164,6 +164,14 @@ class TerminalPane(
         paste?.invoke(text) ?: emulator.paste(text)
     }
 
+    /** What find looks for, which the view highlights wherever it appears. */
+    var findQuery: String? = null
+        set(value) {
+            if (value == field) return
+            field = value
+            changed()
+        }
+
     fun select(selection: Selection?) {
         if (selection == this.selection) return
         this.selection = selection

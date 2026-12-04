@@ -1,5 +1,6 @@
 package com.bekti.bektty.session
 
+import androidx.compose.runtime.mutableStateListOf
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.time.LocalDateTime
@@ -8,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -23,6 +25,12 @@ import org.connectbot.sshlib.getOrNull
 import org.connectbot.sshlib.getOrThrow
 
 /**
+ * A server port forwarded to this device, which apps here reach at localhost:[local]. [local] is
+ * null while the connection is down. [target] is the address the server's program listens on.
+ */
+data class Forward(val port: Int, val target: String, val program: String?, val local: Int?)
+
+/**
  * Work beside the terminals, over one more SSH connection opened when first needed: listing the
  * server's ports, forwarding them to this device, and uploading pasted images. The terminals may
  * run over Eternal Terminal, so this doesn't share their connection.
@@ -31,8 +39,9 @@ class RemoteTools internal constructor(private val connector: Connector, private
     private val lock = Mutex()
     private var client: SshClient? = null
 
-    // Forwards by server port. They last until the workspace ends.
-    private val forwards = mutableMapOf<Int, PortForwarder>()
+    /** The ports forwarded, in the order added. They last until the workspace ends. */
+    val forwards = mutableStateListOf<Forward>()
+    private val forwarders = mutableMapOf<Int, PortForwarder>()
 
     /** The TCP ports programs listen on, on the server. */
     suspend fun listeningPorts(): List<ListeningPort> {
@@ -41,27 +50,45 @@ class RemoteTools internal constructor(private val connector: Connector, private
         return parseListeningPorts(output)
     }
 
-    /**
-     * Forwards [port] to this device and returns the local port, the same number when it's free.
-     * Opening it again reuses the forward.
-     */
-    suspend fun forward(port: ListeningPort): Int = withClient { client ->
-        forwards[port.port]?.takeIf { it.isActive }?.let { return@withClient it.boundPort }
+    /** Forwards server [port] to this device, listening on loopback only. Forwarding it again does nothing. */
+    suspend fun forward(port: Int, target: String = LOOPBACK, program: String? = null) {
+        withClient { client ->
+            if (forwards.any { it.port == port && it.local != null }) return@withClient
+            val local = listen(client, port, target)
+            val index = forwards.indexOfFirst { it.port == port }
+            val forward = Forward(port, target, program, local)
+            if (index < 0) forwards += forward else forwards[index] = forward
+        }
+    }
+
+    /** Stops forwarding server [port]. */
+    suspend fun stopForwarding(port: Int) = lock.withLock {
+        withContext(NonCancellable) { forwarders.remove(port)?.let { runCatching { it.stop() } } }
+        forwards.removeAll { it.port == port }
+    }
+
+    /** Forwards again the ports whose forward stopped when the connection dropped. */
+    suspend fun restoreForwards() {
+        for (forward in forwards.filter { it.local == null }) forward(forward.port, forward.target, forward.program)
+    }
+
+    /** Listens on this device for server [port] and returns the local port: the same number when it's free. */
+    private suspend fun listen(client: SshClient, port: Int, target: String): Int {
         // Apps can't listen below 1024, and another app may hold the number.
-        val same = if (port.port >= FIRST_UNPRIVILEGED_PORT) {
+        val same = if (port >= FIRST_UNPRIVILEGED_PORT) {
             try {
-                client.localPortForward(InetSocketAddress(LOOPBACK, port.port), port.target, port.port)
+                client.localPortForward(InetSocketAddress(LOOPBACK, port), target, port)
             } catch (_: IOException) {
                 null
             }
         } else {
             null
         }
-        val forward = same
-            ?: client.localPortForward(InetSocketAddress(LOOPBACK, 0), port.target, port.port)
-            ?: throw ConnectFailure(ConnectFailure.Reason.Other, "This device couldn't listen for port ${port.port}")
-        forwards[port.port] = forward
-        forward.boundPort
+        val forwarder = same
+            ?: client.localPortForward(InetSocketAddress(LOOPBACK, 0), target, port)
+            ?: throw ConnectFailure(ConnectFailure.Reason.Other, "This device couldn't listen for port $port")
+        forwarders[port] = forwarder
+        return forwarder.boundPort
     }
 
     /**
@@ -146,24 +173,40 @@ class RemoteTools internal constructor(private val connector: Connector, private
         closeClient()
         val opened = connector.connect()
         client = opened
-        // Forwards must stop when the connection drops. sshlib would fail the next one that a
-        // browser opens on a background thread, which ends the app.
+        // Forwards must stop when the connection drops. sshlib would fail the next connection an app
+        // opens to one, on a background thread, which ends the app. Then they start again, as the
+        // terminals may keep running over Eternal Terminal, which survives network changes.
         scope.launch {
             opened.disconnectedFlow.first()
             lock.withLock { if (client === opened) closeClient() }
+            for (wait in RESTORE_DELAYS_MS) {
+                if (forwards.none { it.local == null }) break
+                delay(wait)
+                try {
+                    restoreForwards()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    // The next attempt, or the workspace reconnecting, tries again.
+                }
+            }
         }
         return opened
     }
 
     private suspend fun closeClient() = withContext(NonCancellable) {
-        forwards.values.forEach { runCatching { it.stop() } }
-        forwards.clear()
+        forwarders.values.forEach { runCatching { it.stop() } }
+        forwarders.clear()
+        forwards.replaceAll { it.copy(local = null) }
         connector.disconnect(client)
         client = null
     }
 
     /** Stops every forward and closes the connection. */
-    internal suspend fun close() = lock.withLock { closeClient() }
+    internal suspend fun close() = lock.withLock {
+        closeClient()
+        forwards.clear()
+    }
 
     private companion object {
         const val LOOPBACK = "127.0.0.1"
@@ -174,5 +217,6 @@ class RemoteTools internal constructor(private val connector: Connector, private
         // Below the 32 KiB that every SFTP server accepts in one write, with room for the header.
         const val CHUNK_BYTES = 32_000
         const val MILLIS = 1_000
+        val RESTORE_DELAYS_MS = listOf(1_000L, 5_000L, 15_000L)
     }
 }

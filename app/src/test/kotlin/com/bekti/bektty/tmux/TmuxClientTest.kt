@@ -51,14 +51,23 @@ class TmuxClientTest {
         reply(window)
     }
 
+    /**
+     * Answers a pane load for a pane with no history and no alternate screen: the history capture,
+     * which tmux answers with the screen's first line, the screen, the cursor, and the saved screen.
+     */
+    private fun answerLoad(screen: String, x: Int = 0, y: Int = 1) {
+        reply(screen.lineSequence().first())
+        reply(*screen.lines().toTypedArray())
+        reply("$x $y 0 0 0 0 0 0 0 0")
+        reply()
+    }
+
     /** Attaches to one window with pane %3 of [geometry], and loads the pane. */
     private fun oneWindow(geometry: String = "100x30,0,0,3") {
         attach()
         started()
         reply("@1 1 %3 ${layout(geometry)} zsh")
-        reply("history")
-        reply("0 1 0 0 0 0 0 0 0")
-        reply() // No alternate screen.
+        answerLoad("screen")
     }
 
     @Test fun holdsCommandsUntilAttachedThenSizesAndListsWindows() {
@@ -82,28 +91,24 @@ class TmuxClientTest {
         assertTrue(sent[1].startsWith("refresh-client -f pause-after"))
         started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
-        reply("history")
-        reply("0 1 0 0 0 0 0 0 0")
-        reply() // No alternate screen.
+        answerLoad("screen")
         assertTrue(sent.contains("refresh-client -A '%3:continue'"))
     }
 
-    @Test fun renamesAndSwapsWindows() {
+    @Test fun renamesAndMovesWindows() {
         attach()
         started()
-        reply() // No windows listed.
+        reply("@3 1 %3 ${layout("100x30,0,0,3")} zsh")
+        answerLoad("screen")
         sent.clear()
         client.renameWindow("@1", "build it")
         client.renameWindow("@1", "")
-        client.swapWindows("@1", "@2")
-        reply()
-        reply()
-        reply()
+        client.moveWindow("@1", listOf("@2", "@3"))
         assertEquals(
             listOf(
                 "rename-window -t @1 'build it'",
                 "set-window-option -t @1 automatic-rename on",
-                "swap-window -d -s @1 -t @2"
+                "swap-window -d -s @1 -t @2 ; swap-window -d -s @1 -t @3 ; select-window -t @3"
             ),
             sent.take(3)
         )
@@ -156,12 +161,10 @@ class TmuxClientTest {
 
         // tmux captured the output that came before its answer, so it shows once. Output after shows too.
         line("%output %3 early")
-        reply("history early")
-        reply("13 0 0 0 0 0 0 0 0")
-        reply() // No alternate screen.
+        answerLoad("screen early", x = 12, y = 0)
         line("%output %3  live")
         val screen = pane.emulator.screen.transcriptText
-        assertEquals("history early live", screen.trim())
+        assertEquals("screen early live", screen.trim())
     }
 
     @Test fun loadsAPaneWithOneLineOfCommandsSoNoOutputFallsBetweenThem() {
@@ -169,7 +172,7 @@ class TmuxClientTest {
         started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         val load = sent.last()
-        assertTrue(load, load.startsWith("capture-pane -p -e -J"))
+        assertTrue(load, load.startsWith("capture-pane -p -e -J -S -5000 -E -1 -t %3 ; capture-pane -p -e -J -t %3"))
         assertTrue(load, load.contains(" ; display-message -p -t %3 "))
         assertTrue(load, load.endsWith(" ; capture-pane -a -p -e -q -J -t %3"))
     }
@@ -180,23 +183,25 @@ class TmuxClientTest {
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         var outputs = 0
         client.panes.getValue("%3").onOutput = { outputs++ }
-        reply("history")
-        reply("7 0 0 0 0 0 0 0 0")
-        reply() // No alternate screen.
+        answerLoad("history", x = 7, y = 0)
         assertEquals(0, outputs)
         line("%output %3 live")
         assertEquals(1, outputs)
     }
 
-    @Test fun showsTheAlternateScreenOverTheHistory() {
+    @Test fun showsAFullScreenProgramOverTheShellItSaved() {
         attach()
         started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} vim")
-        reply("shell history")
-        reply("0 0 1 0 0 0 0 0 0")
+        // While the alternate screen is on, tmux's screen is the program's, and -a gives the saved one.
+        reply("history")
         reply("vim screen")
+        reply("0 0 1 1 0 0 0 0 0 0")
+        reply("\$ vim")
         val pane = client.panes.getValue("%3")
         assertEquals("vim screen", pane.emulator.screen.transcriptText.trim())
+        line("%output %3 \\033[?1049l")
+        assertEquals("history\n\$ vim", pane.emulator.screen.transcriptText.trim())
     }
 
     @Test fun pastesThroughABufferSoTmuxCanBracketIt() {
@@ -229,14 +234,10 @@ class TmuxClientTest {
         started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         line("%pause %3")
-        reply("old")
-        reply("0 1 0 0 0 0 0 0 0")
-        reply() // No alternate screen.
+        answerLoad("old")
         // The capture may predate the pause, so the pane loads again before it continues.
         assertTrue(sent.last(), sent.last().startsWith("capture-pane"))
-        reply("new")
-        reply("0 1 0 0 0 0 0 0 0")
-        reply() // No alternate screen.
+        answerLoad("new")
         assertEquals("refresh-client -A '%3:continue'", sent.last())
     }
 
@@ -245,9 +246,7 @@ class TmuxClientTest {
         started()
         line("%pause %3")
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
-        reply("history")
-        reply("0 1 0 0 0 0 0 0 0")
-        reply() // No alternate screen.
+        answerLoad("screen")
         assertEquals("refresh-client -A '%3:continue'", sent.last())
     }
 
