@@ -1,0 +1,23 @@
+name: Diagnose Gradle resolution
+on:
+  push:
+    branches: ['ci/diagnose-gradle-*']
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build toolchain
+        run: docker build -t bektty-build:3 .
+      - name: Probe the Compose plugin marker from Docker
+        run: |
+          artifact=org.jetbrains.kotlin.plugin.compose.gradle.plugin
+          marker="org/jetbrains/kotlin/plugin/compose/$artifact/2.5.0/$artifact-2.5.0.pom"
+          for repo in https://dl.google.com/dl/android/maven2 https://repo.maven.apache.org/maven2 https://plugins.gradle.org/m2; do
+            docker run --rm bektty-build:3 curl -sSL --max-time 30 -o /dev/null -w '%{http_code} %{url_effective}\n' "$repo/$marker" || true
+          done
+      - name: Resolve Gradle plugins
+        run: scripts/gradle-docker --info --stacktrace help
