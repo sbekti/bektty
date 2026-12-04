@@ -1,5 +1,6 @@
 package com.bekti.bektty.ui.settings
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -40,8 +43,18 @@ internal fun SettingsPage(title: String, onBack: (() -> Unit)?, content: @Compos
             )
         }
     ) { padding ->
+        // When the terminal closes, Android hands focus to the window, and Compose would give it to a
+        // slider, the one control that takes focus under touch, and scroll to it. Under touch, focus
+        // stays out of the page. A key press leaves touch mode, so the keyboard still moves focus in.
+        val view = LocalView.current
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .focusProperties { onEnter = { if (view.isInTouchMode) cancelFocusChange() } }
+                .focusGroup()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
             content = content
         )
     }

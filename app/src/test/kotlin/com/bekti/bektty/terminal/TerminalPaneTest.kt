@@ -57,7 +57,7 @@ class TerminalPaneTest {
         pane.receive("\u001b[0 q".toByteArray())
         assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
         // tmux reloads start a new emulator, which keeps the user's style.
-        pane.reset(20, 3)
+        pane.restore(ByteArray(0))
         assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
     }
 

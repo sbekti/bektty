@@ -72,7 +72,7 @@ internal class TmuxWorkspace(
         }
         val link = Link(stream, scope)
         val tmux =
-            TmuxClient(scope, link::send, ::show, { columns, rows -> limitedTo = columns to rows }) { attachedTo ->
+            TmuxClient(scope, link::send, ::show, { limitedTo = it }) { attachedTo ->
                 session = attachedTo
                 save()
             }
@@ -115,7 +115,6 @@ internal class TmuxWorkspace(
     /** Shows tmux's windows as tabs, keeping each tab's identity, and selects new windows. */
     private fun show(windows: List<TmuxWindow>) {
         val tmux = tmux ?: return
-        if (!tmux.limited) limitedTo = null
         val existing = tabs.associateBy { it.id }
         val next = windows.map { window ->
             (existing[window.id] ?: Tab(window.id)).apply {

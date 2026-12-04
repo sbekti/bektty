@@ -112,9 +112,14 @@ class TerminalPane(
 
     val history: Int get() = emulator.screen.activeTranscriptRows
 
+    /** Shows what the remote program printed. */
     fun receive(bytes: ByteArray) {
-        emulator.append(bytes, bytes.size)
+        append(bytes)
         onOutput?.invoke()
+    }
+
+    private fun append(bytes: ByteArray) {
+        emulator.append(bytes, bytes.size)
         // Keep the same lines in view while scrolled back.
         val scrolled = emulator.scrollCounter
         if (scrollback > 0) scrollback = (scrollback + scrolled).coerceAtMost(history)
@@ -206,12 +211,15 @@ class TerminalPane(
         changed()
     }
 
-    /** Starts over with an empty screen and history, for tmux to load the pane's current content. */
-    fun reset(columns: Int, rows: Int) {
-        emulator = newEmulator(columns.coerceAtLeast(MIN_SIZE), rows.coerceAtLeast(MIN_SIZE))
+    /**
+     * Starts over with [content] as the screen and history, as tmux sends a pane's current content.
+     * Unlike [receive], this isn't new output.
+     */
+    fun restore(content: ByteArray) {
+        emulator = newEmulator(emulator.mColumns, emulator.mRows)
         scrollback = 0
         selection = null
-        changed()
+        append(content)
     }
 
     private companion object {

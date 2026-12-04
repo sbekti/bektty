@@ -2,7 +2,11 @@ package com.bekti.bektty.ui.terminal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,7 +55,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -181,8 +188,8 @@ private fun TabStrip(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
 }
 
 /**
- * One tab. Right-click or long-press for its menu, and long-press and drag sideways to move it, as
- * tabs move in browsers.
+ * One tab. Right-click or long-press for its menu. Drag it sideways with a mouse, or long-press and
+ * drag by touch, to move it, as tabs move in Chrome.
  */
 @Composable
 private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, onRename: () -> Unit) {
@@ -190,9 +197,19 @@ private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, o
     var menu by remember { mutableStateOf(false) }
     var offset by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableIntStateOf(1) }
+    var moved by remember { mutableStateOf(false) }
+
     // The tab moves to its neighbor's place once dragged most of a tab's width.
-    val drag = Modifier.pointerInput(tab) {
-        var moved = false
+    fun dragBy(amount: Float) {
+        offset += amount
+        if (abs(offset) > width * MOVE_FRACTION) {
+            val right = offset > 0
+            workspace.move(tab, right)
+            offset -= if (right) width.toFloat() else -width.toFloat()
+            moved = true
+        }
+    }
+    val touchDrag = Modifier.pointerInput(tab) {
         detectDragGesturesAfterLongPress(
             onDragStart = {
                 moved = false
@@ -200,14 +217,7 @@ private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, o
             },
             onDrag = { change, amount ->
                 change.consume()
-                offset += amount.x
-                val step = width * MOVE_FRACTION
-                if (abs(offset) > step) {
-                    val right = offset > 0
-                    workspace.move(tab, right)
-                    offset -= if (right) width.toFloat() else -width.toFloat()
-                    moved = true
-                }
+                dragBy(amount.x)
             },
             onDragEnd = {
                 if (!moved && abs(offset) < width * MOVE_FRACTION) menu = true
@@ -215,6 +225,23 @@ private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, o
             },
             onDragCancel = { offset = 0f }
         )
+    }
+    // A mouse drags at once. Moving past the slop consumes the press, so it doesn't count as a click.
+    val mouseDrag = Modifier.pointerInput(tab) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.type != PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+            offset = 0f
+            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                change.consume()
+                dragBy(over)
+            } ?: return@awaitEachGesture
+            horizontalDrag(start.id) { change ->
+                change.consume()
+                dragBy(change.positionChange().x)
+            }
+            offset = 0f
+        }
     }
     Box {
         Tab(
@@ -224,7 +251,8 @@ private fun TabItem(workspace: Workspace, tab: Tab, onCloseTab: (Tab) -> Unit, o
                 .onSizeChanged { width = it.width.coerceAtLeast(1) }
                 .graphicsLayer { translationX = offset }
                 .onSecondaryClick { menu = true }
-                .then(drag),
+                .then(mouseDrag)
+                .then(touchDrag),
             selectedContentColor = TerminalForeground,
             unselectedContentColor = TerminalForeground.copy(alpha = UNSELECTED_ALPHA)
         ) {
@@ -410,9 +438,12 @@ private fun TerminalMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), {
-            open = true
-        }, focusable = false)
+        TooltipIconButton(
+            R.drawable.ic_more_vert,
+            stringResource(R.string.more_options),
+            onClick = { open = true },
+            focusable = false
+        )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val close = { open = false }
             if (workspace.selected != null) {

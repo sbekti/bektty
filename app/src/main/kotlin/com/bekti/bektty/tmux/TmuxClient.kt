@@ -28,19 +28,18 @@ internal class TmuxClient(
     private val scope: CoroutineScope,
     private val write: (ByteArray) -> Unit,
     private val onWindows: (List<TmuxWindow>) -> Unit,
-    private val onLimited: (columns: Int, rows: Int) -> Unit = { _, _ -> },
+    /** Reports the window's size while another client holds it smaller than this one, and null after. */
+    private val onLimited: (size: Pair<Int, Int>?) -> Unit = {},
     private val onSession: (name: String) -> Unit = {}
 ) {
-    /** True while another client holds the window smaller than this one, as reported to [onLimited]. */
-    var limited = false
-        private set
+    private var limited = false
 
     val panes = mutableMapOf<String, TerminalPane>()
     var windows = emptyList<TmuxWindow>()
         private set
 
     private var ready = false
-    private val queued = ArrayDeque<Command>()
+    private val queued = ArrayDeque<List<Command>>()
     private val waiting = ArrayDeque<Command>()
     private var reply: MutableList<String>? = null
     private var refresh: Job? = null
@@ -54,17 +53,22 @@ internal class TmuxClient(
     private var syncMarker: String? = null
     private var resumed = false
 
-    // Output that arrives while a pane's content is loading, applied after it.
+    // Panes whose content is loading. Output that arrives before tmux starts answering is part of the
+    // content, so it is skipped. Output that arrives after is held back and applied after the content.
+    private val skipping = mutableSetOf<String>()
     private val loading = mutableMapOf<String, ByteArrayOutputStream>()
 
-    private class Command(val text: String, val done: (List<String>?) -> Unit)
+    private class Command(val text: String, val begin: () -> Unit = {}, val done: (List<String>?) -> Unit)
 
     fun accept(line: ByteArray) {
         val text = line.decodeToString()
         val token = text.substringBefore(' ')
         val inReply = reply
         when {
-            token == "%begin" -> reply = mutableListOf()
+            token == "%begin" -> {
+                reply = mutableListOf()
+                if (ready) waiting.firstOrNull()?.begin?.invoke()
+            }
 
             token == "%end" || token == "%error" -> {
                 val lines = inReply.orEmpty()
@@ -124,6 +128,7 @@ internal class TmuxClient(
             repeat(skipFields) { offset = line.indexOf(SPACE, offset) + 1 }
         }
         if (offset <= 0) return
+        if (id in skipping) return
         val bytes = decodeTmuxOutput(line, offset)
         val pending = loading[id]
         if (pending != null) {
@@ -171,7 +176,7 @@ internal class TmuxClient(
             val window = reply?.firstOrNull()?.split(' ')?.mapNotNull(String::toIntOrNull) ?: return@command
             if (window.size != 2) return@command
             limited = window[0] < columns || window[1] < rows
-            if (limited) onLimited(window[0], window[1])
+            onLimited(if (limited) window[0] to window[1] else null)
         }
     }
 
@@ -248,6 +253,7 @@ internal class TmuxClient(
             panes.keys.retainAll(leaves.keys)
             paused.retainAll(leaves.keys)
             loading.keys.retainAll(leaves.keys)
+            skipping.retainAll(leaves.keys)
             for ((id, leaf) in leaves) {
                 val existing = panes[id]
                 // tmux may have paused a resumed client's panes while no one read them. Continuing a
@@ -265,7 +271,10 @@ internal class TmuxClient(
             resumed = false
             windows = parsed
             val window = parsed.firstOrNull { it.active }?.tree?.rect
-            if (limited && window != null && size == window.columns to window.rows) limited = false
+            if (limited && window != null && size == window.columns to window.rows) {
+                limited = false
+                onLimited(null)
+            }
             onWindows(parsed)
         }
     }
@@ -279,28 +288,25 @@ internal class TmuxClient(
     }
 
     /**
-     * Loads pane [id]'s screen and history into its emulator, then its terminal modes,
-     * holding back live output until both are in.
+     * Loads pane [id]'s screen and history into its emulator, then its terminal modes. The three
+     * commands go on one line, so tmux runs them with no output from the pane in between.
      */
     private fun load(id: String) {
         if (id in loading) return
         loading[id] = ByteArrayOutputStream()
+        skipping += id
         // Paused before this load started, so what it captures is current.
         val pausedBefore = id in paused
-        command("capture-pane -p -e -J -S -$HISTORY_LINES -t $id") { primary ->
-            command("display-message -p -t $id '$PANE_STATE'") { state ->
-                val fields = state?.firstOrNull()?.split(' ').orEmpty()
-                if (fields.getOrNull(STATE_ALTERNATE) == "1") {
-                    command("capture-pane -a -p -e -q -J -t $id") { alternate ->
-                        show(id, primary, alternate, fields)
-                        loaded(id, pausedBefore)
-                    }
-                } else {
-                    show(id, primary, null, fields)
-                    loaded(id, pausedBefore)
-                }
+        var primary: List<String>? = null
+        var state = emptyList<String>()
+        commands(
+            Command("capture-pane -p -e -J -S -$HISTORY_LINES -t $id", begin = { skipping -= id }) { primary = it },
+            Command("display-message -p -t $id '$PANE_STATE'") { state = it?.firstOrNull()?.split(' ').orEmpty() },
+            Command("capture-pane -a -p -e -q -J -t $id") { alternate ->
+                show(id, primary, alternate.takeIf { state.getOrNull(STATE_ALTERNATE) == "1" }, state)
+                loaded(id, pausedBefore)
             }
-        }
+        )
     }
 
     /** Lets a paused pane continue, or loads it again when it paused partway through this load. */
@@ -316,9 +322,7 @@ internal class TmuxClient(
 
     private fun show(id: String, primary: List<String>?, alternate: List<String>?, state: List<String>) {
         val pane = panes[id] ?: return
-        val columns = pane.emulator.mColumns
         val rows = pane.emulator.mRows
-        pane.reset(columns, rows)
         val screen = StringBuilder("\u001b[?7h")
         screen.append(primary.orEmpty().joinToString("\r\n"))
         if (alternate != null) {
@@ -332,7 +336,7 @@ internal class TmuxClient(
         MODES.forEachIndexed { index, mode ->
             if (state.getOrNull(STATE_MODES + index) == "1") screen.append(mode)
         }
-        pane.receive(screen.toString().toByteArray())
+        pane.restore(screen.toString().toByteArray())
         loading.remove(id)?.toByteArray()?.let { if (it.isNotEmpty()) pane.receive(it) }
     }
 
@@ -397,9 +401,7 @@ internal class TmuxClient(
         if (name.isBlank()) {
             "set-window-option -t $id automatic-rename on"
         } else {
-            "rename-window -t $id ${shellQuote(
-                name
-            )}"
+            "rename-window -t $id ${shellQuote(name)}"
         }
     )
 
@@ -417,20 +419,23 @@ internal class TmuxClient(
 
     fun detach() = command("detach-client")
 
-    private fun command(text: String, done: (List<String>?) -> Unit = {}) {
-        val command = Command(text, done)
+    private fun command(text: String, done: (List<String>?) -> Unit = {}) = commands(Command(text, done = done))
+
+    /** Sends [commands] on one line. tmux runs them together and answers each in turn. */
+    private fun commands(vararg commands: Command) {
+        val line = commands.toList()
         if (!ready) {
-            queued += command
+            queued += line
             return
         }
         while (queued.isNotEmpty()) send(queued.removeFirst())
-        send(command)
+        send(line)
     }
 
-    private fun send(command: Command) {
+    private fun send(line: List<Command>) {
         check(waiting.size < MAX_WAITING) { "tmux stopped answering" }
-        waiting += command
-        write((command.text + "\n").toByteArray())
+        waiting += line
+        write((line.joinToString(" ; ") { it.text } + "\n").toByteArray())
     }
 
     private companion object {

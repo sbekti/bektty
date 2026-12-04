@@ -1,6 +1,5 @@
 package com.bekti.bektty.ui.terminal
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -517,10 +516,9 @@ private fun TerminalArea(
  */
 @Composable
 private fun FullScreen(on: Boolean, onLeave: () -> Unit) {
-    val view = LocalView.current
-    DisposableEffect(view, on) {
-        val window = (view.context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+    val window = LocalActivity.current?.window
+    DisposableEffect(window, on) {
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         if (on) {
             controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller?.hide(WindowInsetsCompat.Type.systemBars())
@@ -543,9 +541,9 @@ private fun KeepScreenOn(on: Boolean) {
 /** Status and navigation bar icons that show over the terminal's background, restored on leaving. */
 @Composable
 private fun DarkSystemBars(dark: Boolean) {
-    val view = LocalView.current
-    DisposableEffect(view, dark) {
-        val controller = (view.context as? Activity)?.window?.insetsController
+    val window = LocalActivity.current?.window
+    DisposableEffect(window, dark) {
+        val controller = window?.insetsController
         val light = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
         val previous = controller?.systemBarsAppearance ?: 0
         controller?.setSystemBarsAppearance(if (dark) 0 else light, light)

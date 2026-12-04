@@ -16,7 +16,7 @@ class TmuxClientTest {
         CoroutineScope(Dispatchers.Unconfined),
         write = { sent += it.decodeToString().trim() },
         onWindows = { windows = it },
-        onLimited = { columns, rows -> limitedTo = columns to rows },
+        onLimited = { limitedTo = it },
         onSession = { sessionName = it }
     )
     private var number = 0
@@ -58,6 +58,7 @@ class TmuxClientTest {
         reply("@1 1 %3 ${layout(geometry)} zsh")
         reply("history")
         reply("0 1 0 0 0 0 0 0 0")
+        reply() // No alternate screen.
     }
 
     @Test fun holdsCommandsUntilAttachedThenSizesAndListsWindows() {
@@ -83,6 +84,7 @@ class TmuxClientTest {
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         reply("history")
         reply("0 1 0 0 0 0 0 0 0")
+        reply() // No alternate screen.
         assertTrue(sent.contains("refresh-client -A '%3:continue'"))
     }
 
@@ -113,7 +115,9 @@ class TmuxClientTest {
         attach()
         started(window = "80 38")
         assertEquals(80 to 38, limitedTo)
-        assertTrue(client.limited)
+        // Once the window takes this client's size, the limit is gone.
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        assertEquals(null, limitedTo)
     }
 
     @Test fun takingOverDetachesOnlyClientsSharingTheSessionWindows() {
@@ -150,13 +154,49 @@ class TmuxClientTest {
         val pane = client.panes.getValue("%3")
         assertEquals(100, pane.emulator.mColumns)
 
-        // Output that arrives while the pane loads waits until the snapshot is in.
-        line("%output %3 live")
-        reply("history")
-        reply("0 1 0 0 0 0 0 0 0")
+        // tmux captured the output that came before its answer, so it shows once. Output after shows too.
+        line("%output %3 early")
+        reply("history early")
+        reply("13 0 0 0 0 0 0 0 0")
+        reply() // No alternate screen.
+        line("%output %3  live")
         val screen = pane.emulator.screen.transcriptText
-        assertTrue(screen, screen.startsWith("history"))
-        assertTrue(screen, screen.contains("live"))
+        assertEquals("history early live", screen.trim())
+    }
+
+    @Test fun loadsAPaneWithOneLineOfCommandsSoNoOutputFallsBetweenThem() {
+        attach()
+        started()
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        val load = sent.last()
+        assertTrue(load, load.startsWith("capture-pane -p -e -J"))
+        assertTrue(load, load.contains(" ; display-message -p -t %3 "))
+        assertTrue(load, load.endsWith(" ; capture-pane -a -p -e -q -J -t %3"))
+    }
+
+    @Test fun loadingAPaneIsNotNewOutput() {
+        attach()
+        started()
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        var outputs = 0
+        client.panes.getValue("%3").onOutput = { outputs++ }
+        reply("history")
+        reply("7 0 0 0 0 0 0 0 0")
+        reply() // No alternate screen.
+        assertEquals(0, outputs)
+        line("%output %3 live")
+        assertEquals(1, outputs)
+    }
+
+    @Test fun showsTheAlternateScreenOverTheHistory() {
+        attach()
+        started()
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} vim")
+        reply("shell history")
+        reply("0 0 1 0 0 0 0 0 0")
+        reply("vim screen")
+        val pane = client.panes.getValue("%3")
+        assertEquals("vim screen", pane.emulator.screen.transcriptText.trim())
     }
 
     @Test fun pastesThroughABufferSoTmuxCanBracketIt() {
@@ -191,10 +231,12 @@ class TmuxClientTest {
         line("%pause %3")
         reply("old")
         reply("0 1 0 0 0 0 0 0 0")
+        reply() // No alternate screen.
         // The capture may predate the pause, so the pane loads again before it continues.
         assertTrue(sent.last(), sent.last().startsWith("capture-pane"))
         reply("new")
         reply("0 1 0 0 0 0 0 0 0")
+        reply() // No alternate screen.
         assertEquals("refresh-client -A '%3:continue'", sent.last())
     }
 
@@ -205,6 +247,7 @@ class TmuxClientTest {
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         reply("history")
         reply("0 1 0 0 0 0 0 0 0")
+        reply() // No alternate screen.
         assertEquals("refresh-client -A '%3:continue'", sent.last())
     }
 

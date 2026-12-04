@@ -85,8 +85,9 @@ links that wrap onto several lines or show a title still open. Elsewhere,
 - A faint dot on a tab in the background means new output. An amber dot means
   a program rang the bell or sent a notification, as coding agents do when
   they need you.
-- Right-click or long-press a tab to rename or move it, or long-press and drag
-  it. With tmux, this renames and moves the tmux window.
+- Right-click or long-press a tab to rename or move it. To move it, you can
+  also drag it with a mouse, or long-press and drag it by touch. With tmux,
+  this renames and moves the tmux window.
 
 ## Gestures
 
