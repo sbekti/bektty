@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Eternal Terminal client library and the APK, then runs unit tests.
+# Builds the Eternal Terminal and Tailscale libraries and the APK, then runs unit tests.
 # A release build also checks formatting and runs lint, as CI does.
 # Usage: scripts/build-apk [release|debug] [arm64-v8a|x86_64]
 # x86_64 is for an emulator without ARM translation.
@@ -12,7 +12,9 @@ case "$variant" in
     debug) tasks=(:app:assembleDebug :app:testDebugUnitTest) ;;
     *) echo 'Usage: scripts/build-apk [release|debug] [arm64-v8a|x86_64]' >&2; exit 2 ;;
 esac
-docker image inspect bektty-build:3 >/dev/null 2>&1 || docker build -t bektty-build:3 .
-docker run --rm --init --user "$(id -u):$(id -g)" -v "$PWD:/project" bektty-build:3 \
-    /project/native/build-et "$abi"
+docker image inspect bektty-build:4 >/dev/null 2>&1 || docker build -t bektty-build:4 .
+for native in build-et build-tailscale; do
+    docker run --rm --init --user "$(id -u):$(id -g)" -v "$PWD:/project" bektty-build:4 \
+        "/project/native/$native" "$abi"
+done
 scripts/gradle-docker "-Pabi=$abi" "${tasks[@]}"

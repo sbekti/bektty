@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Cross-compiles BekTTY's Tailscale node (native/tailscale) into
+# build/native-libs/<abi>/libbektty-tailscale.so. Runs inside the build image
+# (see scripts/build-apk). Usage: native/build-tailscale [arm64-v8a|x86_64]
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+abi="${1:-arm64-v8a}"
+case "$abi" in
+    arm64-v8a) goarch=arm64; target=aarch64-linux-android ;;
+    x86_64) goarch=amd64; target=x86_64-linux-android ;;
+    *) echo 'Usage: native/build-tailscale [arm64-v8a|x86_64]' >&2; exit 2 ;;
+esac
+api=31
+ndk="$ANDROID_HOME/ndk/30.0.16248370"
+out="$root/build/native-libs/$abi"
+
+# Modules and the build cache stay in build/, writable so that removing build/ works.
+export GOOS=android GOARCH="$goarch" CGO_ENABLED=1 GOTOOLCHAIN=local GOFLAGS='-mod=readonly -modcacherw'
+export GOPATH="$root/build/go" GOCACHE="$root/build/go/cache"
+export CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/$target$api-clang"
+mkdir -p "$out"
+cd "$root/native/tailscale"
+# 16 KB pages, as Android 15 and later expect. ts_omit_logtail leaves out Tailscale's log upload,
+# as BekTTY sends no telemetry.
+go build -buildmode=c-shared -trimpath -tags ts_omit_logtail \
+    -ldflags='-s -w -extldflags=-Wl,-z,max-page-size=16384' \
+    -o "$out/libbektty-tailscale.so"
+rm "$out/libbektty-tailscale.h"

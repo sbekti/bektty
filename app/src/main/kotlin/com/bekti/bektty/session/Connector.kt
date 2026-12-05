@@ -3,6 +3,7 @@ package com.bekti.bektty.session
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.KnownHost
 import com.bekti.bektty.data.Vault
+import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +21,8 @@ import org.connectbot.sshlib.SshClient
 import org.connectbot.sshlib.SshClientConfig
 
 /**
- * Opens signed-in SSH connections to one host, through its jump host if it has one. Verifies the
+ * Opens signed-in SSH connections to one host, through its jump host if it has one, or through
+ * Tailscale when the tailnet routes the host and BekTTY's own Tailscale node is on. Verifies the
  * server key against known hosts, then signs in with the host's key or password, and asks the user
  * only for what is missing. A password typed here is remembered for reconnecting until the workspace
  * closes. [through] lists the hosts already on the way, to catch jump hosts that form a loop.
@@ -41,6 +43,10 @@ internal class Connector(
     // A tunnel through the jump host to the Eternal Terminal port, and the connection it runs on.
     private var eternalTunnel: Pair<SshClient, PortForwarder>? = null
 
+    // Loopback ports that reach the host's ports over Tailscale, by host port.
+    private val tailnetPorts = mutableMapOf<Int, Int>()
+    private val log = Logger("connect")
+
     /** Connects and signs in. sshlib does socket work on the calling thread, so this moves to the IO pool. */
     suspend fun connect(): SshClient = withContext(Dispatchers.IO) { connectNow() }
 
@@ -53,11 +59,12 @@ internal class Connector(
     }
 
     /**
-     * Where Eternal Terminal connects for [port]: the host itself, or a local tunnel through the jump
-     * host, which stays open for reconnecting until the jump connection drops.
+     * Where Eternal Terminal connects for [port]: the host itself, a loopback port that reaches it over
+     * Tailscale, or a local tunnel through the jump host, which stays open for reconnecting until the
+     * jump connection drops.
      */
     suspend fun eternalEndpoint(port: Int): Pair<String, Int> {
-        val jumpHost = jumpHost() ?: return host.address to port
+        val jumpHost = jumpHost() ?: return tailnetPort(port)?.let { LOOPBACK to it } ?: (host.address to port)
         eternalTunnel?.let { (client, tunnel) ->
             if (client.isAuthenticated && tunnel.isActive) return tunnel.boundHost to tunnel.boundPort
             jump?.disconnect(client)
@@ -72,11 +79,30 @@ internal class Connector(
         return tunnel.boundHost to tunnel.boundPort
     }
 
-    /** Closes the tunnel for Eternal Terminal, when the workspace ends. */
+    /** Closes the tunnels to the host, when the workspace ends. */
     suspend fun release() {
+        synchronized(tailnetPorts) { tailnetPorts.values.toList().also { tailnetPorts.clear() } }
+            .forEach(Tailnet::closeForward)
+        jump?.release()
         val (client, _) = eternalTunnel ?: return
         eternalTunnel = null
         jump?.disconnect(client)
+    }
+
+    /** A loopback port that reaches [port] on the host over Tailscale, or null when the tailnet doesn't. */
+    private suspend fun tailnetPort(port: Int): Int? {
+        synchronized(tailnetPorts) { tailnetPorts[port] }?.takeIf(Tailnet::isOpen)?.let { return it }
+        val local = Tailnet.forward(host.address, port) ?: return null
+        // Another connection may have opened one meanwhile. Keep the first.
+        val first = synchronized(tailnetPorts) {
+            tailnetPorts[port]?.takeIf(Tailnet::isOpen).also { if (it == null) tailnetPorts[port] = local }
+        }
+        if (first != null) {
+            Tailnet.closeForward(local)
+            return first
+        }
+        log.info("${host.displayName} port $port goes through Tailscale")
+        return local
     }
 
     private suspend fun jumpHost(): Host? {
@@ -92,6 +118,7 @@ internal class Connector(
     private suspend fun connectNow(): SshClient {
         val jumpHost = jumpHost()
         val via = jumpHost?.let { jumpConnector(it).connect() }
+        val tailnetPort = if (via == null) tailnetPort(host.port) else null
         var changedKey: String? = null
         val verifier = object : HostKeyVerifier {
             override suspend fun verify(key: PublicKey): Boolean {
@@ -116,8 +143,8 @@ internal class Connector(
             }
         }
         val config = SshClientConfig.Builder().apply {
-            this.host = this@Connector.host.address
-            port = this@Connector.host.port
+            this.host = if (tailnetPort != null) LOOPBACK else this@Connector.host.address
+            port = tailnetPort ?: this@Connector.host.port
             hostKeyVerifier = verifier
             keepAliveIntervalMs = KEEP_ALIVE_MS
             // BekTTY closes connections itself. Otherwise a command that ends, such as listing ports,
@@ -254,6 +281,7 @@ internal class Connector(
         const val PASSWORD_ATTEMPTS = 3
         const val KEEP_ALIVE_MS = 15_000L
         const val TIMEOUT_MS = 15_000L
+        const val LOOPBACK = "127.0.0.1"
     }
 }
 

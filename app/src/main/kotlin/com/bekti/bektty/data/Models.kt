@@ -72,7 +72,11 @@ data class Settings(
     /** Reopens tmux and Eternal Terminal workspaces that were open when the app last stopped. */
     val reconnectOnLaunch: Boolean = true,
     /** How long the server keeps a disconnected Eternal Terminal session, or 0 for no limit. */
-    val eternalTimeoutHours: Int = DEFAULT_ETERNAL_TIMEOUT_HOURS
+    val eternalTimeoutHours: Int = DEFAULT_ETERNAL_TIMEOUT_HOURS,
+    /** Reaches tailnet hosts through BekTTY's own Tailscale node, without the Tailscale app's VPN. */
+    val tailscaleEnabled: Boolean = false,
+    /** The node's name in the tailnet. Empty uses the device's name with "-bektty". */
+    val tailscaleHostname: String = ""
 ) {
     enum class AppTheme { System, Light, Dark }
 

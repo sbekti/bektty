@@ -3,7 +3,7 @@
 # Creates the key on first use. Keep it to publish updates over an installed app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-image=bektty-build:3
+image=bektty-build:4
 signing="${XDG_DATA_HOME:-$HOME/.local/share}/bektty"
 docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" .
 if [[ ! -f "$signing/signing.p12" ]]; then

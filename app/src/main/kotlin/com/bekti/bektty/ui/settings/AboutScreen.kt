@@ -32,6 +32,9 @@ fun AboutScreen(onBack: (() -> Unit)?) {
         ListItem(supportingContent = { Text(stringResource(R.string.licenses_body)) }) {
             Text(stringResource(R.string.licenses))
         }
+        ListItem(supportingContent = { Text(stringResource(R.string.trademarks_body)) }) {
+            Text(stringResource(R.string.trademarks))
+        }
         SectionTitle(stringResource(R.string.diagnostics))
         ListItem(
             supportingContent = { Text(stringResource(R.string.share_log_summary)) },

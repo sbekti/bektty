@@ -71,6 +71,17 @@ internal fun SectionTitle(text: String) {
     )
 }
 
+/** A paragraph that explains the settings around it. */
+@Composable
+internal fun HelpText(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp)
+    )
+}
+
 /** A setting that is on or off. The whole row toggles it. */
 @Composable
 internal fun SwitchRow(title: String, summary: String?, checked: Boolean, onChange: (Boolean) -> Unit) {

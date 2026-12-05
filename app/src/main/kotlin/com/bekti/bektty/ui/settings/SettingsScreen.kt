@@ -27,6 +27,7 @@ enum class SettingsCategory(val title: Int, val summary: Int, val icon: Int) {
     Terminal(R.string.terminal, R.string.terminal_summary, R.drawable.ic_terminal),
     Keyboard(R.string.keyboard, R.string.keyboard_summary, R.drawable.ic_keyboard),
     Connection(R.string.connection, R.string.connection_summary, R.drawable.ic_lan),
+    Tailscale(R.string.tailscale, R.string.tailscale_summary, R.drawable.ic_tailscale),
     Keys(R.string.ssh_keys, R.string.ssh_keys_summary, R.drawable.ic_key),
     About(R.string.about, R.string.about_summary, R.drawable.ic_info)
 }

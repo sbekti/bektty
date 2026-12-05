@@ -38,6 +38,7 @@ import com.bekti.bektty.ui.settings.SettingsAccess
 import com.bekti.bektty.ui.settings.SettingsCategory
 import com.bekti.bektty.ui.settings.SettingsPlaceholder
 import com.bekti.bektty.ui.settings.SettingsScreen
+import com.bekti.bektty.ui.settings.TailscaleScreen
 import com.bekti.bektty.ui.settings.TerminalSettingsScreen
 import com.bekti.bektty.ui.terminal.TerminalScreen
 import kotlinx.coroutines.flow.map
@@ -177,6 +178,8 @@ fun BekttyApp(hostToOpen: String?, onHostOpened: () -> Unit) {
                         onForget = { scope.launch { vault.forgetWorkspaces() } },
                         onBack = onBack
                     )
+
+                    SettingsCategory.Tailscale -> TailscaleScreen(access, onBack)
 
                     SettingsCategory.Keys -> KeysScreen(viewModel { KeysViewModel(vault) }, onBack)
 

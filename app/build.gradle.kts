@@ -21,8 +21,8 @@ android {
         applicationId = "com.bekti.bektty"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 24
-        versionName = "0.22.0"
+        versionCode = 25
+        versionName = "0.23.0"
         ndk.abiFilters += providers.gradleProperty("abi").orElse("arm64-v8a").get()
     }
 
@@ -51,7 +51,7 @@ android {
     }
 
     buildFeatures { compose = true }
-    // The Eternal Terminal client library, built by native/build-et.
+    // The Eternal Terminal and Tailscale libraries, built by native/build-et and native/build-tailscale.
     sourceSets.getByName("main").jniLibs.directories += "../build/native-libs"
 
     compileOptions {

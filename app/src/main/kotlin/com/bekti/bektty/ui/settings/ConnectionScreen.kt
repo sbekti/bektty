@@ -3,7 +3,6 @@ package com.bekti.bektty.ui.settings
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -39,12 +38,7 @@ fun ConnectionScreen(access: SettingsAccess, saved: Int, onForget: () -> Unit, o
         ) { on -> access.update { it.copy(reconnectOnLaunch = on) } }
 
         SectionTitle(stringResource(R.string.eternal_terminal))
-        Text(
-            stringResource(R.string.eternal_timeout_summary),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
+        HelpText(stringResource(R.string.eternal_timeout_summary))
         val choices = Settings.ETERNAL_TIMEOUT_CHOICES
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
             choices.forEachIndexed { index, hours ->

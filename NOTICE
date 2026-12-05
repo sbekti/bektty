@@ -11,6 +11,20 @@ This product includes software from these projects:
 - libsodium 1.0.22 (https://libsodium.org), ISC License.
 - Protocol Buffers 36.2 (https://protobuf.dev), BSD 3-Clause License.
 - Abseil 20250512.1 (https://abseil.io), Apache License 2.0.
+- Tailscale 1.106.4 (https://github.com/tailscale/tailscale), BSD 3-Clause
+  License, with the Go modules it uses:
+  - BSD 3-Clause License: golang.org/x/crypto, net, oauth2, sync, sys, term,
+    text, time, and exp, filippo.io/edwards25519,
+    github.com/go-json-experiment/json, github.com/hdevalence/ed25519consensus,
+    github.com/huin/goupnp, github.com/klauspost/compress,
+    github.com/tailscale/peercred, and go4.org/netipx.
+  - MIT License: github.com/tailscale/wireguard-go,
+    github.com/fxamacker/cbor, github.com/gaissmai/bart,
+    github.com/mdlayher/socket, and github.com/x448/float16.
+  - Apache License 2.0: gvisor.dev/gvisor, github.com/golang/groupcache,
+    github.com/google/btree, github.com/pires/go-proxyproto, and go4.org/mem.
+  Exact versions are in native/tailscale/go.mod. The Go standard library is
+  under the BSD 3-Clause License.
 - ConnectBot sshlib (https://github.com/connectbot/sshlib), Apache License 2.0.
 - Material Symbols (https://fonts.google.com/icons), Apache License 2.0.
 - JetBrains Mono NL Nerd Font Mono, Nerd Fonts 3.5.1
@@ -25,4 +39,10 @@ This product includes software from these projects:
   (https://github.com/mbadolato/iTerm2-Color-Schemes).
 
 The APK links Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, and
-Abseil statically into libterminal-et.so.
+Abseil statically into libterminal-et.so, and Tailscale and its Go modules into
+libbektty-tailscale.so.
+
+Tailscale is a registered trademark of Tailscale Inc. BekTTY shows the
+Tailscale logo only to identify its Tailscale setting. WireGuard is a
+registered trademark of Jason A. Donenfeld. BekTTY is not affiliated with or
+endorsed by either.

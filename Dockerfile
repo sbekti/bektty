@@ -27,5 +27,13 @@ RUN chmod a+w /etc/passwd && \
         'id -un >/dev/null 2>&1 || echo "builder:x:$(id -u):$(id -g):builder:${HOME:-/tmp}:/bin/sh" >> /etc/passwd' \
         'exec "$@"' > /usr/local/bin/entrypoint && \
     chmod 755 /usr/local/bin/entrypoint
+
+# Go, for the Tailscale library (native/build-tailscale).
+ENV PATH="/usr/local/go/bin:${PATH}"
+RUN curl --retry 3 -fsSLo /tmp/go.tar.gz https://go.dev/dl/go1.27.4.linux-amd64.tar.gz && \
+    echo '7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  /tmp/go.tar.gz' | sha256sum -c - && \
+    tar xzf /tmp/go.tar.gz -C /usr/local && \
+    rm /tmp/go.tar.gz
+
 ENTRYPOINT ["/usr/local/bin/entrypoint"]
 WORKDIR /project

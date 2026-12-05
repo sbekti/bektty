@@ -94,12 +94,14 @@
     <string name="settings_placeholder">Choose a category</string>
     <string name="version">Version</string>
     <string name="licenses">Open-source licenses</string>
+    <string name="trademarks">Trademarks</string>
+    <string name="trademarks_body">Tailscale is a registered trademark of Tailscale Inc. BekTTY shows the Tailscale logo only to identify its Tailscale setting. WireGuard is a registered trademark of Jason A. Donenfeld. BekTTY is not affiliated with or endorsed by either.</string>
     <string name="diagnostics">Diagnostics</string>
     <string name="share_log">Share log</string>
     <string name="share_log_summary">Connection and tmux events. No keystrokes or terminal output.</string>
     <string name="clear_log">Clear log</string>
     <string name="log_size">%1$s on this device</string>
-    <string name="licenses_body">BekTTY is licensed under the Apache License 2.0. It includes the Termux terminal emulator, Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, Abseil, ConnectBot sshlib, Material Symbols, JetBrains Mono Nerd Font and Noto Sans Symbols 2 (SIL Open Font License), and the Catppuccin, Dracula, GitHub, Gruvbox, Kanagawa, Nord, One Dark, Rosé Pine, Solarized, and Tokyo Night color schemes.</string>
+    <string name="licenses_body">BekTTY is licensed under the Apache License 2.0. It includes the Termux terminal emulator, Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, Abseil, Tailscale with wireguard-go, gVisor, and the Go libraries they use (BSD, MIT, and Apache licenses), ConnectBot sshlib, Material Symbols, JetBrains Mono Nerd Font and Noto Sans Symbols 2 (SIL Open Font License), and the Catppuccin, Dracula, GitHub, Gruvbox, Kanagawa, Nord, One Dark, Rosé Pine, Solarized, and Tokyo Night color schemes.</string>
 
     <!-- Terminal -->
     <string name="new_tab">New tab</string>
@@ -203,6 +205,41 @@
     <string name="delete_custom_key_body">It\'s also removed from the extra keys.</string>
     <string name="tmux_prefix">Prefix key</string>
     <string name="tmux_prefix_help">The key tmux waits for before a command, such as C-b or C-a.</string>
+
+    <string name="tailscale">Tailscale</string>
+    <string name="tailscale_summary">Built-in tailnet access, account, and hostname</string>
+    <string name="use_tailscale">Use built-in Tailscale</string>
+    <string name="use_tailscale_summary">Reach hosts on your tailnet without the Tailscale app\'s VPN. BekTTY joins your tailnet as a device of its own.</string>
+    <string name="tailscale_account">Account</string>
+    <string name="tailscale_signed_in">Signed in</string>
+    <string name="tailscale_signed_out">Not signed in</string>
+    <string name="tailscale_signed_out_summary">Sign in to reach hosts on your tailnet.</string>
+    <string name="tailscale_sign_in">Sign in</string>
+    <string name="tailscale_sign_in_failed">Couldn\'t open the sign-in page. Check your connection and try again.</string>
+    <string name="tailscale_needs_approval">Waiting for approval</string>
+    <string name="tailscale_needs_approval_summary">An admin of your tailnet needs to approve this device.</string>
+    <string name="tailscale_connecting">Connecting to Tailscale</string>
+    <string name="tailscale_sign_out">Sign out</string>
+    <string name="tailscale_sign_out_title">Sign out of Tailscale?</string>
+    <string name="tailscale_sign_out_body">BekTTY leaves your tailnet. Hosts you reach through it disconnect until you sign in again.</string>
+    <string name="tailscale_this_device">This device</string>
+    <string name="tailscale_hostname">Hostname</string>
+    <string name="tailscale_hostname_help">Your tailnet knows BekTTY on this device by this name. Leave it empty to use %1$s.</string>
+    <string name="tailscale_hostname_invalid">Use lowercase letters, digits, and hyphens.</string>
+    <string name="tailscale_address">Tailscale address</string>
+    <string name="tailscale_copy_address">Copy address</string>
+    <string name="tailscale_tailnet">Tailnet</string>
+    <string name="tailscale_nearest_relay">Nearest relay</string>
+    <string name="tailscale_devices">Devices</string>
+    <plurals name="tailscale_devices_visible">
+        <item quantity="one">%1$d visible</item>
+        <item quantity="other">%1$d visible</item>
+    </plurals>
+    <string name="tailscale_connections">Active connections</string>
+    <string name="tailscale_connections_help">How BekTTY reaches each device it\'s talking to. Direct is fastest. Peer relay goes through another of your devices. Relay goes through a Tailscale server.</string>
+    <string name="tailscale_direct">Direct</string>
+    <string name="tailscale_peer_relay">Peer relay</string>
+    <string name="tailscale_relay">Relay</string>
 
     <string name="connection">Connection</string>
     <string name="connection_summary">Reconnecting and saved sessions</string>
