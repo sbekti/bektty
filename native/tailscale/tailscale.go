@@ -25,11 +25,11 @@ import (
 	"time"
 	"unsafe"
 
-	// Lists network interfaces and resolves names where Android denies apps netlink (golang/go#40569).
-	_ "tailscale.com/feature/androidbin"
-	routing "github.com/sbekti/bektty/native/tailscale/route"
+	"github.com/sbekti/bektty/native/tailscale/routing"
 	"golang.org/x/net/dns/dnsmessage"
 	"tailscale.com/client/local"
+	// Lists network interfaces and resolves names where Android denies apps netlink (golang/go#40569).
+	_ "tailscale.com/feature/androidbin"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
@@ -214,7 +214,7 @@ func logout() error {
 }
 
 // route returns the IP to dial for address, a name or an IP, when the tailnet reaches it, or "" when
-// it doesn't. local holds the routes of the device's own network (see route.Table).
+// it doesn't. local holds the routes of the device's own network (see routing.Table).
 func route(address, local string) string {
 	client, err := localClient()
 	if err != nil {
@@ -255,7 +255,6 @@ func resolve(ctx context.Context, client *local.Client, address string, tailnetD
 	}
 	if tailnetDNS {
 		if ips := lookup(ctx, client, address); len(ips) > 0 {
-			logf("bektty: the tailnet's DNS answered for %s", address)
 			return ips
 		}
 	}

@@ -118,30 +118,32 @@ object Tailnet {
 
     /**
      * A loopback port that reaches [address]:[port] over the tailnet, or null when Tailscale is off or
-     * the tailnet doesn't route [address]. A route of the device's own network that is as specific
-     * wins over a subnet route, so a host on the same Wi-Fi stays on the Wi-Fi. While the node is
-     * still connecting, as just after the app starts, this waits for it. Close the port with
-     * [closeForward].
+     * the tailnet doesn't reach [address] (see native/tailscale/routing). While the node is still
+     * connecting, as just after the app starts, this waits for it. Close the port with [closeForward].
      */
     internal suspend fun forward(address: String, port: Int): Int? = withContext(Dispatchers.IO) {
         ready.await()
         if (!started) return@withContext null
-        var state = TailnetStatus.parse(nativeStatus()).state
+        var state = state()
         withTimeoutOrNull(CONNECT_WAIT_MS) {
-            while (state in CONNECTING) {
+            while (state in TailnetStatus.CONNECTING) {
                 delay(POLL_MS / 4)
-                state = TailnetStatus.parse(nativeStatus()).state
+                state = state()
             }
         }
-        val running = state == TailnetStatus.RUNNING
-        if (!running) {
-            // Without this, a tailnet address would time out on the normal network with no hint why.
-            if (state in SIGNED_OUT && looksLikeTailnet(address)) throw ConnectFailure(Reason.TailscaleSignIn)
-            return@withContext null
+        when {
+            state == TailnetStatus.RUNNING -> Unit
+
+            // Otherwise a tailnet address would time out on the normal network, with no hint why.
+            state in TailnetStatus.WAITING && looksLikeTailnet(address) -> throw ConnectFailure(Reason.TailscaleSignIn)
+
+            else -> return@withContext null
         }
         val ip = nativeRoute(address, localRoutes()) ?: return@withContext null
         nativeForward(ip, port).takeIf { it > 0 }?.also { forwards += it }
     }
+
+    private fun state() = TailnetStatus.parse(nativeStatus()).state
 
     /** True while [port], from [forward], still reaches the tailnet. */
     internal fun isOpen(port: Int): Boolean = port in forwards
@@ -170,12 +172,6 @@ object Tailnet {
 
     private const val POLL_MS = 2_000L
     private const val CONNECT_WAIT_MS = 10_000L
-
-    // Tailscale's backend states before it is running or knows that it needs a login.
-    private val CONNECTING = setOf("NoState", "Starting")
-
-    // Tailscale's backend states that wait for the user or an admin.
-    private val SIGNED_OUT = setOf("NeedsLogin", "NeedsMachineAuth")
 }
 
 /**
@@ -222,7 +218,17 @@ data class TailnetStatus(
     data class Connection(val name: String, val path: String)
 
     companion object {
+        // Tailscale's backend states that BekTTY acts on.
         const val RUNNING = "Running"
+        const val NEEDS_LOGIN = "NeedsLogin"
+        const val NEEDS_APPROVAL = "NeedsMachineAuth"
+
+        /** Before the node runs or knows it needs a login. */
+        val CONNECTING = setOf("NoState", "Starting")
+
+        /** Waiting for the user to sign in, or for an admin to approve the device. */
+        val WAITING = setOf(NEEDS_LOGIN, NEEDS_APPROVAL)
+
         private val json = Json { ignoreUnknownKeys = true }
 
         fun parse(text: String): TailnetStatus = json.decodeFromString(text)

@@ -47,8 +47,22 @@ internal class Connector(
     private val tailnetPorts = mutableMapOf<Int, Int>()
     private val log = Logger("connect")
 
-    /** Connects and signs in. sshlib does socket work on the calling thread, so this moves to the IO pool. */
-    suspend fun connect(): SshClient = withContext(Dispatchers.IO) { connectNow() }
+    /**
+     * Connects and signs in. sshlib does socket work on the calling thread, so this moves to the IO pool.
+     * A server key seen for the first time ends the connection, so the timeouts don't run while the user
+     * decides. Once trusted, it connects again.
+     */
+    suspend fun connect(): SshClient = withContext(Dispatchers.IO) {
+        try {
+            connectNow()
+        } catch (untrusted: UntrustedKey) {
+            val key = untrusted.key
+            prompts.ask(Prompt.TrustHost(host.displayName, key.endpoint, key.algorithm, key.fingerprint))
+                ?: throw ConnectFailure(Reason.Canceled)
+            vault.trustHost(key)
+            connectNow()
+        }
+    }
 
     /** Disconnects [client], and its connection to the jump host. */
     suspend fun disconnect(client: SshClient?) {
@@ -120,6 +134,7 @@ internal class Connector(
         val via = jumpHost?.let { jumpConnector(it).connect() }
         val tailnetPort = if (via == null) tailnetPort(host.port) else null
         var changedKey: String? = null
+        var newKey: KnownHost? = null
         val verifier = object : HostKeyVerifier {
             override suspend fun verify(key: PublicKey): Boolean {
                 val fingerprint = KeyFingerprint.sha256(key.encoded)
@@ -133,11 +148,8 @@ internal class Connector(
                     }
 
                     else -> {
-                        val endpoint = KnownHost(host.address, host.port, key.type, fingerprint)
-                        prompts.ask(Prompt.TrustHost(host.displayName, endpoint.endpoint, key.type, fingerprint))
-                            ?: return false
-                        vault.trustHost(endpoint)
-                        true
+                        newKey = KnownHost(host.address, host.port, key.type, fingerprint)
+                        false
                     }
                 }
             }
@@ -167,10 +179,8 @@ internal class Connector(
             when (val result = connected) {
                 ConnectResult.Success -> Unit
 
-                is ConnectResult.HostKeyRejected -> throw ConnectFailure(
-                    if (changedKey != null) Reason.HostKeyChanged else Reason.Canceled,
-                    changedKey
-                )
+                is ConnectResult.HostKeyRejected -> throw newKey?.let(::UntrustedKey)
+                    ?: ConnectFailure(Reason.HostKeyChanged, changedKey)
 
                 is ConnectResult.TransportError -> throw ConnectFailure.from(result.cause)
 
@@ -185,7 +195,7 @@ internal class Connector(
         } catch (failure: Throwable) {
             closeClient(client)
             jump?.disconnect(via)
-            if (failure is CancellationException) throw failure
+            if (failure is CancellationException || failure is UntrustedKey) throw failure
             throw ConnectFailure.from(failure)
         }
     }
@@ -284,6 +294,9 @@ internal class Connector(
         const val LOOPBACK = "127.0.0.1"
     }
 }
+
+/** The server's key isn't known yet. [Connector.connect] asks the user whether to trust it. */
+private class UntrustedKey(val key: KnownHost) : Exception()
 
 /** Shows prompts to the user. */
 internal interface Asker {

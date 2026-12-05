@@ -29,7 +29,7 @@ class TailnetStatusTest {
         val status = TailnetStatus.parse(
             """{"state":"NeedsLogin","peers":0}"""
         )
-        assertEquals("NeedsLogin", status.state)
+        assertEquals(TailnetStatus.NEEDS_LOGIN, status.state)
         assertEquals(emptyList<TailnetStatus.Connection>(), status.connections)
     }
 }

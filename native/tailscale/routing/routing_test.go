@@ -1,4 +1,4 @@
-package route
+package routing
 
 import (
 	"net/netip"
@@ -22,15 +22,15 @@ func TestByIP(t *testing.T) {
 		ip   string
 		want bool
 	}{
-		{"100.64.0.1", true},                   // a peer's Tailscale address
-		{"fd7a:115c:a1e0::1", true},            // and its IPv6 one
-		{"::ffff:100.64.0.1", true},            // written as IPv4-mapped IPv6
-		{"100.64.0.9", false},                  // no peer has it
-		{"10.9.9.9", true},                     // in a subnet route
-		{"10.1.2.3", false},                    // on the device's own /24, inside the /8
-		{"192.168.50.200", true},               // in the /24 route, outside the local /25
-		{"192.168.50.10", false},               // the local /25 is narrower than the /24 route
-		{"8.8.8.8", false},                     // nothing routes it
+		{"100.64.0.1", true},        // a peer's Tailscale address
+		{"fd7a:115c:a1e0::1", true}, // and its IPv6 one
+		{"::ffff:100.64.0.1", true}, // written as IPv4-mapped IPv6
+		{"100.64.0.9", false},       // no peer has it
+		{"10.9.9.9", true},          // in a subnet route
+		{"10.1.2.3", false},         // on the device's own /24, inside the /8
+		{"192.168.50.200", true},    // in the /24 route, outside the local /25
+		{"192.168.50.10", false},    // the local /25 is narrower than the /24 route
+		{"8.8.8.8", false},          // nothing routes it
 	} {
 		if got := table.ByIP(netip.MustParseAddr(test.ip)); got != test.want {
 			t.Errorf("ByIP(%s) = %v, want %v", test.ip, got, test.want)

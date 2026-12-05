@@ -60,7 +60,7 @@ fun TailscaleScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
                 TooltipIconButton(R.drawable.ic_edit, stringResource(R.string.edit), { editingHostname = true })
             }
         ) { Text(stringResource(R.string.tailscale_hostname)) }
-        if (running && status.address != null) AddressRow(status.address!!)
+        status.address?.takeIf { running }?.let { AddressRow(it) }
 
         SectionTitle(stringResource(R.string.tailscale_routing))
         SwitchRow(
@@ -108,11 +108,11 @@ private fun AccountRow(status: TailnetStatus) {
     val (title, summary) = when (status.state) {
         TailnetStatus.RUNNING -> stringResource(R.string.tailscale_signed_in) to status.user
 
-        "NeedsLogin" -> stringResource(R.string.tailscale_signed_out) to stringResource(
+        TailnetStatus.NEEDS_LOGIN -> stringResource(R.string.tailscale_signed_out) to stringResource(
             if (signInFailed) R.string.tailscale_sign_in_failed else R.string.tailscale_signed_out_summary
         )
 
-        "NeedsMachineAuth" -> stringResource(R.string.tailscale_needs_approval) to
+        TailnetStatus.NEEDS_APPROVAL -> stringResource(R.string.tailscale_needs_approval) to
             stringResource(R.string.tailscale_needs_approval_summary)
 
         else -> stringResource(R.string.tailscale_connecting) to null
@@ -130,14 +130,14 @@ private fun AccountRow(status: TailnetStatus) {
                     Text(stringResource(R.string.tailscale_sign_out))
                 }
 
-                "NeedsLogin" -> FilledTonalButton(onClick = {
+                TailnetStatus.NEEDS_LOGIN -> FilledTonalButton(onClick = {
                     scope.launch {
                         val url = Tailnet.login()
                         signInFailed = url == null || !context.openLink(url)
                     }
                 }) { Text(stringResource(R.string.tailscale_sign_in)) }
 
-                "NeedsMachineAuth" -> Unit
+                TailnetStatus.NEEDS_APPROVAL -> Unit
 
                 else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
             }

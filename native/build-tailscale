@@ -22,7 +22,7 @@ export CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/$target$api-clang"
 mkdir -p "$out"
 cd "$root/native/tailscale"
 # The routing rule has no cgo, so its tests run here, on the build machine.
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test ./route
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test ./routing
 # 16 KB pages, as Android 15 and later expect. ts_omit_logtail leaves out Tailscale's log upload,
 # as BekTTY sends no telemetry.
 go build -buildmode=c-shared -trimpath -tags ts_omit_logtail \

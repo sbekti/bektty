@@ -1,6 +1,6 @@
-// Package route decides which IPs BekTTY reaches through the tailnet. Names are resolved before,
+// Package routing decides which IPs BekTTY reaches through the tailnet. Names are resolved before,
 // by the caller. It has no cgo, so its tests run on the build machine.
-package route
+package routing
 
 import (
 	"net/netip"
