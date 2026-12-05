@@ -29,9 +29,21 @@ class TmuxProtocolTest {
             { events += "tmux:${it.decodeToString()}" },
             { events += "left" }
         )
-        "a\u001bP1000p%begin 1 2 0\r\n%end 1 2 0\n\u001b\\b".encodeToByteArray()
+        "a\u001bP1000p%begin 1 2 0\r\n%end 1 2 0\n%exit\r\n\u001b\\b".encodeToByteArray()
             .forEach { framing.receive(byteArrayOf(it)) }
-        assertEquals(listOf("shell:a", "entered", "tmux:%begin 1 2 0", "tmux:%end 1 2 0", "left", "shell:b"), events)
+        assertEquals(
+            listOf("shell:a", "entered", "tmux:%begin 1 2 0", "tmux:%end 1 2 0", "tmux:%exit", "left", "shell:b"),
+            events
+        )
+    }
+
+    @Test fun staysInControlModeThroughRepliesWithHyperlinks() {
+        val events = mutableListOf<String>()
+        val framing = ControlFraming({ events += "shell" }, {}, { events += it.decodeToString() }, { events += "left" })
+        // capture-pane -e as tmux 3.5a sends it: OSC 8 hyperlinks end in ESC \, raw inside the reply.
+        val link = "\u001b]8;;https://example.com\u001b\\link\u001b]8;;\u001b\\"
+        framing.receive("\u001bP1000p%begin 1 2 1\r\n$link\r\n%end 1 2 1\r\n%output %1 x\r\n".encodeToByteArray())
+        assertEquals(listOf("%begin 1 2 1", link, "%end 1 2 1", "%output %1 x"), events)
     }
 
     @Test fun preservesOtherTerminalEscapeSequences() {

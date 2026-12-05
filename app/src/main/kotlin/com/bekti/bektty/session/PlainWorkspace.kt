@@ -105,7 +105,8 @@ internal class PlainWorkspace(
                 columns,
                 rows,
                 eternalTimeoutMinutes,
-                resume
+                resume,
+                log
             ).also {
                 eternal[pane.id] = it.session
                 save()

@@ -16,18 +16,27 @@ internal class ControlFraming(
 ) {
     private val open = "\u001bP1000p".toByteArray()
     private val close = byteArrayOf(27, 92)
+    private val exit = "%exit".toByteArray()
     private val buffer = ByteArrayOutputStream()
     private var matched = 0
-    private var active = inControlMode
+
+    // True right after tmux's %exit line, the one place where ESC \ ends control mode. Anywhere else,
+    // as in the hyperlinks of a pane that capture-pane -e returns, it is part of a line.
+    private var exited = false
+
+    /** True between the start of control mode and its end. */
+    var active = inControlMode
+        private set
 
     fun receive(bytes: ByteArray) {
         for (byte in bytes) {
             val marker = if (active) close else open
-            if (byte == marker[matched]) {
+            if (watching() && byte == marker[matched]) {
                 matched++
                 if (matched == marker.size) {
                     if (active) {
                         buffer.reset()
+                        exited = false
                         leave()
                     } else {
                         flushShell()
@@ -43,12 +52,14 @@ internal class ControlFraming(
                 buffer.write(marker, 0, matched)
                 matched = 0
             }
-            if (byte == marker[0]) {
+            if (watching() && byte == marker[0]) {
                 matched = 1
             } else if (active && byte == 10.toByte()) {
                 val value = buffer.toByteArray()
                 buffer.reset()
-                line(if (value.lastOrNull() == 13.toByte()) value.copyOf(value.size - 1) else value)
+                val text = if (value.lastOrNull() == 13.toByte()) value.copyOf(value.size - 1) else value
+                exited = isExit(text)
+                line(text)
             } else {
                 check(buffer.size() < MAX_LINE_BYTES) { "A tmux response exceeded the supported length." }
                 buffer.write(byte.toInt())
@@ -56,6 +67,12 @@ internal class ControlFraming(
         }
         if (!active) flushShell()
     }
+
+    private fun watching() = !active || (exited && buffer.size() == 0)
+
+    /** True for `%exit`, with or without a reason after it. */
+    private fun isExit(line: ByteArray) = line.size >= exit.size && exit.indices.all { line[it] == exit[it] } &&
+        (line.size == exit.size || line[exit.size] == SPACE)
 
     private fun flushShell() {
         if (buffer.size() == 0) return
@@ -65,6 +82,7 @@ internal class ControlFraming(
 
     private companion object {
         const val MAX_LINE_BYTES = 2 * 1024 * 1024
+        const val SPACE: Byte = 32
     }
 }
 

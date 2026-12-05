@@ -4,6 +4,7 @@ import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.SavedWorkspace
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
+import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.leaves
@@ -42,6 +43,9 @@ internal class TmuxWorkspace(
     private var link: Link? = null
     private var reader: Job? = null
     private var tmux: TmuxClient? = null
+    private var framing: ControlFraming? = null
+    private var watchdog: Job? = null
+    private val tmuxLog = Logger("${host.displayName} tmux")
 
     // The session to attach to, once known: the host's, the one chosen, or the name tmux gave a new one.
     private var session: String? = saved?.tmuxSession ?: host.tmuxSession.ifBlank { null }
@@ -64,18 +68,25 @@ internal class TmuxWorkspace(
                 columns,
                 rows,
                 eternalTimeoutMinutes,
-                resume
+                resume,
+                log
             )
                 .also { eternal = it.session }
         } else {
             SshStream.open(sshClient(), columns, rows, command)
         }
         val link = Link(stream, scope)
-        val tmux =
-            TmuxClient(scope, link::send, ::show, { limitedTo = it }) { attachedTo ->
+        val tmux = TmuxClient(
+            scope,
+            link::send,
+            ::show,
+            onLimited = { limitedTo = it },
+            onSession = { attachedTo ->
                 session = attachedTo
                 save()
-            }
+            },
+            log = tmuxLog
+        )
         tmux.resize(columns, rows)
         // A resumed Eternal Terminal session still runs the tmux client this one replaces.
         val resumed = (stream as? EternalStream)?.resumed == true
@@ -85,13 +96,23 @@ internal class TmuxWorkspace(
         var attached = resumed
         val framing = ControlFraming(
             shell = { if (!attached && shell.length < MAX_SHELL_CHARS) shell.append(it.decodeToString()) },
-            enter = { attached = true },
+            enter = {
+                attached = true
+                tmuxLog.info("control mode started, ${shell.length} characters from the shell before it")
+            },
             line = tmux::accept,
-            leave = {},
+            leave = { tmuxLog.info("control mode ended") },
             inControlMode = resumed
         )
         this.link = link
         this.tmux = tmux
+        this.framing = framing
+        watchdog = scope.launch {
+            while (true) {
+                delay(STALL_CHECK_MS)
+                tmux.checkStall()?.let { tmuxLog.warn("looks stuck: ${controlMode()}, $it") }
+            }
+        }
         reader = scope.launch {
             try {
                 while (true) framing.receive(link.read() ?: break)
@@ -107,6 +128,11 @@ internal class TmuxWorkspace(
             }
         }
     }
+
+    override fun diagnose(): String =
+        super.diagnose() + ", session=$session, ${controlMode()}" + (tmux?.let { ", ${it.snapshot()}" } ?: "")
+
+    private fun controlMode() = "control mode ${if (framing?.active == true) "on" else "off"}"
 
     override fun takeOver() {
         tmux?.takeOver()
@@ -241,7 +267,10 @@ internal class TmuxWorkspace(
     override suspend fun close() = withContext(NonCancellable) {
         reader?.cancel()
         reader = null
+        watchdog?.cancel()
+        watchdog = null
         tmux = null
+        framing = null
         link?.close()
         link = null
         closeSshClient()
@@ -250,6 +279,7 @@ internal class TmuxWorkspace(
     private companion object {
         const val MAX_SHELL_CHARS = 4_096
         const val DETACH_TIMEOUT_MS = 3_000L
+        const val STALL_CHECK_MS = 5_000L
         const val SESSION_FORMAT = "#{session_name}\t#{session_windows}\t#{session_attached}"
     }
 }

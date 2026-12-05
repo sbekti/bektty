@@ -9,6 +9,7 @@ import com.bekti.bektty.data.PortForward
 import com.bekti.bektty.data.SavedWorkspace
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
+import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.terminal.Alert
 import com.bekti.bektty.terminal.CellRect
@@ -130,6 +131,12 @@ abstract class Workspace internal constructor(
 
     internal val connector = Connector(host, vault, this)
 
+    /** Writes this workspace's events to the diagnostics log. */
+    protected val log = Logger(host.displayName)
+
+    /** The connection's state, for the diagnostics log. Holds no terminal content. */
+    open fun diagnose(): String = "status=$status, tabs=${tabs.size}"
+
     /** Ports and image uploads, over a connection of their own. */
     val tools = RemoteTools(connector, scope)
 
@@ -231,6 +238,7 @@ abstract class Workspace internal constructor(
 
     /** Called when a stream reports [failure]. Reconnects unless retrying can't help. */
     protected fun dropped(failure: ConnectFailure) {
+        log.warn("dropped: ${failure.reason} ${failure.detail.orEmpty()}", failure.cause)
         if (ended || connecting?.isActive == true) return
         if (failure.reason in FINAL) {
             status = Status.Failed(failure)
@@ -251,15 +259,22 @@ abstract class Workspace internal constructor(
                     withTimeoutOrNull(BACKOFF_SECONDS[attempt] * MILLIS) { network.first() }
                 }
                 try {
+                    log.info(
+                        "connecting, attempt ${attempt + 1} of $attempts: " +
+                            (if (host.eternalTerminal) "Eternal Terminal" else "SSH") +
+                            (if (host.tmux) ", tmux" else "")
+                    )
                     open()
                     started = true
                     status = Status.Connected
+                    log.info("connected")
                     launch { if (first) forwardSavedPorts() else tools.restoreForwards() }
                     return@launch
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (error: Exception) {
                     failure = ConnectFailure.from(error)
+                    log.warn("connect failed: ${failure.reason} ${failure.detail.orEmpty()}", failure.cause)
                     if (failure.reason == Reason.Canceled && first) {
                         end()
                         return@launch
@@ -278,6 +293,7 @@ abstract class Workspace internal constructor(
     protected fun end(stopRemote: Boolean = false) {
         if (ended) return
         ended = true
+        log.info(if (stopRemote) "ended, stopping remote programs" else "ended")
         prompt?.reply(null)
         scope.launch {
             withContext(NonCancellable) {

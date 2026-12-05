@@ -5,8 +5,12 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
-/** Why a connection failed, in terms the UI can explain. [detail] carries server or library text. */
-class ConnectFailure(val reason: Reason, val detail: String? = null) : Exception(detail ?: reason.name) {
+/**
+ * Why a connection failed, in terms the UI can explain. [detail] carries server or library text, and
+ * [cause] the error it came from, for the diagnostics log.
+ */
+class ConnectFailure(val reason: Reason, val detail: String? = null, cause: Throwable? = null) :
+    Exception(detail ?: reason.name, cause) {
     enum class Reason {
         HostNotFound,
         Refused,
@@ -30,10 +34,10 @@ class ConnectFailure(val reason: Reason, val detail: String? = null) : Exception
         /** Maps a network or library error to a failure. */
         fun from(error: Throwable): ConnectFailure = when (error) {
             is ConnectFailure -> error
-            is UnknownHostException -> ConnectFailure(Reason.HostNotFound)
-            is ConnectException -> ConnectFailure(Reason.Refused)
-            is SocketTimeoutException, is NoRouteToHostException -> ConnectFailure(Reason.Unreachable)
-            else -> ConnectFailure(Reason.Other, error.message ?: error.javaClass.simpleName)
+            is UnknownHostException -> ConnectFailure(Reason.HostNotFound, cause = error)
+            is ConnectException -> ConnectFailure(Reason.Refused, cause = error)
+            is SocketTimeoutException, is NoRouteToHostException -> ConnectFailure(Reason.Unreachable, cause = error)
+            else -> ConnectFailure(Reason.Other, error.message ?: error.javaClass.simpleName, error)
         }
     }
 }

@@ -142,6 +142,17 @@ that host. To have agents send them:
 In BekTTY's tmux mode these reach the app directly. In a tmux session you start
 yourself, also set `set -g allow-passthrough on`.
 
+## Diagnostics
+
+BekTTY keeps a local log of connection and tmux events. These include connects,
+drops, reconnects, tmux commands and notifications, pane loads, and a snapshot
+of the tmux client's state when it stops getting answers. The log never holds
+keystrokes, pasted text, terminal output, passwords, or keys. It does hold host
+names and tmux window names. It stays on the device, under 2 MB.
+
+To send it, open Settings > About > Share log. Over adb, it is in
+`/sdcard/Android/data/com.bekti.bektty/files/logs/`.
+
 ## Build
 
 You need an x86-64 Linux machine with Docker. The image in `Dockerfile` pins

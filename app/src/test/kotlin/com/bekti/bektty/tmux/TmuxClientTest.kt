@@ -22,8 +22,10 @@ class TmuxClientTest {
         write = { sent += it.decodeToString().trim() },
         onWindows = { windows = it },
         onLimited = { limitedTo = it },
-        onSession = { sessionName = it }
+        onSession = { sessionName = it },
+        clock = { now }
     )
+    private var now = 0L
     private var number = 0
 
     private fun line(text: String) = client.accept(text.toByteArray())
@@ -353,5 +355,44 @@ class TmuxClientTest {
         attach()
         client.sendKeys("%3", "a\r".toByteArray())
         assertEquals("send-keys -H -t %3 61 0d", sent.last())
+    }
+
+    @Test fun logsCommandsWithoutTypedKeysOrPastedText() {
+        assertEquals("send-keys -t %3 <2 bytes>", describeCommand("send-keys -H -t %3 61 0d"))
+        assertEquals("set-buffer <8 chars>", describeCommand("set-buffer -a -b bektty-paste -- \"secret\""))
+        assertEquals("list-windows -F x", describeCommand("list-windows -F x"))
+    }
+
+    @Test fun reportsEachStallOnceUntilTmuxAnswersAgain() {
+        oneWindow()
+        assertEquals(null, client.checkStall())
+        client.newWindow()
+        now += 11_000
+        val snapshot = client.checkStall()
+        assertTrue(snapshot.orEmpty(), snapshot.orEmpty().contains("waiting=1 (oldest 11.0 s: new-window)"))
+        assertEquals(null, client.checkStall())
+        reply()
+        assertEquals(null, client.checkStall())
+        client.newWindow()
+        now += 11_000
+        assertTrue(client.checkStall() != null)
+    }
+
+    @Test fun keepsLinesThatLookLikeGuardsInsideAReply() {
+        attach()
+        started()
+        // A pane's history can hold control-mode text, as after a session about tmux itself.
+        reply(
+            "@1 1 %3 ${layout("100x30,0,0,3")} zsh",
+            "%end 1 999 1",
+            "%error 1 998 1",
+            "%begin 1 997 0",
+            "@2 0 %4 ${layout("100x30,0,0,4")} zsh"
+        )
+        assertEquals(listOf("@1", "@2"), windows.map { it.id })
+        answerLoad("three")
+        answerLoad("four")
+        assertEquals("three", row(client.panes.getValue("%3"), 0))
+        assertEquals("four", row(client.panes.getValue("%4"), 0))
     }
 }

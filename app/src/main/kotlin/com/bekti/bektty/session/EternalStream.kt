@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import androidx.annotation.Keep
+import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
@@ -67,7 +68,14 @@ internal class EternalBridge(columns: Int, rows: Int) {
 }
 
 /** An Eternal Terminal session on the server. Its id and key resume it, even after the app restarts. */
-internal data class EternalSession(val id: String, val passkey: String)
+internal data class EternalSession(val id: String, val passkey: String) {
+    /** The start of the id, enough to tell sessions apart in the diagnostics log. */
+    val label: String get() = id.take(LABEL_CHARS) + "…"
+
+    private companion object {
+        const val LABEL_CHARS = 4
+    }
+}
 
 /**
  * A terminal over Eternal Terminal, which survives network changes and sleep.
@@ -126,16 +134,24 @@ internal class EternalStream private constructor(
             columns: Int,
             rows: Int,
             timeoutMinutes: Int,
-            saved: EternalSession? = null
+            saved: EternalSession?,
+            log: Logger
         ): EternalStream {
             if (!library) throw ConnectFailure(Reason.EternalTerminal, "This build has no Eternal Terminal client")
             val (address, etPort) = connector.eternalEndpoint(port)
             saved?.let {
                 start(address, etPort, it, "", columns, rows, timeoutMinutes, resume = true)
-            }?.let { return it }
+            }?.let {
+                log.info("resumed Eternal Terminal session ${it.session.label}")
+                return it
+            }
+            if (saved != null) log.info("Eternal Terminal session ${saved.label} is gone on the server")
             val session = login(connector)
-            return start(address, etPort, session, command.orEmpty(), columns, rows, timeoutMinutes, resume = false)
-                ?: throw ConnectFailure(Reason.EternalTerminal)
+            val stream =
+                start(address, etPort, session, command.orEmpty(), columns, rows, timeoutMinutes, resume = false)
+                    ?: throw ConnectFailure(Reason.EternalTerminal)
+            log.info("started Eternal Terminal session ${session.label}")
+            return stream
         }
 
         /** Ends [session] on the server, so its programs stop. */

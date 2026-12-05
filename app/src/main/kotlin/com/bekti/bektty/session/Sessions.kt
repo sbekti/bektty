@@ -8,6 +8,7 @@ import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.SavedWorkspace
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
+import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.terminal.Alert
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ class Sessions(private val context: Context, private val vault: Vault) {
     private val network = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val alerts = AlertNotifier(context)
+    private val log = Logger("network")
     private var settings = Settings()
     private val savedWorkspaces = vault.data.map { it.savedWorkspaces }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -47,6 +49,7 @@ class Sessions(private val context: Context, private val vault: Vault) {
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    log.info("network available")
                     this@Sessions.network.tryEmit(Unit)
                 }
             }

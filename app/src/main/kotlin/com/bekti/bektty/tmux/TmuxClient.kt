@@ -1,5 +1,6 @@
 package com.bekti.bektty.tmux
 
+import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.shellQuote
 import com.bekti.bektty.terminal.SplitTree
@@ -31,7 +32,10 @@ internal class TmuxClient(
     private val onWindows: (List<TmuxWindow>) -> Unit,
     /** Reports the window's size while another client holds it smaller than this one, and null after. */
     private val onLimited: (size: Pair<Int, Int>?) -> Unit = {},
-    private val onSession: (name: String) -> Unit = {}
+    private val onSession: (name: String) -> Unit = {},
+    private val log: Logger = Logger("tmux"),
+    /** Milliseconds on a clock that only moves forward. */
+    private val clock: () -> Long = { System.nanoTime() / NANOS_PER_MS }
 ) {
     private var limited = false
 
@@ -44,6 +48,7 @@ internal class TmuxClient(
     private val waiting = ArrayDeque<Command>()
     private var reply: MutableList<String>? = null
     private var replyIsOurs = true
+    private var replyGuard: List<String>? = null
     private var refresh: Job? = null
     private var size: Pair<Int, Int>? = null
     private var session: String? = null
@@ -61,24 +66,58 @@ internal class TmuxClient(
 
     // Panes resized since the last refresh, to repaint from tmux's copy of their screen.
     private val resized = mutableSetOf<String>()
-    private val loading = mutableMapOf<String, ByteArrayOutputStream>()
+    private val loading = mutableMapOf<String, Loading>()
 
-    private class Command(val text: String, val begin: () -> Unit = {}, val done: (List<String>?) -> Unit = {})
+    /** A pane load that started at [since], with the output that arrived during it held back. */
+    private class Loading(val since: Long) {
+        val held = ByteArrayOutputStream()
+    }
+
+    // For the diagnostics log: when this client started, when tmux last sent a line, output bytes by
+    // pane, keys sent, and whether the current stall is already logged.
+    private val createdAt = clock()
+    private var lastLineAt = createdAt
+    private val outputBytes = mutableMapOf<String, Long>()
+    private var keyCommands = 0
+    private var lastKeysAt: Long? = null
+    private var stallLogged = false
+
+    private class Command(val text: String, val begin: () -> Unit = {}, val done: (List<String>?) -> Unit = {}) {
+        var sentAt = 0L
+    }
 
     fun accept(line: ByteArray) {
         val text = line.decodeToString()
         val token = text.substringBefore(' ')
         val inReply = reply
+        lastLineAt = clock()
+        // Only the %end or %error that matches the %begin ends a reply. Other lines are its content,
+        // even ones that look like guards or notifications, as in a pane's history about tmux itself.
+        if (inReply != null && !(token in REPLY_ENDS && guardOf(text) == replyGuard)) {
+            check(inReply.size < MAX_REPLY_LINES) { "A tmux reply was too long" }
+            inReply += text
+            return
+        }
+        // Notifications, but not output, which is terminal content and comes too often to log.
+        if (inReply == null && token.startsWith('%') && token !in UNLOGGED) log.info(text.take(MAX_LOGGED_CHARS))
         when {
             token == "%begin" -> {
                 reply = mutableListOf()
+                replyGuard = guardOf(text)
                 // %begin time number flags. Bit 1 marks the answer to a command this client sent. Others,
                 // such as the attach command's or a hook's, answer none of the waiting commands.
                 replyIsOurs = text.split(' ').getOrNull(BEGIN_FLAGS_FIELD)?.toIntOrNull()?.let { it and 1 == 1 } ?: true
                 if (ready && replyIsOurs) waiting.firstOrNull()?.begin?.invoke()
             }
 
-            token == "%end" || token == "%error" -> {
+            // A resumed client can start reading partway through a reply meant for the previous app.
+            token in REPLY_ENDS && inReply == null -> if (ready) {
+                log.warn(
+                    "$token outside a reply: ${text.take(MAX_LOGGED_CHARS)}"
+                )
+            }
+
+            token in REPLY_ENDS -> {
                 val lines = inReply.orEmpty()
                 reply = null
                 if (!ready) {
@@ -86,18 +125,25 @@ internal class TmuxClient(
                     // attached long ago, so its first reply of ours is the one with the marker.
                     val marker = syncMarker
                     if (marker == null || marker in lines) {
+                        log.info(if (marker == null) "attached" else "took over the running client")
                         syncMarker = null
                         ready = true
                         start()
                     }
                 } else if (replyIsOurs) {
-                    waiting.removeFirstOrNull()?.done?.invoke(if (token == "%end") lines else null)
+                    val command = waiting.removeFirstOrNull()
+                    if (command == null) {
+                        log.warn("$token with no command waiting: ${text.take(MAX_LOGGED_CHARS)}")
+                    } else {
+                        val ms = clock() - command.sentAt
+                        if (token == "%error") {
+                            log.warn("error from ${describeCommand(command.text)}: ${lines.firstOrNull().orEmpty()}")
+                        } else if (ms >= SLOW_REPLY_MS) {
+                            log.info("slow reply, $ms ms: ${describeCommand(command.text)}")
+                        }
+                        command.done(if (token == "%end") lines else null)
+                    }
                 }
-            }
-
-            inReply != null -> {
-                check(inReply.size < MAX_REPLY_LINES) { "A tmux reply was too long" }
-                inReply += text
             }
 
             token == "%output" -> output(line, text.substringAfter(' ').substringBefore(' '), skipFields = 2)
@@ -129,6 +175,9 @@ internal class TmuxClient(
         }
     }
 
+    /** A %begin, %end, or %error line's time and command number, which tie a reply's ends together. */
+    private fun guardOf(text: String) = text.split(' ', limit = GUARD_FIELDS + 1).take(GUARD_FIELDS).drop(1)
+
     private fun output(line: ByteArray, id: String, skipFields: Int = 0, start: Int = -1) {
         var offset = start
         if (skipFields > 0) {
@@ -138,7 +187,8 @@ internal class TmuxClient(
         if (offset <= 0) return
         if (id in skipping) return
         val bytes = decodeTmuxOutput(line, offset)
-        val pending = loading[id]
+        outputBytes[id] = (outputBytes[id] ?: 0) + bytes.size
+        val pending = loading[id]?.held
         if (pending != null) {
             check(pending.size() + bytes.size <= MAX_LOADING_BYTES) { "Too much tmux output while loading a pane" }
             pending.write(bytes)
@@ -158,6 +208,7 @@ internal class TmuxClient(
         val marker = "bektty-sync-${System.nanoTime()}"
         syncMarker = marker
         resumed = true
+        log.info("taking over a running client")
         write("display-message -p '$marker'\n".toByteArray())
     }
 
@@ -303,6 +354,7 @@ internal class TmuxClient(
             panes.keys.retainAll(leaves.keys)
             paused.retainAll(leaves.keys)
             loading.keys.retainAll(leaves.keys)
+            outputBytes.keys.retainAll(leaves.keys)
             skipping.retainAll(leaves.keys)
             resized.retainAll(leaves.keys)
             for ((id, leaf) in leaves) {
@@ -349,7 +401,8 @@ internal class TmuxClient(
      */
     private fun load(id: String) {
         if (id in loading) return
-        loading[id] = ByteArrayOutputStream()
+        val started = clock()
+        loading[id] = Loading(started)
         skipping += id
         // Paused before this load started, so what it captures is current.
         val pausedBefore = id in paused
@@ -363,7 +416,13 @@ internal class TmuxClient(
             Command("capture-pane -p -e -J -t $id") { screen = it },
             Command("display-message -p -t $id '${PaneState.FORMAT}'") { state = PaneState.parse(it?.firstOrNull()) },
             Command("capture-pane -a -p -e -q -J -t $id") { saved ->
-                show(id, PaneContent(history, screen, saved, state))
+                val content = PaneContent(history, screen, saved, state)
+                val held = loading[id]?.held?.size() ?: 0
+                val alternate = if (content.alternateScreen != null) ", alternate screen" else ""
+                log.info(
+                    "loaded $id: ${content.normal.size} lines$alternate, $held bytes held, ${clock() - started} ms"
+                )
+                show(id, content)
                 loaded(id, pausedBefore)
             }
         )
@@ -412,11 +471,13 @@ internal class TmuxClient(
         screen.append("\u001b[0m")
         screen.append(content.state.restore(pane.emulator.mRows))
         pane.restore(screen.toString().toByteArray())
-        loading.remove(id)?.toByteArray()?.let { if (it.isNotEmpty()) pane.receive(it) }
+        loading.remove(id)?.held?.toByteArray()?.let { if (it.isNotEmpty()) pane.receive(it) }
     }
 
     fun sendKeys(id: String, bytes: ByteArray) {
         claimSize()
+        keyCommands++
+        lastKeysAt = clock()
         for (chunk in bytes.asIterable().chunked(KEYS_PER_COMMAND)) {
             command("send-keys -H -t $id " + chunk.joinToString(" ") { "%02x".format(it.toInt() and BYTE_MASK) })
         }
@@ -519,8 +580,61 @@ internal class TmuxClient(
 
     private fun send(line: List<Command>) {
         check(waiting.size < MAX_WAITING) { "tmux stopped answering" }
+        val now = clock()
+        line.forEach { it.sentAt = now }
         waiting += line
+        // Keys are counted, not logged: there are many, and they are what the user typed.
+        if (line.any { !it.text.startsWith("send-keys ") }) {
+            log.info("> " + line.joinToString(" ; ") { describeCommand(it.text) })
+        }
         write((line.joinToString(" ; ") { it.text } + "\n").toByteArray())
+    }
+
+    /**
+     * Returns a [snapshot] when this client starts to look stuck: tmux hasn't answered the attach or
+     * the oldest command, or a pane has been loading, for [STALL_MS]. Returns null otherwise, and
+     * again until the client recovers, so one stall gives one snapshot.
+     */
+    fun checkStall(): String? {
+        val now = clock()
+        val oldest = waiting.firstOrNull()?.sentAt
+        val stalled = (!ready && now - createdAt > STALL_MS) ||
+            (oldest != null && now - oldest > STALL_MS) ||
+            loading.values.any { now - it.since > STALL_MS }
+        if (!stalled) {
+            stallLogged = false
+            return null
+        }
+        if (stallLogged) return null
+        stallLogged = true
+        return snapshot()
+    }
+
+    /** This client's state, for the diagnostics log. Holds no terminal content. */
+    fun snapshot(): String {
+        val now = clock()
+        fun ago(time: Long) = "%.1f s".format((now - time) / MILLIS_PER_SECOND)
+        val oldest = waiting.firstOrNull()
+        return buildString {
+            append("ready=$ready, marker=${if (syncMarker != null) "waiting" else "none"}, queued=${queued.size}, ")
+            append("waiting=${waiting.size}")
+            oldest?.let { append(" (oldest ${ago(it.sentAt)}: ${describeCommand(it.text).take(MAX_LOGGED_CHARS)})") }
+            append("\n  last line from tmux ${ago(lastLineAt)} ago, key commands $keyCommands")
+            lastKeysAt?.let { append(", last ${ago(it)} ago") }
+            append("\n  windows=${windows.size}, panes: ")
+            append(
+                panes.values.joinToString {
+                    "${it.id} ${it.emulator.mColumns}x${it.emulator.mRows} ${outputBytes[it.id] ?: 0} B"
+                }
+            )
+            append("\n  loading: ")
+            append(
+                loading.entries.joinToString { (id, it) ->
+                    "$id for ${ago(it.since)}, ${it.held.size()} B held"
+                }.ifEmpty { "none" }
+            )
+            append(", paused: ${paused.ifEmpty { null } ?: "none"}, skipping: ${skipping.ifEmpty { null } ?: "none"}")
+        }
     }
 
     private companion object {
@@ -534,6 +648,11 @@ internal class TmuxClient(
         const val MAX_WAITING = 4_096
         const val MAX_NAME = 100
         const val PAUSE_AFTER_SECONDS = 10
+        const val NANOS_PER_MS = 1_000_000L
+        const val MILLIS_PER_SECOND = 1_000.0
+        const val STALL_MS = 10_000L
+        const val SLOW_REPLY_MS = 1_000L
+        const val MAX_LOGGED_CHARS = 200
         const val REFRESH_DELAY_MS = 50L
 
         // A client's name, then its session group, or its session when it isn't grouped.
@@ -547,6 +666,9 @@ internal class TmuxClient(
             "%unlinked-window-close", "%window-pane-changed", "%session-window-changed", "%session-changed"
         )
 
+        val REPLY_ENDS = setOf("%end", "%error")
+        const val GUARD_FIELDS = 3
+        val UNLOGGED = setOf("%begin", "%output", "%extended-output")
         const val BEGIN_FLAGS_FIELD = 3
         val VERSION = Regex("([0-9]+)\\.([0-9]+)")
         const val VERSION_MINOR_SCALE = 100
@@ -555,3 +677,19 @@ internal class TmuxClient(
         const val REPAINT_STATE_FIELDS = 4
     }
 }
+
+/** [command] for the diagnostics log, with keys and pasted text replaced by their size. */
+internal fun describeCommand(command: String): String = when {
+    command.startsWith("send-keys ") -> {
+        val fields = command.split(' ')
+        val target = fields.indexOf("-t").takeIf { it >= 0 }?.let { fields.getOrNull(it + 1) }
+        "send-keys -t $target <${fields.size - SEND_KEYS_FIXED_FIELDS} bytes>"
+    }
+
+    command.startsWith("set-buffer ") -> "set-buffer <${command.substringAfter(" -- ").length} chars>"
+
+    else -> command
+}
+
+// "send-keys", "-H", "-t", and the pane, before the bytes.
+private const val SEND_KEYS_FIXED_FIELDS = 4
