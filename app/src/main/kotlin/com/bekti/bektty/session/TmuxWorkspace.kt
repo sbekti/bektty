@@ -13,6 +13,7 @@ import com.bekti.bektty.tmux.TmuxClient
 import com.bekti.bektty.tmux.TmuxWindow
 import com.bekti.bektty.tmux.parseTmuxSessions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,7 +58,8 @@ internal class TmuxWorkspace(
     override suspend fun open() {
         close()
         val name = session ?: choose()
-        val command = "tmux -CC new-session" + (name?.let { " -A -s ${shellQuote(it)}" } ?: "")
+        // -u: UTF-8 always, so replies keep their tab separators whatever the server's locale.
+        val command = "tmux -u -CC new-session" + (name?.let { " -A -s ${shellQuote(it)}" } ?: "")
         val stream = if (host.eternalTerminal) {
             val resume = eternal ?: restoring?.let { id -> vault.eternalPasskey(id)?.let { EternalSession(id, it) } }
             restoring = null
@@ -110,7 +112,11 @@ internal class TmuxWorkspace(
         watchdog = scope.launch {
             while (true) {
                 delay(STALL_CHECK_MS)
-                tmux.checkStall()?.let { tmuxLog.warn("looks stuck: ${controlMode()}, $it") }
+                // A stuck client reconnects, and the new one takes over in the same tmux session.
+                tmux.checkStall()?.let {
+                    tmuxLog.warn("stuck, reconnecting: ${controlMode()}, $it")
+                    dropped(ConnectFailure(Reason.Lost, "tmux stopped answering"))
+                }
             }
         }
         reader = scope.launch {
@@ -133,6 +139,14 @@ internal class TmuxWorkspace(
         super.diagnose() + ", session=$session, ${controlMode()}" + (tmux?.let { ", ${it.snapshot()}" } ?: "")
 
     private fun controlMode() = "control mode ${if (framing?.active == true) "on" else "off"}"
+
+    override suspend fun probe(): Boolean {
+        val tmux = tmux ?: return true
+        val answer = CompletableDeferred<Unit>()
+        tmux.ping { answer.complete(Unit) }
+        answer.await()
+        return true
+    }
 
     override fun takeOver() {
         tmux?.takeOver()

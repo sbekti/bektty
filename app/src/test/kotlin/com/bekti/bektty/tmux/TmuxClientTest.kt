@@ -63,11 +63,12 @@ class TmuxClientTest {
      * Answers a pane load for a pane with no history and no alternate screen: the history capture,
      * which tmux answers with the screen's first line, the screen, the cursor, and the saved screen.
      */
-    private fun answerLoad(screen: String, x: Int = 0, y: Int = 1) {
+    private fun answerLoad(screen: String, x: Int = 0, y: Int = 1, continued: Boolean = false) {
         reply(screen.lineSequence().first())
         reply(*screen.lines().toTypedArray())
         reply("cursor_x=$x\tcursor_y=$y\thistory_size=0\talternate_on=0")
         reply()
+        if (continued) reply()
     }
 
     /** Attaches to one window with pane %3 of [geometry], and loads the pane. */
@@ -99,8 +100,11 @@ class TmuxClientTest {
         assertTrue(sent[1].startsWith("display-message -p '#{version}'"))
         started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
-        answerLoad("screen")
-        assertTrue(sent.contains("refresh-client -A '%3:continue'"))
+        // tmux may have paused the panes while no one read them. The load continues them in its own line.
+        assertTrue(
+            sent.last(),
+            sent.last().endsWith(" ; capture-pane -a -p -e -C -q -J -t %3 ; refresh-client -A '%3:continue'")
+        )
     }
 
     @Test fun renamesAndMovesWindows() {
@@ -180,9 +184,12 @@ class TmuxClientTest {
         started()
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         val load = sent.last()
-        assertTrue(load, load.startsWith("capture-pane -p -e -J -S -5000 -E -1 -t %3 ; capture-pane -p -e -J -t %3"))
+        assertTrue(
+            load,
+            load.startsWith("capture-pane -p -e -C -J -S -5000 -E -1 -t %3 ; capture-pane -p -e -C -J -t %3")
+        )
         assertTrue(load, load.contains(" ; display-message -p -t %3 "))
-        assertTrue(load, load.endsWith(" ; capture-pane -a -p -e -q -J -t %3"))
+        assertTrue(load, load.endsWith(" ; capture-pane -a -p -e -C -q -J -t %3"))
     }
 
     @Test fun loadingAPaneIsNotNewOutput() {
@@ -243,10 +250,11 @@ class TmuxClientTest {
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
         line("%pause %3")
         answerLoad("old")
-        // The capture may predate the pause, so the pane loads again before it continues.
+        // The capture may predate the pause, so the pane loads again, and continues in that line.
         assertTrue(sent.last(), sent.last().startsWith("capture-pane"))
-        answerLoad("new")
-        assertEquals("refresh-client -A '%3:continue'", sent.last())
+        assertTrue(sent.last(), sent.last().endsWith(" ; refresh-client -A '%3:continue'"))
+        answerLoad("new", continued = true)
+        assertEquals("new", row(client.panes.getValue("%3"), 0))
     }
 
     @Test fun continuesAPanePausedBeforeItWasListed() {
@@ -254,8 +262,7 @@ class TmuxClientTest {
         started()
         line("%pause %3")
         reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
-        answerLoad("screen")
-        assertEquals("refresh-client -A '%3:continue'", sent.last())
+        assertTrue(sent.last(), sent.last().endsWith(" ; refresh-client -A '%3:continue'"))
     }
 
     @Test fun typingTakesTheWindowSizeBackFromAnotherClient() {
@@ -306,7 +313,7 @@ class TmuxClientTest {
         scope.testScheduler.advanceUntilIdle()
         reply("@1 1 %3 ${layout("100x5,0,0,3")} zsh")
         assertEquals(
-            "capture-pane -p -e -J -t %3 ; display-message -p -t %3 '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y}'",
+            "capture-pane -p -e -C -J -t %3 ; display-message -p -t %3 '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y}'",
             sent.last()
         )
         reply("two", "three", "four", "", "")
@@ -367,14 +374,14 @@ class TmuxClientTest {
         oneWindow()
         assertEquals(null, client.checkStall())
         client.newWindow()
-        now += 11_000
+        now += 16_000
         val snapshot = client.checkStall()
-        assertTrue(snapshot.orEmpty(), snapshot.orEmpty().contains("waiting=1 (oldest 11.0 s: new-window)"))
+        assertTrue(snapshot.orEmpty(), snapshot.orEmpty().contains("waiting=1 (oldest 16.0 s: new-window)"))
         assertEquals(null, client.checkStall())
         reply()
         assertEquals(null, client.checkStall())
         client.newWindow()
-        now += 11_000
+        now += 16_000
         assertTrue(client.checkStall() != null)
     }
 
@@ -394,5 +401,27 @@ class TmuxClientTest {
         answerLoad("four")
         assertEquals("three", row(client.panes.getValue("%3"), 0))
         assertEquals("four", row(client.panes.getValue("%4"), 0))
+    }
+
+    @Test fun failsTheRestOfALineAfterAnError() {
+        oneWindow()
+        client.moveWindow("@1", listOf("@2", "@3"))
+        // tmux stops the line at the failed swap and never answers the swap and select after it.
+        number++
+        line("%begin 1 $number 1")
+        line("can't find window: @2")
+        line("%error 1 $number 1")
+        // So the next answer is the window list that moveWindow asked for after its line.
+        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh", "@2 0 %4 ${layout("100x30,0,0,4")} zsh")
+        assertEquals(listOf("@1", "@2"), windows.map { it.id })
+    }
+
+    @Test fun followsItsSessionWhenRenamed() {
+        oneWindow()
+        assertEquals("work 0", sessionName)
+        line("%session-renamed \$2 other")
+        assertEquals("work 0", sessionName)
+        line("%session-renamed \$1 play time")
+        assertEquals("play time", sessionName)
     }
 }

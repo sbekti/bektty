@@ -86,6 +86,40 @@ internal class ControlFraming(
     }
 }
 
+/**
+ * Decodes a line of `capture-pane -C`, which writes a backslash as `\\` and other control characters,
+ * such as ESC, as `\ooo` in octal. Escaped this way, replies carry no raw ESC that a program between
+ * tmux and BekTTY, such as Eternal Terminal's server, could take for the end of control mode.
+ */
+internal fun decodeCapture(line: String): String {
+    if ('\\' !in line) return line
+    val result = StringBuilder(line.length)
+    var cursor = 0
+    while (cursor < line.length) {
+        val char = line[cursor]
+        when {
+            char != '\\' || cursor + 1 >= line.length -> result.append(char)
+
+            line[cursor + 1] == '\\' -> {
+                result.append('\\')
+                cursor++
+            }
+
+            cursor + OCTAL_DIGITS < line.length && (1..OCTAL_DIGITS).all { line[cursor + it] in '0'..'7' } -> {
+                result.append(line.substring(cursor + 1, cursor + 1 + OCTAL_DIGITS).toInt(OCTAL_RADIX).toChar())
+                cursor += OCTAL_DIGITS
+            }
+
+            else -> result.append(char)
+        }
+        cursor++
+    }
+    return result.toString()
+}
+
+private const val OCTAL_DIGITS = 3
+private const val OCTAL_RADIX = 8
+
 internal fun decodeTmuxOutput(bytes: ByteArray, offset: Int): ByteArray {
     val result = ByteArrayOutputStream()
     var cursor = offset

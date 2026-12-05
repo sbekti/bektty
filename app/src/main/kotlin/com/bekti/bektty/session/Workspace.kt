@@ -137,6 +137,33 @@ abstract class Workspace internal constructor(
     /** The connection's state, for the diagnostics log. Holds no terminal content. */
     open fun diagnose(): String = "status=$status, tabs=${tabs.size}"
 
+    private var checking: Job? = null
+
+    /**
+     * Checks that the connection still answers, as after the device moves to another network, and
+     * reconnects if it doesn't answer within [PROBE_TIMEOUT_MS]. A dead TCP connection would otherwise
+     * go unnoticed for minutes.
+     */
+    internal fun checkConnection() {
+        if (status != Status.Connected || checking?.isActive == true) return
+        checking = scope.launch {
+            val started = System.nanoTime()
+            val answered = withTimeoutOrNull(PROBE_TIMEOUT_MS) { probe() } ?: false
+            if (answered) {
+                log.info("connection check answered in ${(System.nanoTime() - started) / NANOS_PER_MS} ms")
+            } else {
+                log.warn("connection check got no answer, reconnecting")
+                reset()
+            }
+        }
+    }
+
+    /** Asks the server for an answer. False when the connection is broken. */
+    protected open suspend fun probe(): Boolean = true
+
+    /** Gives up a connection that stopped answering, so it reconnects. */
+    protected open suspend fun reset() = dropped(ConnectFailure(Reason.Lost, "No answer after a network change"))
+
     /** Ports and image uploads, over a connection of their own. */
     val tools = RemoteTools(connector, scope)
 
@@ -323,6 +350,8 @@ abstract class Workspace internal constructor(
         const val DEFAULT_COLUMNS = 80
         const val DEFAULT_ROWS = 24
         const val MILLIS = 1_000L
+        const val PROBE_TIMEOUT_MS = 10_000L
+        const val NANOS_PER_MS = 1_000_000L
         const val MINUTES_PER_HOUR = 60
         val BACKOFF_SECONDS = listOf(0L, 1, 2, 4, 8, 15, 30)
 

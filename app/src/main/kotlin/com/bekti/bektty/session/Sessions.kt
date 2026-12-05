@@ -51,6 +51,8 @@ class Sessions(private val context: Context, private val vault: Vault) {
                 override fun onAvailable(network: Network) {
                     log.info("network available")
                     this@Sessions.network.tryEmit(Unit)
+                    // Connections made over the previous network may be dead without knowing it yet.
+                    scope.launch { open.value.forEach { it.checkConnection() } }
                 }
             }
         )

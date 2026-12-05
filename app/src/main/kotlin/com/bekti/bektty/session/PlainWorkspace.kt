@@ -11,6 +11,7 @@ import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.leaves
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.connectbot.sshlib.PingResult
 import org.connectbot.sshlib.SshClient
 
 /**
@@ -252,6 +254,19 @@ internal class PlainWorkspace(
             eternal = eternal.mapValues { it.value.id }
         )
         return saved to eternal.values.associate { it.id to it.passkey }
+    }
+
+    // Eternal Terminal checks its own connection and reconnects by itself.
+    override suspend fun probe(): Boolean {
+        if (host.eternalTerminal) return true
+        val client = client ?: return true
+        return withContext(Dispatchers.IO) { client.ping() } !is PingResult.Failure
+    }
+
+    // Closing the connection ends each pane's stream, which then reconnects as after any drop.
+    override suspend fun reset() {
+        connector.disconnect(client)
+        client = null
     }
 
     override suspend fun stopRemote() {

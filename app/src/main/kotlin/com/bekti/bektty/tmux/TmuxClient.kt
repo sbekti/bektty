@@ -84,6 +84,9 @@ internal class TmuxClient(
 
     private class Command(val text: String, val begin: () -> Unit = {}, val done: (List<String>?) -> Unit = {}) {
         var sentAt = 0L
+
+        /** True for the first command of a line sent to tmux. */
+        var startsLine = false
     }
 
     fun accept(line: ByteArray) {
@@ -142,6 +145,10 @@ internal class TmuxClient(
                             log.info("slow reply, $ms ms: ${describeCommand(command.text)}")
                         }
                         command.done(if (token == "%end") lines else null)
+                        // tmux stops a line at its first error and doesn't answer the commands after it.
+                        if (token == "%error") {
+                            while (waiting.firstOrNull()?.startsLine == false) waiting.removeFirst().done(null)
+                        }
                     }
                 }
             }
@@ -169,6 +176,17 @@ internal class TmuxClient(
                 fields.getOrNull(VISIBLE_LAYOUT_FIELD)?.let(::resizePanes)
                     ?: fields.getOrNull(LAYOUT_FIELD)?.let(::resizePanes)
                 queueRefresh()
+            }
+
+            token == "%session-changed" || token == "%session-renamed" -> {
+                // %session-changed $id name: this client now shows that session. %session-renamed $id name:
+                // a session has a new name, which matters only for this client's own.
+                val (id, name) = text.split(' ', limit = 3).drop(1).takeIf { it.size == 2 } ?: return
+                if (token == "%session-changed" || id == session) {
+                    session = id
+                    onSession(name)
+                }
+                if (token == "%session-changed") queueRefresh()
             }
 
             token in LAYOUT_EVENTS -> queueRefresh()
@@ -320,7 +338,7 @@ internal class TmuxClient(
     private fun repaint(id: String) {
         var screen: List<String>? = null
         commands(
-            Command("capture-pane -p -e -J -t $id") { screen = it },
+            Command("capture-pane -p -e -C -J -t $id") { screen = it?.map(::decodeCapture) },
             Command("display-message -p -t $id '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y}'") { reply ->
                 val pane = panes[id]
                 val lines = screen
@@ -398,34 +416,37 @@ internal class TmuxClient(
      *
      * While a program such as a full-screen editor uses the alternate screen, tmux's screen is the
      * alternate one, and `capture-pane -a` gives the normal screen it saved.
+     *
+     * A paused pane continues at the end of the same line, as iTerm2 does, so no output falls between
+     * the capture and the continue. A pane that pauses during the load loads again after it.
      */
     private fun load(id: String) {
         if (id in loading) return
         val started = clock()
         loading[id] = Loading(started)
         skipping += id
-        // Paused before this load started, so what it captures is current.
-        val pausedBefore = id in paused
         var history: List<String>? = null
         var screen: List<String>? = null
         var state = PaneState.parse(null)
-        commands(
-            Command("capture-pane -p -e -J -S -$HISTORY_LINES -E -1 -t $id", begin = { skipping -= id }) {
-                history = it
+        val captures = listOf(
+            Command("capture-pane -p -e -C -J -S -$HISTORY_LINES -E -1 -t $id", begin = { skipping -= id }) {
+                history = it?.map(::decodeCapture)
             },
-            Command("capture-pane -p -e -J -t $id") { screen = it },
+            Command("capture-pane -p -e -C -J -t $id") { screen = it?.map(::decodeCapture) },
             Command("display-message -p -t $id '${PaneState.FORMAT}'") { state = PaneState.parse(it?.firstOrNull()) },
-            Command("capture-pane -a -p -e -q -J -t $id") { saved ->
-                val content = PaneContent(history, screen, saved, state)
+            Command("capture-pane -a -p -e -C -q -J -t $id") { saved ->
+                val content = PaneContent(history, screen, saved?.map(::decodeCapture), state)
                 val held = loading[id]?.held?.size() ?: 0
                 val alternate = if (content.alternateScreen != null) ", alternate screen" else ""
                 log.info(
                     "loaded $id: ${content.normal.size} lines$alternate, $held bytes held, ${clock() - started} ms"
                 )
                 show(id, content)
-                loaded(id, pausedBefore)
+                if (id in paused && id in panes) load(id)
             }
         )
+        val resume = if (paused.remove(id)) listOf(Command("refresh-client -A '$id:continue'")) else emptyList()
+        commands(*(captures + resume).toTypedArray())
     }
 
     /** What tmux sent for a pane: its history, current screen, saved normal screen, and [state]. */
@@ -447,18 +468,9 @@ internal class TmuxClient(
         private fun isBlankLine(line: String) = line.replace(SGR, "").isBlank()
     }
 
-    /** Lets a paused pane continue, or loads it again when it paused partway through this load. */
-    private fun loaded(id: String, pausedBefore: Boolean) {
-        if (id !in paused || id !in panes) return
-        if (pausedBefore) {
-            paused -= id
-            command("refresh-client -A '$id:continue'")
-        } else {
-            load(id)
-        }
-    }
-
     private fun show(id: String, content: PaneContent) {
+        val held = loading.remove(id)?.held?.toByteArray()
+        skipping -= id
         val pane = panes[id] ?: return
         val screen = StringBuilder("\u001b[?7h")
         screen.append(content.normal.joinToString("\r\n"))
@@ -471,7 +483,7 @@ internal class TmuxClient(
         screen.append("\u001b[0m")
         screen.append(content.state.restore(pane.emulator.mRows))
         pane.restore(screen.toString().toByteArray())
-        loading.remove(id)?.held?.toByteArray()?.let { if (it.isNotEmpty()) pane.receive(it) }
+        held?.let { if (it.isNotEmpty()) pane.receive(it) }
     }
 
     fun sendKeys(id: String, bytes: ByteArray) {
@@ -565,6 +577,9 @@ internal class TmuxClient(
 
     fun detach() = command("detach-client")
 
+    /** Asks tmux for an answer, to check that the connection still works. Calls [answered] when it does. */
+    fun ping(answered: () -> Unit) = command("display-message -p ping") { answered() }
+
     private fun command(text: String, done: (List<String>?) -> Unit = {}) = commands(Command(text, done = done))
 
     /** Sends [commands] on one line. tmux runs them together and answers each in turn. */
@@ -582,6 +597,7 @@ internal class TmuxClient(
         check(waiting.size < MAX_WAITING) { "tmux stopped answering" }
         val now = clock()
         line.forEach { it.sentAt = now }
+        line.first().startsLine = true
         waiting += line
         // Keys are counted, not logged: there are many, and they are what the user typed.
         if (line.any { !it.text.startsWith("send-keys ") }) {
@@ -591,9 +607,9 @@ internal class TmuxClient(
     }
 
     /**
-     * Returns a [snapshot] when this client starts to look stuck: tmux hasn't answered the attach or
-     * the oldest command, or a pane has been loading, for [STALL_MS]. Returns null otherwise, and
-     * again until the client recovers, so one stall gives one snapshot.
+     * Returns a [snapshot] when this client looks stuck: tmux hasn't answered the attach or the oldest
+     * command, or a pane has been loading, for [STALL_MS]. Returns null otherwise, and again until the
+     * client recovers, so one stall gives one snapshot.
      */
     fun checkStall(): String? {
         val now = clock()
@@ -650,7 +666,7 @@ internal class TmuxClient(
         const val PAUSE_AFTER_SECONDS = 10
         const val NANOS_PER_MS = 1_000_000L
         const val MILLIS_PER_SECOND = 1_000.0
-        const val STALL_MS = 10_000L
+        const val STALL_MS = 15_000L
         const val SLOW_REPLY_MS = 1_000L
         const val MAX_LOGGED_CHARS = 200
         const val REFRESH_DELAY_MS = 50L

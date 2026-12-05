@@ -54,6 +54,13 @@ class TmuxProtocolTest {
         assertArrayEquals(stream.encodeToByteArray(), data.toByteArray())
     }
 
+    @Test fun decodesEscapedCapturesByteForByte() {
+        // capture-pane -e -C: an OSC 8 link, the text \033 typed in the pane, a backslash, and UTF-8.
+        val captured = "\\033]8;;https://x.org\\033\\\\L\\033]8;;\\033\\\\ \\\\033 a\\\\b é"
+        val link = "\u001b]8;;https://x.org\u001b\\L\u001b]8;;\u001b\\"
+        assertEquals("$link \\033 a\\b é", decodeCapture(captured))
+    }
+
     @Test fun decodesOctalEscapesWithoutDecodingUtf8Chunks() {
         val bytes = byteArrayOf(0, 27, 92, -30, -126, -84)
         assertArrayEquals(bytes, decodeTmuxOutput("\\000\\033\\134€".encodeToByteArray(), 0))
