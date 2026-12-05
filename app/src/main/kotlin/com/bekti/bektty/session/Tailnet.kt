@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings.Global
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.diag.Logger
+import com.bekti.bektty.session.ConnectFailure.Reason
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
@@ -47,31 +48,38 @@ object Tailnet {
     var defaultHostname = ""
         private set
 
-    /**
-     * Starts and stops the node as the setting changes, and renames it when its hostname changes.
-     * Called once, when the app starts.
-     */
+    /** The settings the node runs with, as Settings > Tailscale sets them. */
+    private data class Config(val on: Boolean, val hostname: String, val subnetRoutes: Boolean, val dns: Boolean)
+
+    /** Starts and stops the node, and applies its settings as they change. Called once, when the app starts. */
     fun start(context: Context, settings: Flow<Settings>) {
         connectivity = context.getSystemService(ConnectivityManager::class.java)
         val dir = File(context.noBackupFilesDir, "tailscale")
         defaultHostname = hostname(Global.getString(context.contentResolver, Global.DEVICE_NAME) ?: Build.MODEL) +
             "-bektty"
         scope.launch {
-            settings.map { it.tailscaleEnabled to it.tailscaleHostname.ifBlank { defaultHostname } }
+            settings.map {
+                Config(
+                    it.tailscaleEnabled,
+                    it.tailscaleHostname.ifBlank { defaultHostname },
+                    it.tailscaleSubnetRoutes,
+                    it.tailscaleDns
+                )
+            }
                 .distinctUntilChanged()
-                .collect { (on, hostname) ->
+                .collect { config ->
                     when {
-                        on && !library -> log.warn("this build has no Tailscale library")
+                        config.on && !library -> log.warn("this build has no Tailscale library")
 
-                        on && started -> {
-                            val renamed = nativeSetHostname(hostname)
-                            log.info(if (renamed) "hostname changed" else "failed to change the hostname")
-                        }
-
-                        on -> {
-                            dir.mkdirs()
-                            started = nativeStart(dir.path, hostname)
-                            log.info(if (started) "started" else "failed to start")
+                        config.on -> {
+                            if (!started) {
+                                dir.mkdirs()
+                                started = nativeStart(dir.path, config.hostname)
+                                log.info(if (started) "started" else "failed to start")
+                            }
+                            if (started && !nativeConfigure(config.hostname, config.subnetRoutes, config.dns)) {
+                                log.warn("failed to apply the settings")
+                            }
                         }
 
                         started -> {
@@ -118,16 +126,21 @@ object Tailnet {
     internal suspend fun forward(address: String, port: Int): Int? = withContext(Dispatchers.IO) {
         ready.await()
         if (!started) return@withContext null
-        val running = withTimeoutOrNull(CONNECT_WAIT_MS) {
-            var state = TailnetStatus.parse(nativeStatus()).state
+        var state = TailnetStatus.parse(nativeStatus()).state
+        withTimeoutOrNull(CONNECT_WAIT_MS) {
             while (state in CONNECTING) {
                 delay(POLL_MS / 4)
                 state = TailnetStatus.parse(nativeStatus()).state
             }
-            state == TailnetStatus.RUNNING
-        } ?: false
-        if (!running || !nativeRoutes(address, localRoutes())) return@withContext null
-        nativeForward(address, port).takeIf { it > 0 }?.also { forwards += it }
+        }
+        val running = state == TailnetStatus.RUNNING
+        if (!running) {
+            // Without this, a tailnet address would time out on the normal network with no hint why.
+            if (state in SIGNED_OUT && looksLikeTailnet(address)) throw ConnectFailure(Reason.TailscaleSignIn)
+            return@withContext null
+        }
+        val ip = nativeRoute(address, localRoutes()) ?: return@withContext null
+        nativeForward(ip, port).takeIf { it > 0 }?.also { forwards += it }
     }
 
     /** True while [port], from [forward], still reaches the tailnet. */
@@ -147,9 +160,11 @@ object Tailnet {
     private external fun nativeStop()
     private external fun nativeStatus(): String
     private external fun nativeLogin(): String?
-    private external fun nativeSetHostname(hostname: String): Boolean
+    private external fun nativeConfigure(hostname: String, subnetRoutes: Boolean, dns: Boolean): Boolean
     private external fun nativeLogout(): Boolean
-    private external fun nativeRoutes(address: String, local: String): Boolean
+
+    /** The IP to dial for [address] when the tailnet reaches it, resolved through the tailnet's DNS first. */
+    private external fun nativeRoute(address: String, local: String): String?
     private external fun nativeForward(host: String, port: Int): Int
     private external fun nativeCloseForward(port: Int)
 
@@ -158,7 +173,33 @@ object Tailnet {
 
     // Tailscale's backend states before it is running or knows that it needs a login.
     private val CONNECTING = setOf("NoState", "Starting")
+
+    // Tailscale's backend states that wait for the user or an admin.
+    private val SIGNED_OUT = setOf("NeedsLogin", "NeedsMachineAuth")
 }
+
+/**
+ * True when [address] can only be a tailnet address: a Tailscale IP (100.64.0.0/10 or
+ * fd7a:115c:a1e0::/48) or a MagicDNS name under ts.net. Reads no DNS.
+ */
+internal fun looksLikeTailnet(address: String): Boolean {
+    val name = address.lowercase().trimEnd('.')
+    val octets = name.split('.').map { it.toIntOrNull() }
+    return when {
+        octets.size == IPV4_OCTETS && octets.all { it != null && it in 0..MAX_OCTET } ->
+            octets[0] == CGNAT_FIRST && octets[1]!! and CGNAT_MASK == CGNAT_SECOND
+
+        ':' in name -> name.startsWith("fd7a:115c:a1e0:")
+
+        else -> name.endsWith(".ts.net")
+    }
+}
+
+private const val IPV4_OCTETS = 4
+private const val MAX_OCTET = 255
+private const val CGNAT_FIRST = 100
+private const val CGNAT_MASK = 0xC0
+private const val CGNAT_SECOND = 64
 
 /** What the node reports, as native/tailscale writes it. */
 @Serializable

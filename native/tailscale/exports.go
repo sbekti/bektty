@@ -27,18 +27,21 @@ func bekttyLogin() *C.char {
 	return C.CString(url)
 }
 
-//export bekttySetHostname
-func bekttySetHostname(hostname *C.char) C.int { return result(setHostname(C.GoString(hostname))) }
+//export bekttyConfigure
+func bekttyConfigure(hostname *C.char, subnetRoutes, dns C.int) C.int {
+	return result(configure(C.GoString(hostname), subnetRoutes != 0, dns != 0))
+}
 
 //export bekttyLogout
 func bekttyLogout() C.int { return result(logout()) }
 
-//export bekttyRoutes
-func bekttyRoutes(address, local *C.char) C.int {
-	if routes(C.GoString(address), C.GoString(local)) {
-		return 1
+//export bekttyRoute
+func bekttyRoute(address, local *C.char) *C.char {
+	ip := route(C.GoString(address), C.GoString(local))
+	if ip == "" {
+		return nil
 	}
-	return 0
+	return C.CString(ip)
 }
 
 //export bekttyForward

@@ -362,7 +362,8 @@ abstract class Workspace internal constructor(
             Reason.SignInRejected,
             Reason.Canceled,
             Reason.Tmux,
-            Reason.TmuxTooOld
+            Reason.TmuxTooOld,
+            Reason.TailscaleSignIn
         )
     }
 }

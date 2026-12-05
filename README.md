@@ -12,6 +12,8 @@ from source (see [Build](#build)).
 
 - Connects over SSH, optionally through a jump host, with keys generated on the
   device, pasted, or imported.
+- Joins your tailnet by itself, so tailnet hosts work without the Tailscale
+  app's VPN.
 - Uses Eternal Terminal, if the server runs it, so a connection survives
   switching networks or sleeping the device.
 - Drives tmux in control mode (`tmux -CC`), like iTerm2: each tmux window is a
@@ -86,6 +88,28 @@ Claude Code command.
   Terminal shells pick up where they were. BekTTY asks each server to end a
   session that stays disconnected longer than a set time, 24 hours by default.
 
+## Built-in Tailscale
+
+BekTTY can join your tailnet by itself, so you can reach tailnet hosts with the
+Tailscale app's VPN off. Turn on Settings > Tailscale > Use built-in Tailscale
+and sign in in your browser.
+
+- BekTTY joins as a device of its own, separate from the Tailscale app on the
+  same device. Its name is the device's name with `-bektty`, and you can
+  change it.
+- Your tailnet's access rules apply to it as to any of your devices. To reach
+  hosts behind a subnet router, the rules must allow your user to reach those
+  addresses.
+- A host goes through Tailscale when the tailnet reaches its address: a
+  device's Tailscale IP, or an address in a subnet route. Everything else uses
+  the normal network. A host on the network the device is on stays on it, even
+  when a subnet route covers it.
+- Use Tailscale DNS looks up host names with your tailnet's DNS first, so
+  MagicDNS names and split DNS domains work. Use full names, such as
+  `server.example.com`, because search domains don't apply.
+- BekTTY sends nothing to Tailscale's log servers.
+- Sign out removes BekTTY from your tailnet until you sign in again.
+
 ## Files and ports
 
 - Paste a copied file, such as an image or a PDF, and BekTTY uploads it over
@@ -159,7 +183,7 @@ To send it, open Settings > About > Share log. Over adb, it is in
 ## Build
 
 You need an x86-64 Linux machine with Docker. The image in `Dockerfile` pins
-the JDK, Android SDK, NDK, and CMake, so the machine needs nothing else. To
+the JDK, Android SDK, NDK, CMake, and Go, so the machine needs nothing else. To
 install on a device you also need `adb` from Android platform-tools. BekTTY
 runs on Android 12 or later, on arm64.
 
@@ -178,8 +202,9 @@ with the same key.
 ## Tests
 
 Unit tests run with every build. They cover SSH keys, the tmux control-mode
-client, pane layout, and the changes to the terminal emulator. Connections are
-tested by hand on a device against SSH, tmux, and Eternal Terminal hosts.
+client, pane layout, the changes to the terminal emulator, and which hosts go
+through Tailscale. Connections are tested by hand on a device against SSH,
+tmux, and Eternal Terminal hosts.
 
 ## Layout
 
@@ -187,7 +212,7 @@ tested by hand on a device against SSH, tmux, and Eternal Terminal hosts.
 |---|---|
 | `app/` | The Android app |
 | `termux/` | The Termux terminal emulator, vendored with a few changes (see its README) |
-| `native/` | The Eternal Terminal client build and its JNI bridge |
+| `native/` | The Eternal Terminal client build and its JNI bridge, and the Tailscale library in `native/tailscale` |
 | `scripts/` | Build and deploy scripts |
 
 ## Acknowledgments
@@ -195,7 +220,8 @@ tested by hand on a device against SSH, tmux, and Eternal Terminal hosts.
 BekTTY's terminal emulator comes from [Termux](https://github.com/termux/termux-app),
 its SSH client is [sshlib](https://github.com/connectbot/sshlib) from ConnectBot,
 and it embeds the [Eternal Terminal](https://github.com/MisterTea/EternalTerminal)
-client. Its tmux integration follows [iTerm2](https://github.com/gnachman/iTerm2)'s.
+client and [Tailscale](https://github.com/tailscale/tailscale)'s tsnet. Its tmux
+integration follows [iTerm2](https://github.com/gnachman/iTerm2)'s.
 
 ## License
 

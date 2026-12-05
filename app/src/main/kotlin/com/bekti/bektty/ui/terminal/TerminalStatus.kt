@@ -128,6 +128,7 @@ internal fun Resources.failureMessage(failure: ConnectFailure, host: String): St
     Reason.Lost -> getString(R.string.failure_lost, host)
     Reason.JumpHostMissing -> getString(R.string.failure_jump_host_missing)
     Reason.JumpHostLoop -> getString(R.string.failure_jump_host_loop)
+    Reason.TailscaleSignIn -> getString(R.string.failure_tailscale_sign_in, host)
     Reason.Other -> getString(R.string.failure_other, host)
 }
 

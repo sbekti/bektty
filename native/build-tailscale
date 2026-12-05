@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Cross-compiles BekTTY's Tailscale node (native/tailscale) into
-# build/native-libs/<abi>/libbektty-tailscale.so. Runs inside the build image
-# (see scripts/build-apk). Usage: native/build-tailscale [arm64-v8a|x86_64]
+# Tests the routing rule, then cross-compiles BekTTY's Tailscale node
+# (native/tailscale) into build/native-libs/<abi>/libbektty-tailscale.so.
+# Runs inside the build image (see scripts/build-apk).
+# Usage: native/build-tailscale [arm64-v8a|x86_64]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 abi="${1:-arm64-v8a}"
@@ -20,6 +21,8 @@ export GOPATH="$root/build/go" GOCACHE="$root/build/go/cache"
 export CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/$target$api-clang"
 mkdir -p "$out"
 cd "$root/native/tailscale"
+# The routing rule has no cgo, so its tests run here, on the build machine.
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test ./route
 # 16 KB pages, as Android 15 and later expect. ts_omit_logtail leaves out Tailscale's log upload,
 # as BekTTY sends no telemetry.
 go build -buildmode=c-shared -trimpath -tags ts_omit_logtail \

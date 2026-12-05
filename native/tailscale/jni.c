@@ -29,24 +29,25 @@ JNIEXPORT jstring JNICALL TAILNET(nativeStatus)(JNIEnv *env, jobject self) { ret
 
 JNIEXPORT jstring JNICALL TAILNET(nativeLogin)(JNIEnv *env, jobject self) { return take(env, bekttyLogin()); }
 
-JNIEXPORT jboolean JNICALL TAILNET(nativeSetHostname)(JNIEnv *env, jobject self, jstring hostname) {
+JNIEXPORT jboolean JNICALL TAILNET(nativeConfigure)(JNIEnv *env, jobject self, jstring hostname,
+                                                    jboolean subnetRoutes, jboolean dns) {
     const char *chars = (*env)->GetStringUTFChars(env, hostname, NULL);
-    const int changed = bekttySetHostname((char *)chars);
+    const int configured = bekttyConfigure((char *)chars, subnetRoutes, dns);
     (*env)->ReleaseStringUTFChars(env, hostname, chars);
-    return changed ? JNI_TRUE : JNI_FALSE;
+    return configured ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL TAILNET(nativeLogout)(JNIEnv *env, jobject self) {
     return bekttyLogout() ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL TAILNET(nativeRoutes)(JNIEnv *env, jobject self, jstring address, jstring local) {
+JNIEXPORT jstring JNICALL TAILNET(nativeRoute)(JNIEnv *env, jobject self, jstring address, jstring local) {
     const char *addressChars = (*env)->GetStringUTFChars(env, address, NULL);
     const char *localChars = (*env)->GetStringUTFChars(env, local, NULL);
-    const int routed = bekttyRoutes((char *)addressChars, (char *)localChars);
+    char *ip = bekttyRoute((char *)addressChars, (char *)localChars);
     (*env)->ReleaseStringUTFChars(env, address, addressChars);
     (*env)->ReleaseStringUTFChars(env, local, localChars);
-    return routed ? JNI_TRUE : JNI_FALSE;
+    return take(env, ip);
 }
 
 JNIEXPORT jint JNICALL TAILNET(nativeForward)(JNIEnv *env, jobject self, jstring host, jint port) {

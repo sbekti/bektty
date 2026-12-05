@@ -21,13 +21,15 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
 	// Lists network interfaces and resolves names where Android denies apps netlink (golang/go#40569).
 	_ "tailscale.com/feature/androidbin"
+	routing "github.com/sbekti/bektty/native/tailscale/route"
+	"golang.org/x/net/dns/dnsmessage"
+	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
@@ -74,6 +76,15 @@ func start(dir, hostname string) error {
 	}
 	server = s
 	return nil
+}
+
+// localClient talks to the running node, as the tailscale command does.
+func localClient() (*local.Client, error) {
+	s := current()
+	if s == nil {
+		return nil, errors.New("tailscale is off")
+	}
+	return s.LocalClient()
 }
 
 // stop shuts the node down and closes every forward.
@@ -144,11 +155,7 @@ func path(peer *ipnstate.PeerStatus) string {
 }
 
 func query() (*ipnstate.Status, error) {
-	s := current()
-	if s == nil {
-		return nil, errors.New("tailscale is off")
-	}
-	client, err := s.LocalClient()
+	client, err := localClient()
 	if err != nil {
 		return nil, err
 	}
@@ -159,11 +166,7 @@ func query() (*ipnstate.Status, error) {
 
 // login starts an interactive login and returns its URL, for the user to open in a browser.
 func login() (string, error) {
-	s := current()
-	if s == nil {
-		return "", errors.New("tailscale is off")
-	}
-	client, err := s.LocalClient()
+	client, err := localClient()
 	if err != nil {
 		return "", err
 	}
@@ -181,28 +184,27 @@ func login() (string, error) {
 	return "", errors.New("no login URL from the control server")
 }
 
-// setHostname changes the name the node gives the tailnet, which its MagicDNS name comes from.
-func setHostname(hostname string) error {
-	s := current()
-	if s == nil {
-		return errors.New("tailscale is off")
-	}
-	client, err := s.LocalClient()
+// configure sets the node's name in the tailnet, which its MagicDNS name comes from, and whether it
+// uses the subnet routes peers serve and the tailnet's DNS, as "tailscale set" does with
+// --hostname, --accept-routes, and --accept-dns.
+func configure(hostname string, subnetRoutes, dns bool) error {
+	client, err := localClient()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
-	_, err = client.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{Hostname: hostname}, HostnameSet: true})
+	_, err = client.EditPrefs(ctx, &ipn.MaskedPrefs{
+		Prefs:       ipn.Prefs{Hostname: hostname, RouteAll: subnetRoutes, CorpDNS: dns},
+		HostnameSet: true,
+		RouteAllSet: true,
+		CorpDNSSet:  true,
+	})
 	return err
 }
 
 func logout() error {
-	s := current()
-	if s == nil {
-		return errors.New("tailscale is off")
-	}
-	client, err := s.LocalClient()
+	client, err := localClient()
 	if err != nil {
 		return err
 	}
@@ -211,70 +213,90 @@ func logout() error {
 	return client.Logout(ctx)
 }
 
-// routes reports whether the tailnet reaches address: a peer's Tailscale IP or MagicDNS name, or an
-// address in a subnet route this node accepts. As in a routing table, the more specific route wins: a
-// subnet route loses to an equal or narrower route of the device's own network, given in local (such
-// as "192.168.1.0/24 fd00::/64"), so a host on the same Wi-Fi stays on the Wi-Fi.
-func routes(address, local string) bool {
-	st, err := query()
-	if err != nil || st.BackendState != ipn.Running.String() {
-		return false
-	}
-	name := strings.ToLower(strings.TrimSuffix(address, "."))
-	magicDNS := st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled
-	ips := resolve(address)
-	var localRoutes []netip.Prefix
-	for _, field := range strings.Fields(local) {
-		if prefix, err := netip.ParsePrefix(field); err == nil {
-			localRoutes = append(localRoutes, prefix)
-		}
-	}
-	for _, peer := range st.Peer {
-		dnsName := strings.TrimSuffix(peer.DNSName, ".")
-		if magicDNS && (name == dnsName || name+"."+st.CurrentTailnet.MagicDNSSuffix == dnsName) {
-			return true
-		}
-		for _, ip := range ips {
-			if contains(peer.TailscaleIPs, ip) {
-				return true
-			}
-			if peer.PrimaryRoutes != nil && longest(peer.PrimaryRoutes.AsSlice(), ip) > longest(localRoutes, ip) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// resolve returns address as an IP, or the IPs the device's DNS gives for it.
-func resolve(address string) []netip.Addr {
-	if ip, err := netip.ParseAddr(address); err == nil {
-		return []netip.Addr{ip}
+// route returns the IP to dial for address, a name or an IP, when the tailnet reaches it, or "" when
+// it doesn't. local holds the routes of the device's own network (see route.Table).
+func route(address, local string) string {
+	client, err := localClient()
+	if err != nil {
+		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
+	st, err := client.Status(ctx)
+	if err != nil || st.BackendState != ipn.Running.String() {
+		return ""
+	}
+	prefs, err := client.GetPrefs(ctx)
+	if err != nil {
+		return ""
+	}
+	table := routing.Table{SubnetRoutes: prefs.RouteAll, Local: routing.ParsePrefixes(local)}
+	for _, peer := range st.Peer {
+		each := routing.Peer{IPs: peer.TailscaleIPs}
+		if peer.PrimaryRoutes != nil {
+			each.Routes = peer.PrimaryRoutes.AsSlice()
+		}
+		table.Peers = append(table.Peers, each)
+	}
+	for _, ip := range resolve(ctx, client, address, prefs.CorpDNS) {
+		if table.ByIP(ip) {
+			return ip.String()
+		}
+	}
+	return ""
+}
+
+// resolve returns address as an IP, or the IPs of the name. With the tailnet's DNS on, it asks the
+// node's resolver first, as 100.100.100.100 answers on other devices: MagicDNS names and split DNS
+// domains. Then it asks the device's DNS.
+func resolve(ctx context.Context, client *local.Client, address string, tailnetDNS bool) []netip.Addr {
+	if ip, err := netip.ParseAddr(address); err == nil {
+		return []netip.Addr{ip}
+	}
+	if tailnetDNS {
+		if ips := lookup(ctx, client, address); len(ips) > 0 {
+			logf("bektty: the tailnet's DNS answered for %s", address)
+			return ips
+		}
+	}
 	ips, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", address)
 	return ips
 }
 
-func contains(ips []netip.Addr, ip netip.Addr) bool {
-	for _, each := range ips {
-		if each == ip.Unmap() {
-			return true
+// lookup asks the node's resolver for the IPv4 and IPv6 addresses of name.
+func lookup(ctx context.Context, client *local.Client, name string) []netip.Addr {
+	var ips []netip.Addr
+	for _, kind := range []string{"A", "AAAA"} {
+		answer, _, err := client.QueryDNS(ctx, name, kind)
+		if err != nil {
+			continue
+		}
+		var parser dnsmessage.Parser
+		if _, err := parser.Start(answer); err != nil || parser.SkipAllQuestions() != nil {
+			continue
+		}
+		for {
+			header, err := parser.AnswerHeader()
+			if err != nil {
+				break
+			}
+			switch header.Type {
+			case dnsmessage.TypeA:
+				if record, err := parser.AResource(); err == nil {
+					ips = append(ips, netip.AddrFrom4(record.A))
+				}
+			case dnsmessage.TypeAAAA:
+				if record, err := parser.AAAAResource(); err == nil {
+					ips = append(ips, netip.AddrFrom16(record.AAAA))
+				}
+			default:
+				if parser.SkipAnswer() != nil {
+					return ips
+				}
+			}
 		}
 	}
-	return false
-}
-
-// longest returns the length of the longest prefix that contains ip, or -1 when none does.
-func longest(prefixes []netip.Prefix, ip netip.Addr) int {
-	bits := -1
-	for _, prefix := range prefixes {
-		if prefix.Contains(ip.Unmap()) && prefix.Bits() > bits {
-			bits = prefix.Bits()
-		}
-	}
-	return bits
+	return ips
 }
 
 // forward listens on a loopback port and connects each connection to host:port over the tailnet.

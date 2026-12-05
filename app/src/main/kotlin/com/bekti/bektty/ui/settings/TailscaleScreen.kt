@@ -62,6 +62,18 @@ fun TailscaleScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
         ) { Text(stringResource(R.string.tailscale_hostname)) }
         if (running && status.address != null) AddressRow(status.address!!)
 
+        SectionTitle(stringResource(R.string.tailscale_routing))
+        SwitchRow(
+            stringResource(R.string.tailscale_subnet_routes),
+            stringResource(R.string.tailscale_subnet_routes_summary),
+            settings.tailscaleSubnetRoutes
+        ) { on -> access.update { it.copy(tailscaleSubnetRoutes = on) } }
+        SwitchRow(
+            stringResource(R.string.tailscale_dns),
+            stringResource(R.string.tailscale_dns_summary),
+            settings.tailscaleDns
+        ) { on -> access.update { it.copy(tailscaleDns = on) } }
+
         if (!running) return@SettingsPage
         SectionTitle(stringResource(R.string.tailscale_tailnet))
         status.relay?.let { ValueRow(stringResource(R.string.tailscale_nearest_relay), it) }

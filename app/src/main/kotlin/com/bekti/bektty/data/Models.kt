@@ -76,7 +76,11 @@ data class Settings(
     /** Reaches tailnet hosts through BekTTY's own Tailscale node, without the Tailscale app's VPN. */
     val tailscaleEnabled: Boolean = false,
     /** The node's name in the tailnet. Empty uses the device's name with "-bektty". */
-    val tailscaleHostname: String = ""
+    val tailscaleHostname: String = "",
+    /** Reaches private networks that tailnet devices serve as subnet routes. */
+    val tailscaleSubnetRoutes: Boolean = true,
+    /** Looks up names with the tailnet's DNS first: MagicDNS names and split DNS domains. */
+    val tailscaleDns: Boolean = true
 ) {
     enum class AppTheme { System, Light, Dark }
 

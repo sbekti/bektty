@@ -228,6 +228,11 @@
     <string name="tailscale_hostname_invalid">Use lowercase letters, digits, and hyphens.</string>
     <string name="tailscale_address">Tailscale address</string>
     <string name="tailscale_copy_address">Copy address</string>
+    <string name="tailscale_routing">Routing</string>
+    <string name="tailscale_subnet_routes">Use subnet routes</string>
+    <string name="tailscale_subnet_routes_summary">Reach private networks that devices on your tailnet share. Hosts on the network this device is on stay on it.</string>
+    <string name="tailscale_dns">Use Tailscale DNS</string>
+    <string name="tailscale_dns_summary">Look up host names with your tailnet\'s DNS first, including MagicDNS names and split DNS domains.</string>
     <string name="tailscale_tailnet">Tailnet</string>
     <string name="tailscale_nearest_relay">Nearest relay</string>
     <string name="tailscale_devices">Devices</string>
@@ -428,6 +433,7 @@
     <string name="agent_auto">Never</string>
     <string name="agent_session">Once per session</string>
     <string name="agent_ask">Every time</string>
+    <string name="failure_tailscale_sign_in">%1$s is on your tailnet. Sign in to Tailscale in Settings to reach it.</string>
     <string name="failure_other">Couldn\'t connect to %1$s.</string>
     <string name="failure_jump_host_missing">This host\'s jump host was deleted. Edit the host and choose another.</string>
     <string name="failure_jump_host_loop">This host\'s jump hosts lead back to it. Edit the host and choose another jump host.</string>

@@ -27,6 +27,9 @@ class ConnectFailure(val reason: Reason, val detail: String? = null, cause: Thro
         Lost,
         JumpHostMissing,
         JumpHostLoop,
+
+        /** The host is on the tailnet, and BekTTY's Tailscale node needs a sign-in or an admin's approval. */
+        TailscaleSignIn,
         Other
     }
 
