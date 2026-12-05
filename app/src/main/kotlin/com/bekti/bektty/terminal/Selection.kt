@@ -22,24 +22,32 @@ fun TerminalEmulator.text(selection: Selection): String =
     screen.getSelectedText(selection.start.column, selection.start.row, selection.end.column, selection.end.row)
 
 /** The word at [cell], following lines that wrapped. Null on a space. */
-fun TerminalEmulator.wordAt(cell: Cell): Selection? = span(cell) { !it.isWhitespace() && it !in WORD_BREAKS }
+fun TerminalEmulator.wordAt(cell: Cell): Selection? = span(cell, chars { !it.isWhitespace() && it !in WORD_BREAKS })
+
+/** A web address on screen, and the cells that show it. */
+data class Link(val url: String, val cells: Selection)
 
 /**
  * The web address at [cell], if there is one: the OSC 8 hyperlink a program put there, or an
  * address in the text. Only web links open, so a program can't open other apps through one.
  */
-fun TerminalEmulator.linkAt(cell: Cell): String? {
-    screen.getLink(cell.column, cell.row)?.let { link ->
-        return link.takeIf { WEB_SCHEMES.any { scheme -> link.startsWith(scheme, ignoreCase = true) } }
+fun TerminalEmulator.linkAt(cell: Cell): Link? {
+    screen.getLink(cell.column, cell.row)?.let { url ->
+        if (WEB_SCHEMES.none { url.startsWith(it, ignoreCase = true) }) return null
+        val cells = span(cell) { screen.getLink(it.column, it.row) == url } ?: return null
+        return Link(url, cells)
     }
-    val span = span(cell) { !it.isWhitespace() } ?: return null
+    val span = span(cell, chars { !it.isWhitespace() }) ?: return null
     val text = text(span)
     // How far into the text the cell is. Each cell holds one character of a link.
     val offset = cellsBetween(span.start, cell)
     return LINK.findAll(text)
         .map { match -> match.range.first to trimLink(match.value) }
-        .firstOrNull { (start, link) -> offset in start until start + link.length }
-        ?.second
+        .firstOrNull { (start, url) -> offset in start until start + url.length }
+        ?.let { (start, url) ->
+            val first = cellAfter(span.start, start)
+            Link(url, Selection(first, cellAfter(first, url.length - 1)))
+        }
 }
 
 /** Every place [query] appears, ignoring case, from the oldest line to the newest. */
@@ -70,14 +78,17 @@ private fun TerminalEmulator.codePointAt(cell: Cell): Int {
     return if (index < line.spaceUsed) Character.codePointAt(line.mText, index) else ' '.code
 }
 
-/** The run of cells around [cell] whose characters pass [take], or null if [cell]'s doesn't. */
-private fun TerminalEmulator.span(cell: Cell, take: (Char) -> Boolean): Selection? {
-    fun takes(c: Cell) = codePointAt(c).let { Character.isBmpCodePoint(it).not() || take(it.toChar()) }
+/** Whether a cell's character passes [take]. Characters outside the BMP always pass. */
+private fun TerminalEmulator.chars(take: (Char) -> Boolean): (Cell) -> Boolean =
+    { cell -> codePointAt(cell).let { !Character.isBmpCodePoint(it) || take(it.toChar()) } }
+
+/** The run of cells around [cell] that pass [takes], following lines that wrapped, or null if [cell] doesn't. */
+private fun TerminalEmulator.span(cell: Cell, takes: (Cell) -> Boolean): Selection? {
     if (!takes(cell)) return null
     var start = cell
-    while (true) start = before(start)?.takeIf(::takes) ?: break
+    while (true) start = before(start)?.takeIf(takes) ?: break
     var end = cell
-    while (true) end = after(end)?.takeIf(::takes) ?: break
+    while (true) end = after(end)?.takeIf(takes) ?: break
     return Selection(start, end)
 }
 
@@ -95,6 +106,12 @@ private fun TerminalEmulator.after(cell: Cell): Cell? = when {
 
 private fun TerminalEmulator.cellsBetween(from: Cell, to: Cell): Int =
     (to.row - from.row) * mColumns + to.column - from.column
+
+/** The cell [count] cells after [from], following lines that wrapped. */
+private fun TerminalEmulator.cellAfter(from: Cell, count: Int): Cell {
+    val index = from.column + count
+    return Cell(index % mColumns, from.row + index / mColumns)
+}
 
 /** Drops punctuation that ends the sentence around a link, keeping a closing bracket the link opened. */
 private fun trimLink(link: String): String {

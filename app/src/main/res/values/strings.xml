@@ -264,6 +264,7 @@
     <string name="find_newer">Next match</string>
     <string name="close_find">Close find</string>
     <string name="paste">Paste</string>
+    <string name="open_link">Open link</string>
     <string name="paste_title">Paste text with line breaks?</string>
     <string name="paste_body">Each line might run as a command.</string>
     <string name="remote_copied">%1$s copied text to the clipboard</string>

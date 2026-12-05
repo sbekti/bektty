@@ -106,10 +106,13 @@ Uploads and forwards use an SSH connection of their own.
 
 ## Links
 
-Tap a web address to open it in your default browser. Programs can also mark
-text as a link with OSC 8, as Claude Code does inside tmux 3.4 or later, so
-links that wrap across lines or show a title still open. Elsewhere,
-`FORCE_HYPERLINK=1` turns them on in Claude Code. Only web links open.
+Tap a web address to open it in your default browser. With a mouse or
+touchpad, hold Ctrl to underline the link under the pointer, and Ctrl+click to
+open it, even in programs that use the mouse. Long-press or right-click a link
+to select all of it, with Open link and Copy. Programs can also mark text as a
+link with OSC 8, as Claude Code does inside tmux 3.4 or later, so links that
+wrap across lines or show a title still open. Elsewhere, `FORCE_HYPERLINK=1`
+turns them on in Claude Code. Only web links open.
 
 ## Tabs
 

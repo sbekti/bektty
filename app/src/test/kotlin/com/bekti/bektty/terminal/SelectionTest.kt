@@ -32,16 +32,16 @@ class SelectionTest {
 
     @Test fun findsLinksWithoutTheSentenceAroundThem() {
         show("(https://a.io/x).\nhttps://w.org/A_(b)")
-        assertEquals("https://a.io/x", emulator.linkAt(Cell(3, 0)))
-        assertEquals("https://w.org/A_(b)", emulator.linkAt(Cell(3, 1)))
+        assertEquals("https://a.io/x", emulator.linkAt(Cell(3, 0))?.url)
+        assertEquals("https://w.org/A_(b)", emulator.linkAt(Cell(3, 1))?.url)
         assertNull(emulator.linkAt(Cell(0, 0)))
     }
 
     @Test fun opensTheHyperlinkAProgramPutOnText() {
         // A long link broken onto two lines by the program, as Claude Code does, then plain text.
         show("\u001b]8;;https://github.com/o/r/pull/1\u001b\\PR #1 is\nready\u001b]8;;\u001b\\ now")
-        assertEquals("https://github.com/o/r/pull/1", emulator.linkAt(Cell(0, 0)))
-        assertEquals("https://github.com/o/r/pull/1", emulator.linkAt(Cell(2, 1)))
+        assertEquals("https://github.com/o/r/pull/1", emulator.linkAt(Cell(0, 0))?.url)
+        assertEquals("https://github.com/o/r/pull/1", emulator.linkAt(Cell(2, 1))?.url)
         assertNull(emulator.linkAt(Cell(7, 1)))
     }
 
@@ -49,7 +49,7 @@ class SelectionTest {
         show("\u001b]8;;https://a.io\u001b\\abc\u001b]8;;\u001b\\")
         show("\rx")
         assertNull(emulator.linkAt(Cell(0, 0)))
-        assertEquals("https://a.io", emulator.linkAt(Cell(1, 0)))
+        assertEquals("https://a.io", emulator.linkAt(Cell(1, 0))?.url)
         show("\u001b[2K")
         assertNull(emulator.linkAt(Cell(1, 0)))
     }
@@ -57,7 +57,18 @@ class SelectionTest {
     @Test fun keepsHyperlinksWhenLinesReflow() {
         show("0123456789012345\u001b]8;;https://a.io\u001b\\link\u001b]8;;\u001b\\")
         pane.resize(10, 4)
-        assertEquals("https://a.io", emulator.linkAt(Cell(7, 1)))
+        assertEquals("https://a.io", emulator.linkAt(Cell(7, 1))?.url)
+    }
+
+    @Test fun findsTheCellsOfALinkThatWraps() {
+        // The link starts after "see (" and wraps at column 20. Its closing bracket and dot are not part of it.
+        show("see (https://a.io/abcdefghijklm).")
+        assertEquals(Selection(Cell(5, 0), Cell(10, 1)), emulator.linkAt(Cell(2, 1))?.cells)
+    }
+
+    @Test fun findsTheCellsOfAHyperlink() {
+        show("go \u001b]8;;https://a.io\u001b\\here\u001b]8;;\u001b\\ now")
+        assertEquals(Selection(Cell(3, 0), Cell(6, 0)), emulator.linkAt(Cell(4, 0))?.cells)
     }
 
     @Test fun opensOnlyWebHyperlinks() {

@@ -28,6 +28,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withTranslation
+import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
 import com.termux.terminal.TerminalEmulator
 import com.termux.view.TerminalRenderer
@@ -155,6 +156,7 @@ class TerminalView(context: Context) : View(context) {
     private val dimPaint = Paint()
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outsidePaint = Paint()
+    private val linkPaint = Paint().apply { strokeWidth = density }
 
     /** What a touch or mouse drag is doing, once it is known. */
     private sealed interface Drag {
@@ -198,12 +200,11 @@ class TerminalView(context: Context) : View(context) {
 
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 if (clearSelection()) return true
-                val paneId = paneAt(e.x, e.y) ?: return false
-                val link = cellAt(paneId, e.x, e.y)?.let { panes[paneId]?.emulator?.linkAt(it) }
-                if (link != null) {
-                    open(link)
+                linkUnder(e.x, e.y)?.let { (_, link) ->
+                    open(link.url)
                     return true
                 }
+                val paneId = paneAt(e.x, e.y) ?: return false
                 focus(paneId)
                 if (!hasHardwareKeyboard()) {
                     context.getSystemService(InputMethodManager::class.java).showSoftInput(this@TerminalView, 0)
@@ -215,7 +216,8 @@ class TerminalView(context: Context) : View(context) {
                 val paneId = paneAt(e.x, e.y) ?: return
                 val cell = cellAt(paneId, e.x, e.y) ?: return
                 val pane = panes[paneId] ?: return
-                val word = pane.emulator.wordAt(cell) ?: Selection(cell, cell)
+                // A link is selected whole, and the toolbar offers to open it.
+                val word = pane.emulator.linkAt(cell)?.cells ?: pane.emulator.wordAt(cell) ?: Selection(cell, cell)
                 focus(paneId)
                 select(pane, word, touch = true)
                 drag = Drag.Select(paneId, word)
@@ -358,6 +360,7 @@ class TerminalView(context: Context) : View(context) {
         canvas.drawColor(scheme.background)
         val tree = tree ?: return
         val leaves = tree.leaves()
+        val hovered = hoveredLink()
         for (leaf in leaves) {
             val pane = panes[leaf.id] ?: continue
             pane.applyScheme(scheme)
@@ -381,6 +384,7 @@ class TerminalView(context: Context) : View(context) {
                         false, focused
                     )
                 }
+                if (hovered?.first === pane) drawUnderline(this, pane, hovered.second.cells, rect.rows)
                 if (!focused && leaves.size > 1) drawRect(0f, 0f, width, height, dimPaint)
             }
             if (handles && selection != null) drawHandles(canvas, leaf, pane, selection)
@@ -394,6 +398,19 @@ class TerminalView(context: Context) : View(context) {
         drawDividers(canvas, tree)
         (drag as? Drag.Divider)?.let { drawDraggedDivider(canvas, it) }
         toolbar?.invalidateContentRect()
+    }
+
+    /** Underlines [cells] of [pane], as iTerm2 underlines the link under the pointer while Cmd is down. */
+    private fun drawUnderline(canvas: Canvas, pane: TerminalPane, cells: Selection, rows: Int) {
+        linkPaint.color = scheme.foreground
+        for (row in cells.start.row..cells.end.row) {
+            val shown = row + pane.scrollback
+            if (shown !in 0 until rows) continue
+            val first = if (row == cells.start.row) cells.start.column else 0
+            val last = if (row == cells.end.row) cells.end.column else pane.emulator.mColumns - 1
+            val y = (shown + 1) * cellHeight - linkPaint.strokeWidth
+            canvas.drawLine(first * cellWidth, y, (last + 1) * cellWidth, y, linkPaint)
+        }
     }
 
     /** Draws a line through the middle of each one-cell gap between panes. */
@@ -680,6 +697,13 @@ class TerminalView(context: Context) : View(context) {
         val cell = cellAt(paneId, x, y) ?: return null
         focus(paneId)
         handles = false
+        // Ctrl+click opens a link even in programs that track the mouse, as Cmd+click does in iTerm2.
+        if (event.metaState and KeyEvent.META_CTRL_ON != 0) {
+            pane.emulator.linkAt(cell)?.let {
+                open(it.url)
+                return null
+            }
+        }
         // Shift selects even in programs that track the mouse, as in other terminals.
         if (pane.emulator.isMouseTrackingActive && pane.scrollback == 0 &&
             event.metaState and KeyEvent.META_SHIFT_ON == 0
@@ -687,12 +711,6 @@ class TerminalView(context: Context) : View(context) {
             clearSelection()
             pane.emulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, cell.column + 1, cell.row + 1, true)
             return Drag.Mouse(paneId)
-        }
-        if (event.metaState and KeyEvent.META_CTRL_ON != 0) {
-            pane.emulator.linkAt(cell)?.let {
-                open(it)
-                return null
-            }
         }
         val now = event.eventTime
         val double = cell == lastClickCell && now - lastClick <= ViewConfiguration.getDoubleTapTimeout()
@@ -704,11 +722,24 @@ class TerminalView(context: Context) : View(context) {
         return Drag.Select(paneId, anchor, keep = double)
     }
 
-    // A right click opens the copy and paste menu.
+    // A right click opens the copy and paste menu. On a link, it selects the link, as a long press does.
     override fun performContextClick(x: Float, y: Float): Boolean {
         super.performContextClick(x, y)
-        showToolbar(RectF(x, y, x, y))
+        val (pane, link) = linkUnder(x, y) ?: run {
+            showToolbar(RectF(x, y, x, y))
+            return true
+        }
+        select(pane, link.cells, touch = false)
+        showToolbar(null)
         return true
+    }
+
+    /** The pane and link under the point, if any. */
+    private fun linkUnder(x: Float, y: Float): Pair<TerminalPane, Link>? {
+        val paneId = paneAt(x, y) ?: return null
+        val pane = panes[paneId] ?: return null
+        val link = cellAt(paneId, x, y)?.let(pane.emulator::linkAt) ?: return null
+        return pane to link
     }
 
     private var wheelRemainder = 0f
@@ -727,9 +758,45 @@ class TerminalView(context: Context) : View(context) {
         return super.onGenericMotionEvent(event)
     }
 
+    // Where the mouse pointer is, NaN when it isn't over the view, and whether Ctrl is down.
+    private var hoverX = Float.NaN
+    private var hoverY = Float.NaN
+    private var ctrlDown = false
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) {
+            hoverX = Float.NaN
+            hoverY = Float.NaN
+        } else {
+            hoverX = event.x
+            hoverY = event.y
+        }
+        val wasUnderlined = hoveredLink() != null
+        ctrlDown = event.metaState and KeyEvent.META_CTRL_ON != 0
+        if (wasUnderlined || hoveredLink() != null) invalidate()
+        super.onHoverEvent(event)
+        // Taking hover events keeps them coming while the pointer is over the view.
+        return true
+    }
+
+    /** Underlines the link under the pointer as soon as Ctrl goes down or up, without waiting for the pointer to move. */
+    private fun ctrlChanged(event: KeyEvent) {
+        if (event.isCtrlPressed == ctrlDown) return
+        ctrlDown = event.isCtrlPressed
+        if (hoverX.isNaN()) return
+        invalidate()
+        // Asks the system to resolve the pointer again, with the new state.
+        pointerIcon = null
+    }
+
+    /** The link under the mouse pointer while Ctrl is down, which Ctrl+click opens. */
+    private fun hoveredLink(): Pair<TerminalPane, Link>? =
+        if (ctrlDown && !hoverX.isNaN()) linkUnder(hoverX, hoverY) else null
+
     override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon {
         val divider = dividerAt(event.getX(pointerIndex), event.getY(pointerIndex), cellWidth * HALF)
         val type = when {
+            divider == null && hoveredLink() != null -> PointerIcon.TYPE_HAND
             divider == null -> PointerIcon.TYPE_TEXT
             divider.group.horizontal -> PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW
             else -> PointerIcon.TYPE_VERTICAL_DOUBLE_ARROW
@@ -819,6 +886,7 @@ class TerminalView(context: Context) : View(context) {
         toolbar = startActionMode(
             object : ActionMode.Callback2() {
                 override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                    if (selectedLink() != null) menu.add(Menu.NONE, OPEN, Menu.NONE, R.string.open_link)
                     if (selected() != null) menu.add(Menu.NONE, COPY, Menu.NONE, android.R.string.copy)
                     menu.add(Menu.NONE, PASTE, Menu.NONE, android.R.string.paste)
                     return true
@@ -828,7 +896,13 @@ class TerminalView(context: Context) : View(context) {
 
                 override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
                     when (item.itemId) {
+                        OPEN -> selectedLink()?.let { link ->
+                            clearSelection()
+                            open(link.url)
+                        }
+
                         COPY -> copySelection()
+
                         PASTE -> onPaste()
                     }
                     mode.finish()
@@ -853,9 +927,16 @@ class TerminalView(context: Context) : View(context) {
 
     private fun selectedText(): String? = selected()?.let { pane -> pane.selection?.let(pane.emulator::text) }
 
-    /** Copies the selected text, then clears the selection. */
+    /** The link the selection covers exactly, as after a long press on one. */
+    private fun selectedLink(): Link? {
+        val pane = selected() ?: return null
+        val selection = pane.selection ?: return null
+        return pane.emulator.linkAt(selection.start)?.takeIf { it.cells == selection }
+    }
+
+    /** Copies the selected text, or the address of a selected link, then clears the selection. */
     fun copySelection(): Boolean {
-        val text = selectedText() ?: return false
+        val text = selectedLink()?.url ?: selectedText() ?: return false
         clearSelection()
         if (text.isNotEmpty()) onCopy(text, false)
         return true
@@ -898,9 +979,15 @@ class TerminalView(context: Context) : View(context) {
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection = input.connect(this, outAttrs)
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        ctrlChanged(event)
         // The cursor shows while typing, then blinks again.
         restartBlink()
         return onShortcut(event) || input.keyDown(keyCode, event) || super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        ctrlChanged(event)
+        return super.onKeyUp(keyCode, event)
     }
 
     private var blinkOn = true
@@ -986,5 +1073,6 @@ class TerminalView(context: Context) : View(context) {
         private const val MAX_WHEEL_REPORTS = 32
         private const val COPY = 1
         private const val PASTE = 2
+        private const val OPEN = 3
     }
 }
