@@ -215,7 +215,6 @@ class RemoteTools internal constructor(private val connector: Connector, private
     }
 
     private companion object {
-        const val LOOPBACK = "127.0.0.1"
         const val FIRST_UNPRIVILEGED_PORT = 1024
         const val PRIVATE_DIRECTORY = 0x1C0 // 0700
         const val PRIVATE_FILE = 0x180 // 0600

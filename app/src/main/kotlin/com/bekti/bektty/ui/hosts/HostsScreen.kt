@@ -57,6 +57,7 @@ import com.bekti.bektty.data.Host
 import com.bekti.bektty.session.Status
 import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.ui.components.ConfirmDialog
+import com.bekti.bektty.ui.components.DisconnectDialog
 import com.bekti.bektty.ui.components.MenuItem
 import com.bekti.bektty.ui.components.TooltipIconButton
 import com.bekti.bektty.ui.components.onSecondaryClick
@@ -127,13 +128,7 @@ fun HostsScreen(viewModel: HostsViewModel, onConnect: (Host) -> Unit, onSettings
 
     disconnecting?.let { id ->
         val workspace = state.open[id] ?: return@let
-        ConfirmDialog(
-            title = stringResource(R.string.disconnect_title, workspace.host.displayName),
-            text = stringResource(R.string.disconnect_body),
-            confirmLabel = stringResource(R.string.disconnect),
-            onConfirm = workspace::disconnect,
-            onDismiss = { disconnecting = null }
-        )
+        DisconnectDialog(workspace) { disconnecting = null }
     }
 }
 

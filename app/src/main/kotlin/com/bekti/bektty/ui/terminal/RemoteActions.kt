@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.Forward
+import com.bekti.bektty.session.LOOPBACK
 import com.bekti.bektty.session.ListeningPort
 import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.ui.components.TooltipIconButton
@@ -268,7 +269,6 @@ internal fun Resources.toolFailure(error: Throwable, host: String): String = whe
     else -> error.message ?: failureMessage(ConnectFailure.from(error), host)
 }
 
-private const val LOOPBACK = "127.0.0.1"
 private val VALID_PORTS = 1..65_535
 
 // Claude Code and Codex read these.

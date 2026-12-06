@@ -7,6 +7,7 @@ import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.leaves
 import java.io.ByteArrayOutputStream
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,7 +42,7 @@ internal class TmuxClient(
     private val onCopy: (text: String) -> Unit = {},
     private val log: Logger = Logger("tmux"),
     /** Milliseconds on a clock that only moves forward. */
-    private val clock: () -> Long = { System.nanoTime() / NANOS_PER_MS }
+    private val clock: () -> Long = { System.nanoTime().nanoseconds.inWholeMilliseconds }
 ) {
     private var limited = false
 
@@ -712,7 +713,6 @@ internal class TmuxClient(
         const val MAX_WAITING = 4_096
         const val MAX_NAME = 100
         const val PAUSE_AFTER_SECONDS = 10
-        const val NANOS_PER_MS = 1_000_000L
         const val MILLIS_PER_SECOND = 1_000.0
         const val STALL_MS = 15_000L
         const val SLOW_REPLY_MS = 1_000L

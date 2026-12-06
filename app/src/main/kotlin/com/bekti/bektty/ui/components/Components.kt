@@ -50,6 +50,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_MEDIUM_LOWER_BOUND
 import com.bekti.bektty.R
+import com.bekti.bektty.session.Workspace
 
 /** True when the window is phone-sized (narrower than 600 dp). */
 @Composable
@@ -100,6 +101,16 @@ fun MenuItem(
         }
     )
 }
+
+/** Asks before ending [workspace]'s connection, which stops its programs. */
+@Composable
+fun DisconnectDialog(workspace: Workspace, onDismiss: () -> Unit) = ConfirmDialog(
+    title = stringResource(R.string.disconnect_title, workspace.host.displayName),
+    text = stringResource(R.string.disconnect_body),
+    confirmLabel = stringResource(R.string.disconnect),
+    onConfirm = workspace::disconnect,
+    onDismiss = onDismiss
+)
 
 /** A confirmation for an action that can't be undone. */
 @Composable

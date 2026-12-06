@@ -15,6 +15,8 @@ import com.bekti.bektty.terminal.Alert
 import com.bekti.bektty.terminal.CellRect
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -151,10 +153,10 @@ abstract class Workspace internal constructor(
     internal fun checkConnection() {
         if (status != Status.Connected || checking?.isActive == true) return
         checking = scope.launch {
-            val started = System.nanoTime()
+            val started = TimeSource.Monotonic.markNow()
             val answered = withTimeoutOrNull(PROBE_TIMEOUT_MS) { probe() } ?: false
             if (answered) {
-                log.info("connection check answered in ${(System.nanoTime() - started) / NANOS_PER_MS} ms")
+                log.info("connection check answered in ${started.elapsedNow().inWholeMilliseconds} ms")
             } else {
                 log.warn("connection check got no answer, reconnecting")
                 reset()
@@ -301,7 +303,7 @@ abstract class Workspace internal constructor(
                 status = if (first) Status.Connecting else Status.Reconnecting
                 if (attempt > 0) {
                     // Wait out the backoff, or less if the device joins a network.
-                    withTimeoutOrNull(BACKOFF_SECONDS[attempt] * MILLIS) { network.first() }
+                    withTimeoutOrNull(BACKOFF_SECONDS[attempt].seconds) { network.first() }
                 }
                 try {
                     log.info(
@@ -367,9 +369,7 @@ abstract class Workspace internal constructor(
     private companion object {
         const val DEFAULT_COLUMNS = 80
         const val DEFAULT_ROWS = 24
-        const val MILLIS = 1_000L
         const val PROBE_TIMEOUT_MS = 10_000L
-        const val NANOS_PER_MS = 1_000_000L
         const val MINUTES_PER_HOUR = 60
         val BACKOFF_SECONDS = listOf(0L, 1, 2, 4, 8, 15, 30)
 

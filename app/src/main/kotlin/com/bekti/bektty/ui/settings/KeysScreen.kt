@@ -10,7 +10,6 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -46,6 +45,7 @@ import com.bekti.bektty.data.KnownHost
 import com.bekti.bektty.data.SshKey
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.ui.components.ConfirmDialog
+import com.bekti.bektty.ui.components.MenuItem
 import com.bekti.bektty.ui.components.TooltipIconButton
 import com.bekti.bektty.ui.components.copyText
 import com.bekti.bektty.ui.components.onSecondaryClick
@@ -239,20 +239,10 @@ private fun KeyRow(key: SshKey, onCopy: () -> Unit, onRename: () -> Unit, onDele
             Box {
                 TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { menu = true })
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    listOf(
-                        Triple(R.string.copy_public_key, R.drawable.ic_content_copy, onCopy),
-                        Triple(R.string.rename, R.drawable.ic_edit, onRename),
-                        Triple(R.string.delete, R.drawable.ic_delete, onDelete)
-                    ).forEach { (label, icon, action) ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(label)) },
-                            leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                action()
-                            }
-                        )
-                    }
+                    val close = { menu = false }
+                    MenuItem(R.string.copy_public_key, R.drawable.ic_content_copy, close, onClick = onCopy)
+                    MenuItem(R.string.rename, R.drawable.ic_edit, close, onClick = onRename)
+                    MenuItem(R.string.delete, R.drawable.ic_delete, close, onClick = onDelete)
                 }
             }
         },

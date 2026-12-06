@@ -33,7 +33,9 @@ internal fun parseListeningPorts(output: String): List<ListeningPort> = output.l
 private const val LISTEN = "LISTEN"
 private const val LOCAL_COLUMN = 3
 private const val SSH_PORT = 22
-private const val LOOPBACK = "127.0.0.1"
+
+/** The IPv4 loopback address. */
+internal const val LOOPBACK = "127.0.0.1"
 private val WHITESPACE = Regex("\\s+")
 private val PROGRAM = Regex("users:\\(\\(\"([^\"]+)\"")
 private val WILDCARDS = setOf("*", "0.0.0.0", "::", "")

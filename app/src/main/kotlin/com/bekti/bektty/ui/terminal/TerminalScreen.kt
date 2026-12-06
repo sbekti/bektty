@@ -78,6 +78,7 @@ import com.bekti.bektty.terminal.TerminalView
 import com.bekti.bektty.terminal.neighbor
 import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
+import com.bekti.bektty.ui.components.DisconnectDialog
 import com.termux.terminal.TerminalEmulator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -385,13 +386,7 @@ private fun TerminalContent(
             onDismiss = { confirm = null }
         )
 
-        Confirm.Disconnect -> ConfirmDialog(
-            title = stringResource(R.string.disconnect_title, workspace.host.displayName),
-            text = stringResource(R.string.disconnect_body),
-            confirmLabel = stringResource(R.string.disconnect),
-            onConfirm = workspace::disconnect,
-            onDismiss = { confirm = null }
-        )
+        Confirm.Disconnect -> DisconnectDialog(workspace) { confirm = null }
 
         is Confirm.Paste -> PasteDialog(
             text = pending.text,

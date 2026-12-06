@@ -291,7 +291,6 @@ internal class Connector(
         const val PASSWORD_ATTEMPTS = 3
         const val KEEP_ALIVE_MS = 15_000L
         const val TIMEOUT_MS = 15_000L
-        const val LOOPBACK = "127.0.0.1"
     }
 }
 

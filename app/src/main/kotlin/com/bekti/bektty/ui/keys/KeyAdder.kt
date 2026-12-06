@@ -19,8 +19,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Surface
@@ -38,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
 import com.bekti.bektty.data.KeyImport
 import com.bekti.bektty.data.SshKey
+import com.bekti.bektty.ui.components.MenuItem
 import com.bekti.bektty.ui.components.copyText
 import com.bekti.bektty.ui.components.pasteText
 import kotlinx.coroutines.CoroutineScope
@@ -183,20 +181,9 @@ fun rememberKeyAdder(actions: KeyActions, onAdded: (SshKey, Boolean) -> Unit, on
 /** The three ways to add a key, as items for a dropdown menu. [close] dismisses the menu. */
 @Composable
 fun AddKeyMenuItems(adder: KeyAdder, close: () -> Unit) {
-    listOf(
-        Triple(R.string.generate_key, R.drawable.ic_key, adder::generate),
-        Triple(R.string.paste_key, R.drawable.ic_content_paste, adder::paste),
-        Triple(R.string.import_key, R.drawable.ic_upload_file, adder::importFile)
-    ).forEach { (label, icon, action) ->
-        DropdownMenuItem(
-            text = { Text(stringResource(label)) },
-            leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
-            onClick = {
-                close()
-                action()
-            }
-        )
-    }
+    MenuItem(R.string.generate_key, R.drawable.ic_key, close, onClick = adder::generate)
+    MenuItem(R.string.paste_key, R.drawable.ic_content_paste, close, onClick = adder::paste)
+    MenuItem(R.string.import_key, R.drawable.ic_upload_file, close, onClick = adder::importFile)
 }
 
 /** Asks for the passphrase of an encrypted key, when one is waiting. */
