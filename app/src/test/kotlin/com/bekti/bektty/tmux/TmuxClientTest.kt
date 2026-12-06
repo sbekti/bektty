@@ -88,6 +88,14 @@ class TmuxClientTest {
         assertTrue(sent.last().startsWith("list-windows"))
     }
 
+    @Test fun leavesTheWindowSizeAloneUntilItHasASizeOfItsOwn() {
+        reply() // The reply to the attach itself.
+        assertTrue(sent.none { it.startsWith("refresh-client -C") })
+        sent.clear()
+        client.resize(100, 30)
+        assertEquals(listOf("refresh-client -C 100x30", "display-message -p '#{window_width} #{window_height}'"), sent)
+    }
+
     @Test fun takesOverARunningClientAfterItsMarkerAndContinuesItsPanes() {
         client.resize(100, 30)
         client.resume()

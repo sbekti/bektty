@@ -177,6 +177,10 @@ abstract class Workspace internal constructor(
     protected var rows = DEFAULT_ROWS
         private set
 
+    /** Whether [columns] and [rows] come from the terminal area, which is measured once it is on screen. */
+    protected var measured = false
+        private set
+
     private val prompts = Mutex()
     private var connecting: Job? = null
     private var ended = false
@@ -250,9 +254,10 @@ abstract class Workspace internal constructor(
     fun retry() = reconnect(attempts = BACKOFF_SECONDS.size)
 
     fun resize(columns: Int, rows: Int) {
-        if (columns < 1 || rows < 1 || (columns == this.columns && rows == this.rows)) return
+        if (columns < 1 || rows < 1 || (measured && columns == this.columns && rows == this.rows)) return
         this.columns = columns
         this.rows = rows
+        measured = true
         layout()
     }
 

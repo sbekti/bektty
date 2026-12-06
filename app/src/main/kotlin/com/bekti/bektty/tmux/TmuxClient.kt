@@ -299,8 +299,11 @@ internal class TmuxClient(
     /** Sets the size of the area the panes share. tmux lays the panes out in it. */
     fun resize(columns: Int, rows: Int) {
         if (size == columns to rows) return
+        val first = size == null
         size = columns to rows
-        if (ready) command("refresh-client -C ${columns}x$rows")
+        if (!ready) return
+        command("refresh-client -C ${columns}x$rows")
+        if (first) checkLimit()
     }
 
     /**

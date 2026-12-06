@@ -89,7 +89,9 @@ internal class TmuxWorkspace(
             },
             log = tmuxLog
         )
-        tmux.resize(columns, rows)
+        // Until the terminal area is measured, the windows keep their size. A placeholder size would
+        // shrink them for a moment, and tmux would push lines that rewrap into the panes' history.
+        if (measured) tmux.resize(columns, rows)
         // A resumed Eternal Terminal session still runs the tmux client this one replaces.
         val resumed = (stream as? EternalStream)?.resumed == true
         if (resumed) tmux.resume()
