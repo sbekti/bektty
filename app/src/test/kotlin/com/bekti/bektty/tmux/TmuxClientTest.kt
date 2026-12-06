@@ -1,6 +1,7 @@
 package com.bekti.bektty.tmux
 
 import com.bekti.bektty.session.ConnectFailure
+import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
 import kotlinx.coroutines.test.TestScope
@@ -252,6 +253,18 @@ class TmuxClientTest {
         val group = windows[0].tree as SplitTree.Group
         client.resize(group, 1, 40)
         assertEquals("resize-pane -t %2 -x 40", sent.last())
+    }
+
+    @Test fun movesAPaneBesideAnotherOrSwapsThemKeepingItActive() {
+        oneWindow()
+        sent.clear()
+        client.movePane("%3", "%4", Direction.Left)
+        client.movePane("%3", "%4", Direction.Down)
+        client.swapPanes("%3", "%4")
+        assertEquals(
+            listOf("move-pane -s %3 -t %4 -h -b", "move-pane -s %3 -t %4 -v", "swap-pane -d -s %3 -t %4"),
+            sent
+        )
     }
 
     @Test fun continuesAPanePausedWhileItLoadedOnlyAfterLoadingItAgain() {

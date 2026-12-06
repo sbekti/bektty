@@ -29,6 +29,24 @@ fun SplitTree.groups(): List<SplitTree.Group> = when (this) {
 
 enum class Direction { Left, Right, Up, Down }
 
+/** Whether a split toward this side puts panes side by side, rather than stacked. */
+val Direction.horizontal get() = this == Direction.Left || this == Direction.Right
+
+/** Whether a split toward this side puts the new pane first. */
+val Direction.before get() = this == Direction.Left || this == Direction.Up
+
+/**
+ * Where a pane dropped on another pane goes, from where it was dropped in fractions of that pane's
+ * width ([x]) and height ([y]). The middle third trades the two panes and returns null. Elsewhere the
+ * pane goes beside the other, on the nearest side.
+ */
+fun dropSide(x: Float, y: Float): Direction? {
+    val middle = 1f / 3..2f / 3
+    if (x in middle && y in middle) return null
+    return listOf(Direction.Left to x, Direction.Right to 1 - x, Direction.Up to y, Direction.Down to 1 - y)
+        .minBy { it.second }.first
+}
+
 /** The pane next to pane [id] in [direction], or null at the edge. */
 fun SplitTree.neighbor(id: String, direction: Direction): String? {
     val leaves = leaves()
@@ -118,6 +136,23 @@ sealed interface LocalLayout {
         }
 
         is Split -> copy(first = first.swap(a, b), second = second.swap(a, b))
+    }
+
+    /** Moves pane [id] to the [side] of pane [target], splitting the space [target] had in half. */
+    fun move(id: String, target: String, side: Direction): LocalLayout {
+        val ids = panes()
+        if (id == target || id !in ids || target !in ids) return this
+        return remove(id)?.besides(target, id, side) ?: this
+    }
+
+    private fun besides(target: String, id: String, side: Direction): LocalLayout = when (this) {
+        is Pane -> when {
+            this.id != target -> this
+            side.before -> Split(side.horizontal, Pane(id), this)
+            else -> Split(side.horizontal, this, Pane(id))
+        }
+
+        is Split -> copy(first = first.besides(target, id, side), second = second.besides(target, id, side))
     }
 
     /** This layout without pane [id], or null when it was the only pane. */

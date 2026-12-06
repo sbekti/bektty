@@ -50,6 +50,40 @@ class LayoutTest {
         assertEquals(CellRect(40, 12, 41, 12), rects["a"])
     }
 
+    @Test fun movingAPaneSplitsTheTargetInHalfAsTmuxMovePaneDoes() {
+        val (a, b, c) = listOf("a", "b", "c").map { LocalLayout.Pane(it) }
+        assertEquals(
+            LocalLayout.Split(false, LocalLayout.Split(true, a, b), c),
+            threePanes().move("a", "b", Direction.Left)
+        )
+        assertEquals(
+            LocalLayout.Split(true, a, LocalLayout.Split(true, c, b)),
+            threePanes().move("b", "c", Direction.Right)
+        )
+        assertEquals(
+            LocalLayout.Split(true, LocalLayout.Split(false, a, c), b),
+            threePanes().move("c", "a", Direction.Down)
+        )
+    }
+
+    @Test fun movingAPaneOntoItselfOrAMissingPaneChangesNothing() {
+        assertEquals(threePanes(), threePanes().move("a", "a", Direction.Right))
+        assertEquals(threePanes(), threePanes().move("a", "x", Direction.Right))
+        assertEquals(threePanes(), threePanes().move("x", "a", Direction.Right))
+    }
+
+    @Test fun aDropInTheMiddleSwapsAndNearAnEdgeGoesToThatSide() {
+        assertNull(dropSide(0.5f, 0.5f))
+        assertNull(dropSide(0.4f, 0.6f))
+        assertEquals(Direction.Left, dropSide(0.1f, 0.5f))
+        assertEquals(Direction.Right, dropSide(0.9f, 0.4f))
+        assertEquals(Direction.Up, dropSide(0.5f, 0.2f))
+        assertEquals(Direction.Down, dropSide(0.6f, 0.95f))
+        // Near a corner, the nearer edge wins.
+        assertEquals(Direction.Up, dropSide(0.2f, 0.1f))
+        assertEquals(Direction.Left, dropSide(0.1f, 0.2f))
+    }
+
     @Test fun removingAPaneGivesItsSpaceBack() {
         val layout = LocalLayout.Pane("a").split("a", "b", horizontal = true)
         assertEquals(LocalLayout.Pane("b"), layout.remove("a"))

@@ -3,8 +3,11 @@ package com.bekti.bektty.tmux
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.shellQuote
+import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
+import com.bekti.bektty.terminal.before
+import com.bekti.bektty.terminal.horizontal
 import com.bekti.bektty.terminal.leaves
 import java.io.ByteArrayOutputStream
 import kotlin.time.Duration.Companion.nanoseconds
@@ -618,6 +621,14 @@ internal class TmuxClient(
 
     /** Swaps pane [id] with the [next] pane or the previous one. tmux keeps it the active pane. */
     fun swapPane(id: String, next: Boolean) = command("swap-pane ${if (next) "-D" else "-U"} -t $id")
+
+    /** Moves pane [id] to the [side] of pane [target], which shares its space with it. tmux makes [id] active. */
+    fun movePane(id: String, target: String, side: Direction) = command(
+        "move-pane -s $id -t $target ${if (side.horizontal) "-h" else "-v"}${if (side.before) " -b" else ""}"
+    )
+
+    /** Swaps panes [id] and [other]. With -d, the active pane stays active in its new place. */
+    fun swapPanes(id: String, other: String) = command("swap-pane -d -s $id -t $other")
 
     fun detach() = command("detach-client")
 

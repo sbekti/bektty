@@ -458,6 +458,8 @@ private fun TabSwitcher(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
 /** What the terminal's menu does. [extraKeys] is there only while a hardware keyboard is attached. */
 internal class TerminalMenuActions(
     val closePane: () -> Unit,
+    /** Moves the focused pane to where the next touch lands. */
+    val movePane: () -> Unit,
     val find: () -> Unit,
     val uploadFile: () -> Unit,
     val portForwarding: () -> Unit,
@@ -511,6 +513,14 @@ private fun TerminalMenu(workspace: Workspace, actions: TerminalMenuActions) {
                         Shortcut.keys(Shortcut.Zoom),
                         workspace::zoom
                     )
+                    if (workspace.selected?.canMovePanes == true) {
+                        MenuItem(
+                            R.string.move_pane,
+                            R.drawable.ic_open_with,
+                            close,
+                            onClick = actions.movePane
+                        )
+                    }
                     MenuItem(
                         R.string.close_pane,
                         R.drawable.ic_close,

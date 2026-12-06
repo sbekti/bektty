@@ -13,6 +13,7 @@ import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.terminal.Alert
 import com.bekti.bektty.terminal.CellRect
+import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
 import kotlin.time.Duration.Companion.seconds
@@ -55,6 +56,9 @@ class Tab internal constructor(val id: String) {
         internal set
 
     val focused: TerminalPane? get() = panes[focusedId]
+
+    /** Whether a pane can move elsewhere in this tab: another pane is there, and no zoom hides it. */
+    val canMovePanes: Boolean get() = !zoomed && panes.size > 1
     val title: String? get() = name ?: focused?.title
 }
 
@@ -213,6 +217,12 @@ abstract class Workspace internal constructor(
      * going round at the ends. The pane keeps the focus in its new place.
      */
     abstract fun swapPane(next: Boolean)
+
+    /** Moves pane [paneId] of [tab] to the [side] of pane [target], which shares its space with it. */
+    abstract fun movePane(tab: Tab, paneId: String, target: String, side: Direction)
+
+    /** Swaps panes [paneId] and [other] of [tab]. Focus stays with the pane it was on. */
+    abstract fun swapPanes(tab: Tab, paneId: String, other: String)
 
     abstract fun focus(tab: Tab, paneId: String)
 

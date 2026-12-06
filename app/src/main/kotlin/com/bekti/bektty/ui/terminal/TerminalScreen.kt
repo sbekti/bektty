@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -146,7 +147,24 @@ private fun TerminalContent(
     val copiedMessage = stringResource(R.string.remote_copied, hostName)
     val uploadingMessage = stringResource(R.string.upload_progress)
     var forwarding by remember { mutableStateOf(false) }
+    // The tab whose focused pane the next touch moves, after Move pane in the menu.
+    var movingIn by remember { mutableStateOf<Tab?>(null) }
+    val selected = workspace.selected
+    val moving = selected != null && movingIn == selected && selected.canMovePanes
+    val moveHint = stringResource(R.string.move_pane_hint)
+    val cancelLabel = stringResource(R.string.cancel)
     DarkSystemBars(LocalTerminalScheme.current.dark)
+
+    // Moving ends when another tab shows or no other pane is left, and the hint goes with it.
+    LaunchedEffect(moving) {
+        if (!moving) {
+            movingIn = null
+        } else if (snackbar.showSnackbar(moveHint, cancelLabel, duration = SnackbarDuration.Indefinite) ==
+            SnackbarResult.ActionPerformed
+        ) {
+            movingIn = null
+        }
+    }
 
     fun send(sequence: KeySequence) {
         val input = view?.input ?: return
@@ -286,6 +304,7 @@ private fun TerminalContent(
     KeyboardShortcuts()
 
     FullScreen(fullScreen) { fullScreen = false }
+    BackHandler(enabled = moving) { movingIn = null }
     val fullScreenHint = stringResource(R.string.full_screen_hint)
     LaunchedEffect(fullScreen) { if (fullScreen) snackbar.showSnackbar(fullScreenHint) }
     KeepScreenOn(settings.keepScreenOn && workspace.status == Status.Connected)
@@ -298,6 +317,7 @@ private fun TerminalContent(
                 onCloseTab = { confirm = Confirm.CloseTab(it) },
                 menu = TerminalMenuActions(
                     closePane = { confirm = Confirm.ClosePane },
+                    movePane = { movingIn = workspace.selected },
                     find = { finding = true },
                     uploadFile = {
                         pickFile.launch(arrayOf("*/*"))
@@ -344,7 +364,9 @@ private fun TerminalContent(
                     onImage = ::pasteFile,
                     onCopy = ::copy,
                     onOpenLink = ::openLink,
-                    onFontSize = onFontSize
+                    onFontSize = onFontSize,
+                    moving = moving,
+                    onMoveEnd = { movingIn = null }
                 )
                 if (!workspace.started) StartingUp(workspace, status)
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
@@ -469,7 +491,9 @@ private fun TerminalArea(
     onImage: (Uri, () -> Unit) -> Unit,
     onCopy: (String, Boolean) -> Unit,
     onOpenLink: (String) -> Unit,
-    onFontSize: (Int) -> Unit
+    onFontSize: (Int) -> Unit,
+    moving: Boolean,
+    onMoveEnd: () -> Unit
 ) {
     val tab = workspace.selected
     val scheme = LocalTerminalScheme.current
@@ -512,9 +536,17 @@ private fun TerminalArea(
             view.onCopy = onCopy
             view.onOpenLink = onOpenLink
             view.onFontSize = onFontSize
+            view.moving = moving
+            view.onMoveEnd = onMoveEnd
             if (tab == null) return@AndroidView
             view.onFocusPane = { workspace.focus(tab, it) }
             view.onResizeSplit = { group, index, size -> workspace.resizeSplit(tab, group, index, size) }
+            view.onMovePane = { paneId, target, side ->
+                when (side) {
+                    null -> workspace.swapPanes(tab, paneId, target)
+                    else -> workspace.movePane(tab, paneId, target, side)
+                }
+            }
             view.show(tab.tree, tab.panes, tab.focusedId)
         },
         modifier = Modifier.fillMaxSize()

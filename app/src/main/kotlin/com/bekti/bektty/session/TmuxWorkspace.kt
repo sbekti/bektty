@@ -6,6 +6,7 @@ import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.leaves
 import com.bekti.bektty.tmux.ControlFraming
@@ -247,6 +248,14 @@ internal class TmuxWorkspace(
     override fun swapPane(next: Boolean) {
         val pane = selected?.focusedId ?: return
         tmux?.swapPane(pane, next)
+    }
+
+    override fun movePane(tab: Tab, paneId: String, target: String, side: Direction) {
+        tmux?.movePane(paneId, target, side)
+    }
+
+    override fun swapPanes(tab: Tab, paneId: String, other: String) {
+        tmux?.swapPanes(paneId, other)
     }
 
     override fun focus(tab: Tab, paneId: String) {

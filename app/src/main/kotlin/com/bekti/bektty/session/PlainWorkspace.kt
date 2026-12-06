@@ -5,6 +5,7 @@ import com.bekti.bektty.data.SavedWorkspace
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.terminal.CellRect
+import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.LocalLayout
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
@@ -252,12 +253,20 @@ internal class PlainWorkspace(
 
     override fun swapPane(next: Boolean) {
         val tab = selected ?: return
-        val layout = layouts.getValue(tab.id)
-        val ids = layout.panes()
+        val ids = layouts.getValue(tab.id).panes()
         if (ids.size < 2) return
         val other = ids[(ids.indexOf(tab.focusedId) + if (next) 1 else -1).mod(ids.size)]
+        swapPanes(tab, tab.focusedId, other)
+    }
+
+    override fun movePane(tab: Tab, paneId: String, target: String, side: Direction) =
+        changeLayout(tab) { it.move(paneId, target, side) }
+
+    override fun swapPanes(tab: Tab, paneId: String, other: String) = changeLayout(tab) { it.swap(paneId, other) }
+
+    private fun changeLayout(tab: Tab, change: (LocalLayout) -> LocalLayout) {
         tab.zoomed = false
-        layouts[tab.id] = layout.swap(tab.focusedId, other)
+        layouts[tab.id] = change(layouts.getValue(tab.id))
         place(tab)
         save()
     }
@@ -266,12 +275,8 @@ internal class PlainWorkspace(
         if (paneId in tab.panes) tab.focusedId = paneId
     }
 
-    override fun resizeSplit(tab: Tab, group: SplitTree.Group, index: Int, size: Int) {
-        val area = CellRect(columns, rows, 0, 0)
-        layouts[tab.id] = layouts.getValue(tab.id).resize(area, group.rect, size)
-        place(tab)
-        save()
-    }
+    override fun resizeSplit(tab: Tab, group: SplitTree.Group, index: Int, size: Int) =
+        changeLayout(tab) { it.resize(CellRect(columns, rows, 0, 0), group.rect, size) }
 
     override fun snapshot(): Pair<SavedWorkspace, Map<String, String>>? {
         if (!host.eternalTerminal) return null

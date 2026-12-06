@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
 /**
  * Draws one tab: its panes at their cell positions, with dividers between them and inactive panes
  * dimmed. Sends keys and typed text to the focused pane. Handles touch and mouse: scrolling,
- * selecting text, opening links, pinching to resize text, and dragging dividers.
+ * selecting text, opening links, pinching to resize text, dragging dividers, and moving panes.
  */
 class TerminalView(context: Context) : View(context) {
     /** Called with the grid size, in cells, that fits the view. */
@@ -59,6 +59,25 @@ class TerminalView(context: Context) : View(context) {
 
     /** Called when a divider is dragged: child [index] of [group] should become [size] cells. */
     var onResizeSplit: (group: SplitTree.Group, index: Int, size: Int) -> Unit = { _, _, _ -> }
+
+    /**
+     * Called when pane [paneId] is dropped on pane [target]: to go beside it on [side], or to swap
+     * with it when [side] is null.
+     */
+    var onMovePane: (paneId: String, target: String, side: Direction?) -> Unit = { _, _, _ -> }
+
+    /**
+     * While true, the next touch or click moves the focused pane to where it lands, as a Ctrl+drag
+     * does. Touching the focused pane itself moves nothing. Either way, [onMoveEnd] is called.
+     */
+    var moving = false
+        set(value) {
+            if (value == field) return
+            field = value
+            invalidate()
+        }
+
+    var onMoveEnd: () -> Unit = {}
 
     /** Called when pinching asks for a text size, in sp. */
     var onFontSize: (Int) -> Unit = {}
@@ -92,6 +111,9 @@ class TerminalView(context: Context) : View(context) {
             handlePaint.color = value.foreground
             outsidePaint.color = value.foreground
             outsidePaint.alpha = OUTSIDE_ALPHA
+            movingPaint.color = value.foreground
+            dropPaint.color = value.foreground
+            dropPaint.alpha = DROP_ALPHA
             dimPaint.color = value.background
             dimPaint.alpha = (dim * OPAQUE).roundToInt()
             invalidate()
@@ -160,6 +182,12 @@ class TerminalView(context: Context) : View(context) {
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outsidePaint = Paint()
     private val linkPaint = Paint().apply { strokeWidth = density }
+    private val movingPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density * 2
+    }
+    private val dropPaint = Paint()
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     /** What a touch or mouse drag is doing, once it is known. */
     private sealed interface Drag {
@@ -176,6 +204,21 @@ class TerminalView(context: Context) : View(context) {
 
         /** Sending the mouse to a program that tracks it. */
         data class Mouse(val paneId: String) : Drag
+
+        /**
+         * Moving pane [paneId] onto another pane. A Ctrl+drag that started at ([x], [y]) moves the pane
+         * only once it leaves the touch slop. Until then it is a Ctrl+click, which opens [link]. If
+         * dropped now, the pane lands on [target], at [side] as [dropSide] gives it.
+         */
+        data class Pane(
+            val paneId: String,
+            val x: Float,
+            val y: Float,
+            val link: String?,
+            var moved: Boolean,
+            var target: String? = null,
+            var side: Direction? = null
+        ) : Drag
     }
 
     private var drag: Drag? = null
@@ -402,6 +445,7 @@ class TerminalView(context: Context) : View(context) {
         drawOutside(canvas, tree)
         drawDividers(canvas, tree)
         (drag as? Drag.Divider)?.let { drawDraggedDivider(canvas, it) }
+        drawMove(canvas, leaves)
         toolbar?.invalidateContentRect()
     }
 
@@ -448,12 +492,30 @@ class TerminalView(context: Context) : View(context) {
 
     private fun SplitTree.size(parent: SplitTree.Group) = if (parent.horizontal) rect.columns else rect.rows
 
+    /** Outlines the pane being moved, and shades where it would land. */
+    private fun drawMove(canvas: Canvas, leaves: List<SplitTree.Leaf>) {
+        val move = (drag as? Drag.Pane)?.takeIf { it.moved }
+        val source = move?.paneId ?: focusedId.takeIf { moving } ?: return
+        leaves.firstOrNull { it.id == source }?.let { canvas.drawRect(bounds(it.rect), movingPaint) }
+        val target = leaves.firstOrNull { it.id == move?.target }?.let { bounds(it.rect) } ?: return
+        val zone = when (move?.side) {
+            Direction.Left -> RectF(target.left, target.top, target.centerX(), target.bottom)
+            Direction.Right -> RectF(target.centerX(), target.top, target.right, target.bottom)
+            Direction.Up -> RectF(target.left, target.top, target.right, target.centerY())
+            Direction.Down -> RectF(target.left, target.centerY(), target.right, target.bottom)
+            null -> target
+        }
+        canvas.drawRect(zone, dropPaint)
+    }
+
+    private fun bounds(r: CellRect) = RectF(left(r.x), top(r.y), left(r.x + r.columns), top(r.y + r.rows))
+
     /** Round handles under the start and end of a touch selection, to drag them. */
     private fun drawHandles(canvas: Canvas, leaf: SplitTree.Leaf, pane: TerminalPane, selection: Selection) {
         val radius = HANDLE_RADIUS_DP * density
-        val r = leaf.rect
+        val r = bounds(leaf.rect)
         // Handles hang below the text, but stay inside their pane.
-        canvas.withClip(left(r.x), top(r.y), left(r.x + r.columns), top(r.y + r.rows) + radius * 2) {
+        canvas.withClip(r.left, r.top, r.right, r.bottom + radius * 2) {
             handleCenter(leaf, pane, selection.start, end = false)?.let { (x, y) ->
                 drawCircle(x, y + radius, radius, handlePaint)
             }
@@ -478,18 +540,19 @@ class TerminalView(context: Context) : View(context) {
     // Hit testing
 
     private fun paneAt(x: Float, y: Float): String? {
+        leafAt(x, y)?.let { return it.id }
         val column = ((x - inset) / cellWidth).toInt()
         val row = ((y - inset) / cellHeight).toInt()
-        val leaves = tree?.leaves().orEmpty()
-        return leaves.firstOrNull { leaf ->
-            val r = leaf.rect
-            column in r.x until r.x + r.columns && row in r.y until r.y + r.rows
-        }?.id ?: leaves.minByOrNull { leaf ->
+        return tree?.leaves()?.minByOrNull { leaf ->
             // A tap on a divider or the margin goes to the nearest pane.
             val r = leaf.rect
             abs(column - (r.x + r.columns / 2)) + abs(row - (r.y + r.rows / 2))
         }?.id
     }
+
+    /** The pane under a point, if any. */
+    private fun leafAt(x: Float, y: Float): SplitTree.Leaf? =
+        tree?.leaves()?.firstOrNull { bounds(it.rect).contains(x, y) }
 
     /**
      * The cell of pane [paneId] under a point, clamped to the pane. tmux resizes a pane's emulator
@@ -549,7 +612,8 @@ class TerminalView(context: Context) : View(context) {
         if (pinchToZoom) pinch.onTouchEvent(event)
         if (swipeTabs) swipe(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            drag = handleAt(event.x, event.y) ?: dividerAt(event.x, event.y, DIVIDER_REACH_DP * density)
+            drag = moveDrag(event.x, event.y) ?: handleAt(event.x, event.y)
+                ?: dividerAt(event.x, event.y, DIVIDER_REACH_DP * density)
             if (drag != null) {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 toolbar?.finish()
@@ -602,6 +666,13 @@ class TerminalView(context: Context) : View(context) {
                 invalidate()
             }
 
+            is Drag.Pane -> {
+                if (!current.moved && panes.size > 1 && hypot(x - current.x, y - current.y) > touchSlop) {
+                    current.moved = true
+                }
+                if (current.moved) aim(current, x, y)
+            }
+
             is Drag.Mouse -> Unit
         }
         val action = event.actionMasked
@@ -620,8 +691,34 @@ class TerminalView(context: Context) : View(context) {
                 invalidate()
             }
 
+            is Drag.Pane -> {
+                val target = current.target
+                when {
+                    action == MotionEvent.ACTION_CANCEL -> Unit
+                    target != null -> onMovePane(current.paneId, target, current.side)
+                    !current.moved -> current.link?.let(::open)
+                }
+                if (moving) onMoveEnd()
+                invalidate()
+            }
+
             is Drag.Mouse -> Unit
         }
+    }
+
+    /** In the move mode, a touch or click starts moving the focused pane to where it lands. */
+    private fun moveDrag(x: Float, y: Float): Drag.Pane? =
+        if (moving) Drag.Pane(focusedId, x, y, link = null, moved = true).also { aim(it, x, y) } else null
+
+    /** Points [move] at the pane under ([x], [y]), other than the one moving. */
+    private fun aim(move: Drag.Pane, x: Float, y: Float) {
+        val leaf = leafAt(x, y)?.takeIf { it.id != move.paneId }
+        move.target = leaf?.id
+        move.side = leaf?.let {
+            val r = bounds(it.rect)
+            dropSide((x - r.left) / r.width(), (y - r.top) / r.height())
+        }
+        invalidate()
     }
 
     // Mouse
@@ -701,18 +798,18 @@ class TerminalView(context: Context) : View(context) {
     private fun mouseDown(event: MotionEvent): Drag? {
         val x = event.x
         val y = event.y
+        moveDrag(x, y)?.let { return it }
         dividerAt(x, y, cellWidth * HALF)?.let { return it }
         val paneId = paneAt(x, y) ?: return null
         val pane = panes[paneId] ?: return null
         val cell = cellAt(paneId, x, y) ?: return null
         focus(paneId)
         handles = false
-        // Ctrl+click opens a link even in programs that track the mouse, as Cmd+click does in iTerm2.
+        // Ctrl+drag moves the pane, as Cmd+Option+Shift+drag does in iTerm2. Ctrl+click opens a link even
+        // in programs that track the mouse, as Cmd+click does in iTerm2.
         if (event.metaState and KeyEvent.META_CTRL_ON != 0) {
-            pane.emulator.linkAt(cell)?.let {
-                open(it.url)
-                return null
-            }
+            clearSelection()
+            return Drag.Pane(paneId, x, y, pane.emulator.linkAt(cell)?.url, moved = false)
         }
         // Shift selects even in programs that track the mouse, as in other terminals.
         if (pane.emulator.isMouseTrackingActive && pane.scrollback == 0 &&
@@ -988,6 +1085,10 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         ctrlChanged(event)
+        if (moving && keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            onMoveEnd()
+            return true
+        }
         // The cursor shows while typing, then blinks again.
         restartBlink()
         return onShortcut(event) || input.keyDown(keyCode, event) || super.onKeyDown(keyCode, event)
@@ -1069,6 +1170,7 @@ class TerminalView(context: Context) : View(context) {
         private const val OPAQUE = 255
         private const val DIVIDER_ALPHA = 64
         private const val OUTSIDE_ALPHA = 20
+        private const val DROP_ALPHA = 48
         private const val DIVIDER_REACH_DP = 12
         private const val HANDLE_RADIUS_DP = 9
         private const val HANDLE_REACH_DP = 28
