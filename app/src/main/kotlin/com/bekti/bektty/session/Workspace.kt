@@ -40,6 +40,10 @@ class Tab internal constructor(val id: String) {
     var focusedId by mutableStateOf("")
         internal set
 
+    /** The focused pane fills the tab and hides the others, as tmux's zoom does. */
+    var zoomed by mutableStateOf(false)
+        internal set
+
     /** The tmux window name, or a name the user gave. Otherwise tabs take the title of their focused pane. */
     var name: String? by mutableStateOf(null)
         internal set
@@ -193,6 +197,9 @@ abstract class Workspace internal constructor(
     abstract fun split(horizontal: Boolean)
 
     abstract fun closePane()
+
+    /** Zooms the focused pane of the selected tab, or ends the zoom. */
+    abstract fun zoom()
 
     abstract fun focus(tab: Tab, paneId: String)
 

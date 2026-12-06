@@ -46,6 +46,7 @@ reach the shell. Press Meta+/ to see them in Android's shortcut list.
 | Ctrl+Page Down, Ctrl+Page Up | Next tab, previous tab |
 | Ctrl+1 to 8, Ctrl+9 | Go to a tab, go to the last tab |
 | Ctrl+Shift+D, Ctrl+Shift+E | Split down, split right |
+| Ctrl+Shift+Z | Zoom the pane to fill the tab, or end the zoom |
 | Ctrl+Shift+Arrow | Go to the pane in that direction |
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy, paste |
 | Ctrl+Shift+F | Find |

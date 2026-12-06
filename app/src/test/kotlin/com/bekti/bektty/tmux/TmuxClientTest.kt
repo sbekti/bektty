@@ -75,7 +75,7 @@ class TmuxClientTest {
     private fun oneWindow(geometry: String = "100x30,0,0,3") {
         attach()
         started()
-        reply("@1 1 %3 ${layout(geometry)} zsh")
+        reply("@1 1 0 %3 ${layout(geometry)} zsh")
         answerLoad("screen")
     }
 
@@ -93,13 +93,13 @@ class TmuxClientTest {
         client.resume()
         val marker = sent.single().substringAfter("'").substringBefore("'")
         // A reply and output meant for the previous app, then the marker.
-        reply("@1 1 %3 old 0")
+        reply("@1 1 0 %3 old 0")
         line("%output %3 old")
         assertEquals(1, sent.size)
         reply(marker)
         assertTrue(sent[1].startsWith("display-message -p '#{version}'"))
         started()
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         // tmux may have paused the panes while no one read them. The load continues them in its own line.
         assertTrue(
             sent.last(),
@@ -110,7 +110,7 @@ class TmuxClientTest {
     @Test fun renamesAndMovesWindows() {
         attach()
         started()
-        reply("@3 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@3 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         answerLoad("screen")
         sent.clear()
         client.renameWindow("@1", "build it")
@@ -133,7 +133,7 @@ class TmuxClientTest {
         started(window = "80 38")
         assertEquals(80 to 38, limitedTo)
         // Once the window takes this client's size, the limit is gone.
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         assertEquals(null, limitedTo)
     }
 
@@ -165,7 +165,7 @@ class TmuxClientTest {
     @Test fun showsWindowsAsTabsAndLoadsPaneContentBeforeLiveOutput() {
         attach()
         started()
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} claude code")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} claude code")
         assertEquals(listOf("@1"), windows.map { it.id })
         assertEquals("claude code", windows[0].name)
         val pane = client.panes.getValue("%3")
@@ -182,7 +182,7 @@ class TmuxClientTest {
     @Test fun loadsAPaneWithOneLineOfCommandsSoNoOutputFallsBetweenThem() {
         attach()
         started()
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         val load = sent.last()
         assertTrue(
             load,
@@ -195,7 +195,7 @@ class TmuxClientTest {
     @Test fun loadingAPaneIsNotNewOutput() {
         attach()
         started()
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         var outputs = 0
         client.panes.getValue("%3").onOutput = { outputs++ }
         answerLoad("history", x = 7, y = 0)
@@ -207,7 +207,7 @@ class TmuxClientTest {
     @Test fun showsAFullScreenProgramOverTheShellItSaved() {
         attach()
         started()
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} vim")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} vim")
         // While the alternate screen is on, tmux's screen is the program's, and -a gives the saved one.
         reply("history")
         reply("vim screen")
@@ -222,7 +222,7 @@ class TmuxClientTest {
     @Test fun pastesThroughABufferSoTmuxCanBracketIt() {
         attach()
         started()
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         sent.clear()
         client.panes.getValue("%3").paste("echo \"hi\"\r\nls")
         assertEquals(
@@ -238,7 +238,7 @@ class TmuxClientTest {
         attach()
         started()
         // %1 on the left. On the right, %2 above %3.
-        reply("@1 1 %1 ${layout("100x30,0,0{50x30,0,0,1,49x30,51,0[49x15,51,0,2,49x14,51,16,3]}")} zsh")
+        reply("@1 1 0 %1 ${layout("100x30,0,0{50x30,0,0,1,49x30,51,0[49x15,51,0,2,49x14,51,16,3]}")} zsh")
         val group = windows[0].tree as SplitTree.Group
         client.resize(group, 1, 40)
         assertEquals("resize-pane -t %2 -x 40", sent.last())
@@ -247,7 +247,7 @@ class TmuxClientTest {
     @Test fun continuesAPanePausedWhileItLoadedOnlyAfterLoadingItAgain() {
         attach()
         started()
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         line("%pause %3")
         answerLoad("old")
         // The capture may predate the pause, so the pane loads again, and continues in that line.
@@ -261,7 +261,7 @@ class TmuxClientTest {
         attach()
         started()
         line("%pause %3")
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         assertTrue(sent.last(), sent.last().endsWith(" ; refresh-client -A '%3:continue'"))
     }
 
@@ -301,6 +301,22 @@ class TmuxClientTest {
         assertEquals(20, pane.emulator.mRows)
     }
 
+    @Test fun zoomsAPaneAndReadsWhichWindowsAreZoomed() {
+        oneWindow()
+        sent.clear()
+        client.zoom("%3")
+        assertEquals("resize-pane -Z -t %3", sent.single())
+        reply()
+        line("%layout-change @1 ${layout("100x30,0,0,3")} ${layout("100x30,0,0,3")} *Z")
+        scope.testScheduler.advanceUntilIdle()
+        assertTrue(sent.last().startsWith("list-windows"))
+        reply(
+            "@1 1 1 %3 ${layout("100x30,0,0,3")} zsh",
+            "@2 0 0 %4 ${layout("100x30,0,0,4")} zsh"
+        )
+        assertEquals(listOf(true, false), windows.map { it.zoomed })
+    }
+
     @Test fun repaintsAResizedPaneFromTmuxsScreenKeepingTheOrderOfOutput() {
         oneWindow("100x3,0,0,3")
         val pane = client.panes.getValue("%3")
@@ -311,7 +327,7 @@ class TmuxClientTest {
         assertEquals("one", row(pane, 0))
         sent.clear()
         scope.testScheduler.advanceUntilIdle()
-        reply("@1 1 %3 ${layout("100x5,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x5,0,0,3")} zsh")
         assertEquals(
             "capture-pane -p -e -C -J -t %3 ; display-message -p -t %3 '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y}'",
             sent.last()
@@ -334,7 +350,7 @@ class TmuxClientTest {
         line("%begin 1 900 0")
         line("hooked")
         line("%end 1 900 0")
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         assertEquals(listOf("@1"), windows.map { it.id })
     }
 
@@ -348,7 +364,7 @@ class TmuxClientTest {
     @Test fun leavesOutBlankLinesAtTheEndOfTheHistory() {
         attach()
         started()
-        reply("@1 1 %3 ${layout("100x3,0,0,3")} zsh")
+        reply("@1 1 0 %3 ${layout("100x3,0,0,3")} zsh")
         // Like the line a shell's partial-line mark leaves, which tmux doesn't bring back on growing.
         reply("old", "\u001b[49m   ", "")
         reply("prompt", "", "")
@@ -390,11 +406,11 @@ class TmuxClientTest {
         started()
         // A pane's history can hold control-mode text, as after a session about tmux itself.
         reply(
-            "@1 1 %3 ${layout("100x30,0,0,3")} zsh",
+            "@1 1 0 %3 ${layout("100x30,0,0,3")} zsh",
             "%end 1 999 1",
             "%error 1 998 1",
             "%begin 1 997 0",
-            "@2 0 %4 ${layout("100x30,0,0,4")} zsh"
+            "@2 0 0 %4 ${layout("100x30,0,0,4")} zsh"
         )
         assertEquals(listOf("@1", "@2"), windows.map { it.id })
         answerLoad("three")
@@ -412,7 +428,7 @@ class TmuxClientTest {
         line("can't find window: @2")
         line("%error 1 $number 1")
         // So the next answer is the window list that moveWindow asked for after its line.
-        reply("@1 1 %3 ${layout("100x30,0,0,3")} zsh", "@2 0 %4 ${layout("100x30,0,0,4")} zsh")
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh", "@2 0 0 %4 ${layout("100x30,0,0,4")} zsh")
         assertEquals(listOf("@1", "@2"), windows.map { it.id })
     }
 

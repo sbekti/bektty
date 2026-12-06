@@ -290,9 +290,11 @@ class TerminalView(context: Context) : View(context) {
         }
         this.panes.values.forEach(::release)
         this.tree = tree
-        this.panes = panes
+        // The panes a zoom hides are in the background, like other tabs' panes.
+        val shown = tree.leaves().mapTo(HashSet()) { it.id }
+        this.panes = panes.filterKeys { it in shown }
         this.focusedId = focusedId
-        if (isAttachedToWindow) panes.values.forEach(::watch)
+        if (isAttachedToWindow) this.panes.values.forEach(::watch)
         invalidate()
     }
 

@@ -213,7 +213,9 @@ private fun TerminalContent(
         when (shortcut) {
             Shortcut.NewTab -> workspace.newTab()
 
-            Shortcut.Close -> tab?.let { confirm = if (it.panes.size > 1) Confirm.ClosePane else Confirm.CloseTab(it) }
+            Shortcut.Close -> tab?.let {
+                confirm = if (it.panes.size > 1 || it.zoomed) Confirm.ClosePane else Confirm.CloseTab(it)
+            }
 
             Shortcut.NextTab -> workspace.tabs.getOrNull((index + 1) % workspace.tabs.size)?.let(workspace::select)
 
@@ -228,6 +230,8 @@ private fun TerminalContent(
             Shortcut.SplitRight -> workspace.split(horizontal = true)
 
             Shortcut.SplitDown -> workspace.split(horizontal = false)
+
+            Shortcut.Zoom -> workspace.zoom()
 
             is Shortcut.FocusPane -> tab?.let { it.tree.neighbor(it.focusedId, shortcut.direction) }
                 ?.let { workspace.focus(tab, it) }

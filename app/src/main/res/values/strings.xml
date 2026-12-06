@@ -115,6 +115,8 @@
     <string name="split_right">Split right</string>
     <string name="split_down">Split down</string>
     <string name="close_pane">Close pane</string>
+    <string name="zoom_pane">Zoom pane</string>
+    <string name="unzoom_pane">Unzoom pane</string>
     <string name="detach">Detach</string>
     <string name="detach_others">Detach other clients</string>
     <string name="disconnect">Disconnect</string>

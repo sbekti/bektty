@@ -80,10 +80,16 @@ internal class PlainWorkspace(
         return tab
     }
 
-    /** Lays out [tab] in the terminal area, making panes for new ids and resizing the others. */
+    /**
+     * Lays out [tab] in the terminal area, making panes for new ids and resizing the others. A zoomed
+     * tab shows only [focus] in the whole area. The hidden panes keep their sizes, as in tmux.
+     */
     private fun place(tab: Tab, focus: String = tab.focusedId) {
-        val tree = layouts.getValue(tab.id).place(CellRect(columns, rows, 0, 0))
-        val panes = tree.leaves().associate { leaf ->
+        val area = CellRect(columns, rows, 0, 0)
+        val full = layouts.getValue(tab.id).place(area)
+        val tree = if (tab.zoomed) SplitTree.Leaf(area, focus) else full
+        val leaves = full.leaves().associateBy { it.id } + tree.leaves().associateBy { it.id }
+        val panes = leaves.values.associate { leaf ->
             val pane = tab.panes[leaf.id] ?: TerminalPane(leaf.id, leaf.rect.columns, leaf.rect.rows) { bytes ->
                 links[leaf.id]?.send(bytes)
             }.also(::alertsFrom)
@@ -168,6 +174,7 @@ internal class PlainWorkspace(
 
     private fun removePane(tab: Tab, paneId: String) {
         droppedPanes -= paneId
+        tab.zoomed = false
         val layout = layouts.getValue(tab.id).remove(paneId)
         if (layout == null) {
             removeTab(tab)
@@ -200,6 +207,7 @@ internal class PlainWorkspace(
 
     override fun split(horizontal: Boolean) {
         val tab = selected ?: return
+        tab.zoomed = false
         val paneId = id()
         layouts[tab.id] = layouts.getValue(tab.id).split(tab.focusedId, paneId, horizontal)
         place(tab, focus = paneId)
@@ -233,6 +241,13 @@ internal class PlainWorkspace(
             stop(paneId)
             removePane(tab, paneId)
         }
+    }
+
+    override fun zoom() {
+        val tab = selected ?: return
+        if (!tab.zoomed && tab.panes.size < 2) return
+        tab.zoomed = !tab.zoomed
+        place(tab)
     }
 
     override fun focus(tab: Tab, paneId: String) {

@@ -160,6 +160,7 @@ internal class TmuxWorkspace(
             (existing[window.id] ?: Tab(window.id)).apply {
                 name = window.name
                 tree = window.tree
+                zoomed = window.zoomed
                 panes = window.tree.leaves().mapNotNull { tmux.panes[it.id] }.associateBy { it.id }
                 panes.values.forEach(::alertsFrom)
                 focusedId = window.activePane
@@ -232,6 +233,11 @@ internal class TmuxWorkspace(
     override fun closePane() {
         val pane = selected?.focusedId ?: return
         tmux?.killPane(pane)
+    }
+
+    override fun zoom() {
+        val pane = selected?.focusedId ?: return
+        tmux?.zoom(pane)
     }
 
     override fun focus(tab: Tab, paneId: String) {

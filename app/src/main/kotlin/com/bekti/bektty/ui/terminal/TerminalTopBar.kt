@@ -502,7 +502,15 @@ private fun TerminalMenu(workspace: Workspace, actions: TerminalMenuActions) {
                 ) {
                     workspace.split(horizontal = false)
                 }
-                if ((workspace.selected?.panes?.size ?: 0) > 1) {
+                val zoomed = workspace.selected?.zoomed == true
+                if ((workspace.selected?.panes?.size ?: 0) > 1 || zoomed) {
+                    MenuItem(
+                        if (zoomed) R.string.unzoom_pane else R.string.zoom_pane,
+                        R.drawable.ic_open_in_full,
+                        close,
+                        Shortcut.keys(Shortcut.Zoom),
+                        workspace::zoom
+                    )
                     MenuItem(
                         R.string.close_pane,
                         R.drawable.ic_close,

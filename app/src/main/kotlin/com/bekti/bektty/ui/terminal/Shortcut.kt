@@ -40,6 +40,9 @@ sealed interface Shortcut {
 
     data object SplitDown : Shortcut
 
+    /** Zooms the focused pane, or ends the zoom, as Prefix Z does in tmux. */
+    data object Zoom : Shortcut
+
     data class FocusPane(val direction: Direction) : Shortcut
 
     data object Copy : Shortcut
@@ -138,6 +141,7 @@ sealed interface Shortcut {
             Entry(KeyEvent.KEYCODE_PAGE_DOWN, true, MoveTabRight, R.string.move_tab_right),
             Entry(KeyEvent.KEYCODE_D, true, SplitDown, R.string.split_down),
             Entry(KeyEvent.KEYCODE_E, true, SplitRight, R.string.split_right),
+            Entry(KeyEvent.KEYCODE_Z, true, Zoom, R.string.zoom_pane),
             Entry(KeyEvent.KEYCODE_DPAD_LEFT, true, FocusPane(Direction.Left), R.string.shortcut_pane_left),
             Entry(KeyEvent.KEYCODE_DPAD_RIGHT, true, FocusPane(Direction.Right), R.string.shortcut_pane_right),
             Entry(KeyEvent.KEYCODE_DPAD_UP, true, FocusPane(Direction.Up), R.string.shortcut_pane_up),

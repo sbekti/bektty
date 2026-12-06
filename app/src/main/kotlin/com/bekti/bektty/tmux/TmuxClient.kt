@@ -12,13 +12,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** A tmux window: one tab. [activePane] is the pane tmux has selected in it. */
+/**
+ * A tmux window: one tab. [activePane] is the pane tmux has selected in it. While [zoomed], [tree] holds
+ * only that pane.
+ */
 data class TmuxWindow(
     val id: String,
     val name: String,
     val tree: SplitTree,
     val activePane: String,
-    val active: Boolean
+    val active: Boolean,
+    val zoomed: Boolean = false
 )
 
 /**
@@ -364,7 +368,7 @@ internal class TmuxClient(
 
     private fun refresh() {
         command(
-            "list-windows -F '#{window_id} #{window_active} #{pane_id} #{window_visible_layout} #{window_name}'"
+            "list-windows -F '#{window_id} #{window_active} #{window_zoomed_flag} #{pane_id} #{window_visible_layout} #{window_name}'"
         ) { lines ->
             if (lines == null) return@command
             val parsed = lines.mapNotNull(::parseWindow)
@@ -403,11 +407,11 @@ internal class TmuxClient(
     }
 
     private fun parseWindow(line: String): TmuxWindow? {
-        val fields = line.split(' ', limit = 5)
-        if (fields.size < 4 || !fields[0].matches(WINDOW_ID)) return null
-        val tree = runCatching { parseTmuxLayout(fields[3]) }.getOrNull() ?: return null
-        val name = fields.getOrElse(4) { "" }.filterNot(Char::isISOControl).take(MAX_NAME)
-        return TmuxWindow(fields[0], name, tree, fields[2], fields[1] == "1")
+        val fields = line.split(' ', limit = 6)
+        if (fields.size < 5 || !fields[0].matches(WINDOW_ID)) return null
+        val tree = runCatching { parseTmuxLayout(fields[4]) }.getOrNull() ?: return null
+        val name = fields.getOrElse(5) { "" }.filterNot(Char::isISOControl).take(MAX_NAME)
+        return TmuxWindow(fields[0], name, tree, fields[3], fields[1] == "1", zoomed = fields[2] == "1")
     }
 
     /**
@@ -574,6 +578,9 @@ internal class TmuxClient(
     fun selectPane(id: String) = command("select-pane -t $id")
 
     fun killPane(id: String) = command("kill-pane -t $id")
+
+    /** Zooms pane [id], or ends the zoom of its window. */
+    fun zoom(id: String) = command("resize-pane -Z -t $id")
 
     fun detach() = command("detach-client")
 
