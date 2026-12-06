@@ -169,7 +169,7 @@
     <string name="percent">%1$d%%</string>
     <string name="clipboard">Clipboard</string>
     <string name="remote_copy">Let programs copy</string>
-    <string name="remote_copy_summary">Programs such as tmux and Neovim can copy to the clipboard with OSC 52.</string>
+    <string name="remote_copy_summary">Programs such as Neovim can copy to the clipboard with OSC 52. Text copied in tmux goes there too.</string>
     <string name="confirm_paste">Ask before pasting line breaks</string>
     <string name="confirm_paste_summary">A shell might run each line as soon as it\'s pasted.</string>
     <string name="copy_on_select">Copy when selecting</string>

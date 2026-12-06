@@ -56,6 +56,11 @@ class TerminalPane(
         viewers -= viewer
     }
 
+    /** The remote side copied [text]. Only a pane on screen passes it on, to the clipboard. */
+    fun copied(text: String) {
+        viewers.lastOrNull()?.copy(text)
+    }
+
     private fun changed() = viewers.forEach(Viewer::changed)
 
     /** Called when the remote program prints, for activity on tabs in the background. */
@@ -84,7 +89,7 @@ class TerminalPane(
         }
 
         override fun onCopyTextToClipboard(text: String?) {
-            if (!text.isNullOrEmpty()) viewers.lastOrNull()?.copy(text)
+            if (!text.isNullOrEmpty()) copied(text)
         }
 
         override fun onPasteTextFromClipboard() = Unit

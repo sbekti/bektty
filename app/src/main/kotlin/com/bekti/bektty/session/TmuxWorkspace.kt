@@ -87,6 +87,8 @@ internal class TmuxWorkspace(
                 session = attachedTo
                 save()
             },
+            // As a copy from a program in the focused pane, so the same settings apply.
+            onCopy = { text -> selected?.focused?.copied(text) },
             log = tmuxLog
         )
         // Until the terminal area is measured, the windows keep their size. A placeholder size would

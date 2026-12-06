@@ -14,6 +14,7 @@ class TmuxClientTest {
     private var windows = emptyList<TmuxWindow>()
     private var sessionName: String? = null
     private var limitedTo: Pair<Int, Int>? = null
+    private val copied = mutableListOf<String>()
 
     // Runs the client's delayed work, such as the refresh after layout events, when the test advances it.
     private val scope = TestScope()
@@ -23,6 +24,7 @@ class TmuxClientTest {
         onWindows = { windows = it },
         onLimited = { limitedTo = it },
         onSession = { sessionName = it },
+        onCopy = { copied += it },
         clock = { now }
     )
     private var now = 0L
@@ -323,6 +325,26 @@ class TmuxClientTest {
             "@2 0 0 %4 ${layout("100x30,0,0,4")} zsh"
         )
         assertEquals(listOf(true, false), windows.map { it.zoomed })
+    }
+
+    @Test fun passesOnTextCopiedInTmuxButNotItsOwnPasteOrTooMuch() {
+        oneWindow()
+        sent.clear()
+        line("%paste-buffer-changed buffer0")
+        assertEquals("list-buffers -F '#{buffer_size}' -f '#{==:#{buffer_name},buffer0}'", sent.single())
+        reply("17")
+        assertEquals("show-buffer -b buffer0", sent.last())
+        reply("line one", "line two")
+        assertEquals(listOf("line one\nline two"), copied)
+
+        sent.clear()
+        line("%paste-buffer-changed bektty-paste")
+        line("%paste-buffer-changed 'a b'")
+        assertTrue(sent.isEmpty())
+        line("%paste-buffer-changed buffer1")
+        reply("${1024 * 1024}")
+        assertEquals(1, sent.size)
+        assertEquals(1, copied.size)
     }
 
     @Test fun repaintsAResizedPaneFromTmuxsScreenKeepingTheOrderOfOutput() {

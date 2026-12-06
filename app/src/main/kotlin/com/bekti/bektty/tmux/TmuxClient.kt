@@ -37,6 +37,8 @@ internal class TmuxClient(
     /** Reports the window's size while another client holds it smaller than this one, and null after. */
     private val onLimited: (size: Pair<Int, Int>?) -> Unit = {},
     private val onSession: (name: String) -> Unit = {},
+    /** Text copied into a tmux buffer, as in copy mode. */
+    private val onCopy: (text: String) -> Unit = {},
     private val log: Logger = Logger("tmux"),
     /** Milliseconds on a clock that only moves forward. */
     private val clock: () -> Long = { System.nanoTime() / NANOS_PER_MS }
@@ -52,6 +54,7 @@ internal class TmuxClient(
     private val waiting = ArrayDeque<Command>()
     private var reply: MutableList<String>? = null
     private var replyIsOurs = true
+    private var replyLimit = MAX_REPLY_LINES
     private var replyGuard: List<String>? = null
     private var refresh: Job? = null
     private var size: Pair<Int, Int>? = null
@@ -86,7 +89,13 @@ internal class TmuxClient(
     private var lastKeysAt: Long? = null
     private var stallLogged = false
 
-    private class Command(val text: String, val begin: () -> Unit = {}, val done: (List<String>?) -> Unit = {}) {
+    private class Command(
+        val text: String,
+        val begin: () -> Unit = {},
+        /** The most lines the reply may have before the connection fails. */
+        val maxLines: Int = MAX_REPLY_LINES,
+        val done: (List<String>?) -> Unit = {}
+    ) {
         var sentAt = 0L
 
         /** True for the first command of a line sent to tmux. */
@@ -101,7 +110,7 @@ internal class TmuxClient(
         // Only the %end or %error that matches the %begin ends a reply. Other lines are its content,
         // even ones that look like guards or notifications, as in a pane's history about tmux itself.
         if (inReply != null && !(token in REPLY_ENDS && guardOf(text) == replyGuard)) {
-            check(inReply.size < MAX_REPLY_LINES) { "A tmux reply was too long" }
+            check(inReply.size < replyLimit) { "A tmux reply was too long" }
             inReply += text
             return
         }
@@ -114,6 +123,7 @@ internal class TmuxClient(
                 // %begin time number flags. Bit 1 marks the answer to a command this client sent. Others,
                 // such as the attach command's or a hook's, answer none of the waiting commands.
                 replyIsOurs = text.split(' ').getOrNull(BEGIN_FLAGS_FIELD)?.toIntOrNull()?.let { it and 1 == 1 } ?: true
+                replyLimit = waiting.firstOrNull()?.takeIf { ready && replyIsOurs }?.maxLines ?: MAX_REPLY_LINES
                 if (ready && replyIsOurs) waiting.firstOrNull()?.begin?.invoke()
             }
 
@@ -181,6 +191,8 @@ internal class TmuxClient(
                     ?: fields.getOrNull(LAYOUT_FIELD)?.let(::resizePanes)
                 queueRefresh()
             }
+
+            token == "%paste-buffer-changed" -> copyBuffer(text.substringAfter(' '))
 
             token == "%session-changed" || token == "%session-renamed" -> {
                 // %session-changed $id name: this client now shows that session. %session-renamed $id name:
@@ -503,12 +515,30 @@ internal class TmuxClient(
     }
 
     /**
+     * Passes on the text of buffer [name], which a copy in tmux made, as iTerm2 can mirror tmux's
+     * buffers to the clipboard. BekTTY's own paste buffer and buffers too big for the clipboard stay.
+     */
+    private fun copyBuffer(name: String) {
+        if (name == PASTE_BUFFER || !name.matches(BUFFER_NAME)) return
+        command("list-buffers -F '#{buffer_size}' -f '#{==:#{buffer_name},$name}'") { sizes ->
+            val bytes = sizes?.singleOrNull()?.toIntOrNull() ?: return@command
+            if (bytes !in 1..MAX_COPY_BYTES) return@command
+            // A buffer has at most one line more than it has bytes.
+            commands(
+                Command("show-buffer -b $name", maxLines = MAX_COPY_BYTES + 1) { lines ->
+                    lines?.joinToString("\n")?.takeIf { it.isNotEmpty() }?.let(onCopy)
+                }
+            )
+        }
+    }
+
+    /**
      * Pastes [text] into pane [id] through a tmux buffer, which tmux brackets when the program asked
      * for that. Sent in parts, as one command line has a size limit.
      */
     private fun paste(id: String, text: String) {
         claimSize()
-        val name = "bektty-paste"
+        val name = PASTE_BUFFER
         // One line ending each, so a part never ends between the two characters of a CRLF.
         text.replace("\r\n", "\n").chunkedByCodePoint(PASTE_CHUNK).forEachIndexed { index, part ->
             command("set-buffer ${if (index > 0) "-a " else ""}-b $name -- ${quoteTmuxBuffer(part)}")
@@ -670,6 +700,11 @@ internal class TmuxClient(
         const val PASTE_CHUNK = 8_192
         const val HISTORY_LINES = 5_000
         const val MAX_REPLY_LINES = HISTORY_LINES * 2
+
+        /** The biggest tmux buffer passed to the clipboard. Android limits what one clip can hold. */
+        const val MAX_COPY_BYTES = 256 * 1024
+        const val PASTE_BUFFER = "bektty-paste"
+        val BUFFER_NAME = Regex("[A-Za-z0-9_.-]+")
         const val MAX_LOADING_BYTES = 4 * 1024 * 1024
         const val MAX_WAITING = 4_096
         const val MAX_NAME = 100
