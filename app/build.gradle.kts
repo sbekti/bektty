@@ -21,8 +21,8 @@ android {
         applicationId = "com.bekti.bektty"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 27
-        versionName = "0.24.1"
+        versionCode = 28
+        versionName = "0.24.2"
         ndk.abiFilters += providers.gradleProperty("abi").orElse("arm64-v8a").get()
     }
 

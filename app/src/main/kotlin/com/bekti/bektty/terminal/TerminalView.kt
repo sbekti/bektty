@@ -486,14 +486,19 @@ class TerminalView(context: Context) : View(context) {
         }?.id
     }
 
-    /** The cell of pane [paneId] under a point, clamped to the pane. */
+    /**
+     * The cell of pane [paneId] under a point, clamped to the pane. tmux resizes a pane's emulator
+     * before the new layout reaches this view, so clamp to the emulator's screen too.
+     */
     private fun cellAt(paneId: String, x: Float, y: Float): Cell? {
         val leaf = tree?.leaves()?.firstOrNull { it.id == paneId } ?: return null
         val pane = panes[paneId] ?: return null
         val r = leaf.rect
+        val columns = minOf(r.columns, pane.emulator.mColumns)
+        val rows = minOf(r.rows, pane.emulator.mRows)
         val column = ((x - inset) / cellWidth).toInt() - r.x
         val row = ((y - inset) / cellHeight).toInt() - r.y
-        return Cell(column.coerceIn(0, r.columns - 1), row.coerceIn(0, r.rows - 1) - pane.scrollback)
+        return Cell(column.coerceIn(0, columns - 1), row.coerceIn(0, rows - 1) - pane.scrollback)
     }
 
     /** The divider within [slop] pixels of a point. */
