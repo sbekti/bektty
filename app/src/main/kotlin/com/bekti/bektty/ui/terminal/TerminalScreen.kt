@@ -70,12 +70,15 @@ import com.bekti.bektty.session.Status
 import com.bekti.bektty.session.Tab
 import com.bekti.bektty.session.Uploads
 import com.bekti.bektty.session.Workspace
+import com.bekti.bektty.session.serverPort
+import com.bekti.bektty.session.withPort
 import com.bekti.bektty.terminal.KeySequence
 import com.bekti.bektty.terminal.StickyModifiers
 import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.TerminalScheme
 import com.bekti.bektty.terminal.TerminalView
 import com.bekti.bektty.terminal.neighbor
+import com.bekti.bektty.terminal.openLink
 import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
 import com.bekti.bektty.ui.components.DisconnectDialog
@@ -150,31 +153,34 @@ private fun TerminalContent(
         scope.launch { input.play(sequence) }
     }
 
-    // Uploads the file, then types its path, as dropping a file on a desktop terminal does.
-    fun pasteFile(uri: Uri, done: () -> Unit = {}) {
-        val pane = workspace.selected?.focused ?: return done()
+    /** Runs [work] on the server while [progress] shows, then shows [failed] with the reason if it fails. */
+    fun withProgress(progress: String, failed: (reason: String) -> String, work: suspend () -> Unit) {
         scope.launch {
-            val uploading = launch { snackbar.showSnackbar(uploadingMessage, duration = SnackbarDuration.Indefinite) }
+            val showing = launch { snackbar.showSnackbar(progress, duration = SnackbarDuration.Indefinite) }
             val failure = try {
-                val file = try {
-                    context.readFile(uri)
-                } finally {
-                    done()
-                }
-                pane.paste(
-                    Uploads.quote(workspace.tools.upload(file.bytes, file.name, workspace.host.uploadFolder)) + " "
-                )
+                work()
                 null
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
                 error
             } finally {
-                uploading.cancel()
+                showing.cancel()
             }
-            failure?.let {
-                snackbar.showSnackbar(resources.getString(R.string.upload_failed, resources.toolFailure(it, hostName)))
+            failure?.let { snackbar.showSnackbar(failed(resources.toolFailure(it, hostName))) }
+        }
+    }
+
+    // Uploads the file, then types its path, as dropping a file on a desktop terminal does.
+    fun pasteFile(uri: Uri, done: () -> Unit = {}) {
+        val pane = workspace.selected?.focused ?: return done()
+        withProgress(uploadingMessage, { resources.getString(R.string.upload_failed, it) }) {
+            val file = try {
+                context.readFile(uri)
+            } finally {
+                done()
             }
+            pane.paste(Uploads.quote(workspace.tools.upload(file.bytes, file.name, workspace.host.uploadFolder)) + " ")
         }
     }
 
@@ -200,6 +206,15 @@ private fun TerminalContent(
         // Android 13 and later show their own confirmation.
         if (remote && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             scope.launch { snackbar.showSnackbar(copiedMessage) }
+        }
+    }
+
+    // A link to a port on the server, such as a dev server's, opens through a forward to this device.
+    fun openLink(link: String) {
+        val port = serverPort(link) ?: return run { context.openLink(link) }
+        val progress = resources.getString(R.string.port_forwarding_progress, port)
+        withProgress(progress, { resources.getString(R.string.port_failed, port, it) }) {
+            context.openLink(withPort(link, workspace.forward(port)))
         }
     }
 
@@ -328,6 +343,7 @@ private fun TerminalContent(
                     onPaste = ::paste,
                     onImage = ::pasteFile,
                     onCopy = ::copy,
+                    onOpenLink = ::openLink,
                     onFontSize = onFontSize
                 )
                 if (!workspace.started) StartingUp(workspace, status)
@@ -452,6 +468,7 @@ private fun TerminalArea(
     onPaste: () -> Unit,
     onImage: (Uri, () -> Unit) -> Unit,
     onCopy: (String, Boolean) -> Unit,
+    onOpenLink: (String) -> Unit,
     onFontSize: (Int) -> Unit
 ) {
     val tab = workspace.selected
@@ -493,6 +510,7 @@ private fun TerminalArea(
             view.onPaste = onPaste
             view.input.onImage = onImage
             view.onCopy = onCopy
+            view.onOpenLink = onOpenLink
             view.onFontSize = onFontSize
             if (tab == null) return@AndroidView
             view.onFocusPane = { workspace.focus(tab, it) }

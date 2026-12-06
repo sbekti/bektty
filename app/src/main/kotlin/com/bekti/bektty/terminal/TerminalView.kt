@@ -63,6 +63,9 @@ class TerminalView(context: Context) : View(context) {
     /** Called when pinching asks for a text size, in sp. */
     var onFontSize: (Int) -> Unit = {}
 
+    /** Called with a link to open. */
+    var onOpenLink: (String) -> Unit = { context.openLink(it) }
+
     /** The font. */
     var typeface: Typeface = Typeface.MONOSPACE
         set(value) {
@@ -966,9 +969,7 @@ class TerminalView(context: Context) : View(context) {
         )
     }
 
-    private fun open(link: String) {
-        context.openLink(link)
-    }
+    private fun open(link: String) = onOpenLink(link)
 
     // Keys and typed text
 

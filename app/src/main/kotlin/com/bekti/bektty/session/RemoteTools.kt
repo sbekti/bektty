@@ -50,15 +50,17 @@ class RemoteTools internal constructor(private val connector: Connector, private
         return parseListeningPorts(output)
     }
 
-    /** Forwards server [port] to this device, listening on loopback only. Forwarding it again does nothing. */
-    suspend fun forward(port: Int, target: String = LOOPBACK, program: String? = null) {
-        withClient { client ->
-            if (forwards.any { it.port == port && it.local != null }) return@withClient
-            val local = listen(client, port, target)
-            val index = forwards.indexOfFirst { it.port == port }
-            val forward = Forward(port, target, program, local)
-            if (index < 0) forwards += forward else forwards[index] = forward
-        }
+    /**
+     * Forwards server [port] to this device, listening on loopback only, and returns the port here.
+     * Forwarding it again returns the same port.
+     */
+    suspend fun forward(port: Int, target: String = LOOPBACK, program: String? = null): Int = withClient { client ->
+        val index = forwards.indexOfFirst { it.port == port }
+        forwards.getOrNull(index)?.local?.let { return@withClient it }
+        val local = listen(client, port, target)
+        val forward = Forward(port, target, program, local)
+        if (index < 0) forwards += forward else forwards[index] = forward
+        local
     }
 
     /** Lists server [port] as forwarded but not listening yet, for [restoreForwards] to start. */

@@ -1,6 +1,7 @@
 package com.bekti.bektty.session
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PortsTest {
@@ -51,5 +52,29 @@ class PortsTest {
         assertEquals("127.0.0.1", ListeningPort(3000, "0.0.0.0", null).target)
         assertEquals("::1", ListeningPort(3000, "::1", null).target)
         assertEquals("10.0.0.5", ListeningPort(3000, "10.0.0.5", null).target)
+    }
+
+    @Test fun readsServerPortFromLocalLinks() {
+        assertEquals(5173, serverPort("http://localhost:5173/"))
+        assertEquals(8443, serverPort("https://127.0.0.1:8443/app?q=1"))
+        assertEquals(3000, serverPort("HTTP://LOCALHOST:3000"))
+    }
+
+    @Test fun leavesOtherLinksAlone() {
+        assertNull(serverPort("http://localhost/"))
+        assertNull(serverPort("http://example.com:8080/"))
+        assertNull(serverPort("http://0.0.0.0:3000/"))
+        assertNull(serverPort("ftp://localhost:21/"))
+        assertNull(serverPort("file:///tmp/a.txt"))
+        assertNull(serverPort("http://localhost:3000/a b"))
+    }
+
+    @Test fun changesOnlyThePort() {
+        assertEquals("http://localhost:41234/a?b=c#d", withPort("http://localhost:5173/a?b=c#d", 41234))
+        assertEquals(
+            "http://localhost:41234/?next=http://localhost:5173/",
+            withPort("http://localhost:5173/?next=http://localhost:5173/", 41234)
+        )
+        assertEquals("https://127.0.0.1:50000", withPort("https://127.0.0.1:8443", 50000))
     }
 }

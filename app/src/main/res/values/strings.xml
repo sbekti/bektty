@@ -300,6 +300,7 @@
     <string name="port_reconnecting">Not listening yet</string>
     <string name="port_copy">Copy %1$s</string>
     <string name="port_stop">Stop forwarding port %1$d</string>
+    <string name="port_forwarding_progress">Forwarding port %1$d</string>
     <string name="port_failed">Couldn\'t forward port %1$d. %2$s</string>
     <string name="upload_progress">Uploading</string>
     <string name="upload_failed">Couldn\'t paste the file. %1$s</string>

@@ -127,6 +127,10 @@ and sign in in your browser.
   port. BekTTY listens on loopback only and uses the same port number when it
   is free. Each host remembers its forwards and sets them up again on every
   connect, and after a dropped connection.
+- Tapping an http or https link to `localhost` or `127.0.0.1` with a port, such
+  as a dev server's `http://localhost:5173`, forwards that server port as above
+  and opens the link. When the device uses another port number, the link opens
+  with that number.
 
 Uploads and forwards use an SSH connection of their own.
 
@@ -138,7 +142,9 @@ open it, even in programs that use the mouse. Long-press or right-click a link
 to select all of it, with Open link and Copy. Programs can also mark text as a
 link with OSC 8, as Claude Code does inside tmux 3.4 or later, so links that
 wrap across lines or show a title still open. Elsewhere, `FORCE_HYPERLINK=1`
-turns them on in Claude Code. Only web links open.
+turns them on in Claude Code. Only web links open. A link to `localhost` on
+the server, such as a dev server's, opens through a port forward (see Files and
+ports).
 
 ## Tabs
 

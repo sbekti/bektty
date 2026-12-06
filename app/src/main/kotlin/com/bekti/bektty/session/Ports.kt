@@ -1,5 +1,8 @@
 package com.bekti.bektty.session
 
+import java.net.URI
+import java.net.URISyntaxException
+
 /** A TCP port a program listens on, on the server. [program] is known for the user's own programs on Linux. */
 data class ListeningPort(val port: Int, val address: String, val program: String?) {
     /** The address to reach the program at from the server: loopback when it listens everywhere. */
@@ -30,6 +33,26 @@ internal fun parseListeningPorts(output: String): List<ListeningPort> = output.l
     .map { (_, same) -> same.firstOrNull { it.program != null } ?: same.first() }
     .sortedBy { it.port }
 
+/**
+ * The server port that [link] opens, for an http or https link to localhost or 127.0.0.1 with a port,
+ * such as a dev server's http://localhost:5173/. Null for any other link.
+ */
+internal fun serverPort(link: String): Int? {
+    val uri = try {
+        URI(link)
+    } catch (_: URISyntaxException) {
+        return null
+    }
+    if (uri.scheme?.lowercase() !in WEB_SCHEMES || uri.host?.lowercase() !in LOCAL_HOSTS) return null
+    return uri.port.takeIf { it > 0 }
+}
+
+/** [link], a link [serverPort] reads, with its port changed to [port]. */
+internal fun withPort(link: String, port: Int): String {
+    val authority = URI(link).rawAuthority
+    return link.replaceFirst("//$authority", "//${authority.substringBeforeLast(':')}:$port")
+}
+
 private const val LISTEN = "LISTEN"
 private const val LOCAL_COLUMN = 3
 private const val SSH_PORT = 22
@@ -39,3 +62,5 @@ internal const val LOOPBACK = "127.0.0.1"
 private val WHITESPACE = Regex("\\s+")
 private val PROGRAM = Regex("users:\\(\\(\"([^\"]+)\"")
 private val WILDCARDS = setOf("*", "0.0.0.0", "::", "")
+private val WEB_SCHEMES = setOf("http", "https")
+private val LOCAL_HOSTS = setOf("localhost", LOOPBACK)
