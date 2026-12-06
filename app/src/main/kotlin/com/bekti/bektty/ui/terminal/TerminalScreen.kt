@@ -233,6 +233,8 @@ private fun TerminalContent(
 
             Shortcut.Zoom -> workspace.zoom()
 
+            is Shortcut.SwapPane -> workspace.swapPane(shortcut.next)
+
             is Shortcut.FocusPane -> tab?.let { it.tree.neighbor(it.focusedId, shortcut.direction) }
                 ?.let { workspace.focus(tab, it) }
 

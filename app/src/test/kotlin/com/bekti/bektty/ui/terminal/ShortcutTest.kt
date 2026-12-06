@@ -65,4 +65,12 @@ class ShortcutTest {
         assertEquals(Shortcut.MoveTabLeft, Shortcut.of(KeyEvent.KEYCODE_PAGE_UP, ctrl = true, shift = true))
         assertEquals(Shortcut.FullScreen, Shortcut.of(KeyEvent.KEYCODE_F11, ctrl = false, shift = false))
     }
+
+    @Test fun swapsPanesWithTheBracketsAsTmuxDoesWithBraces() {
+        assertEquals(
+            Shortcut.SwapPane(next = true),
+            Shortcut.of(KeyEvent.KEYCODE_RIGHT_BRACKET, ctrl = true, shift = true)
+        )
+        assertEquals("Ctrl+Shift+[", Shortcut.keys(Shortcut.SwapPane(next = false)))
+    }
 }

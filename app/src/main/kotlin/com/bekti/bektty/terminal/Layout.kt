@@ -109,6 +109,17 @@ sealed interface LocalLayout {
         is Split -> copy(first = first.split(id, newId, horizontal), second = second.split(id, newId, horizontal))
     }
 
+    /** Panes [a] and [b] trade places. */
+    fun swap(a: String, b: String): LocalLayout = when (this) {
+        is Pane -> when (id) {
+            a -> Pane(b)
+            b -> Pane(a)
+            else -> this
+        }
+
+        is Split -> copy(first = first.swap(a, b), second = second.swap(a, b))
+    }
+
     /** This layout without pane [id], or null when it was the only pane. */
     fun remove(id: String): LocalLayout? = when (this) {
         is Pane -> if (this.id == id) null else this

@@ -615,6 +615,9 @@ internal class TmuxClient(
     /** Zooms pane [id], or ends the zoom of its window. */
     fun zoom(id: String) = command("resize-pane -Z -t $id")
 
+    /** Swaps pane [id] with the [next] pane or the previous one. tmux keeps it the active pane. */
+    fun swapPane(id: String, next: Boolean) = command("swap-pane ${if (next) "-D" else "-U"} -t $id")
+
     fun detach() = command("detach-client")
 
     /** Asks tmux for an answer, to check that the connection still works. Calls [answered] when it does. */

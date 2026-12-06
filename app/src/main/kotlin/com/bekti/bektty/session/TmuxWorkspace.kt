@@ -244,6 +244,11 @@ internal class TmuxWorkspace(
         tmux?.zoom(pane)
     }
 
+    override fun swapPane(next: Boolean) {
+        val pane = selected?.focusedId ?: return
+        tmux?.swapPane(pane, next)
+    }
+
     override fun focus(tab: Tab, paneId: String) {
         if (paneId !in tab.panes || paneId == tab.focusedId) return
         tab.focusedId = paneId

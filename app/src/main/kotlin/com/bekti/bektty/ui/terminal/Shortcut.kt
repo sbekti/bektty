@@ -43,6 +43,9 @@ sealed interface Shortcut {
     /** Zooms the focused pane, or ends the zoom, as Prefix Z does in tmux. */
     data object Zoom : Shortcut
 
+    /** Swaps the focused pane with the next pane or the previous one, as Prefix } and { do in tmux. */
+    data class SwapPane(val next: Boolean) : Shortcut
+
     data class FocusPane(val direction: Direction) : Shortcut
 
     data object Copy : Shortcut
@@ -121,6 +124,8 @@ sealed interface Shortcut {
             KeyEvent.KEYCODE_DPAD_DOWN -> "Down"
             KeyEvent.KEYCODE_EQUALS -> "="
             KeyEvent.KEYCODE_MINUS -> "-"
+            KeyEvent.KEYCODE_LEFT_BRACKET -> "["
+            KeyEvent.KEYCODE_RIGHT_BRACKET -> "]"
             in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> ('A' + (key - KeyEvent.KEYCODE_A)).toString()
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> (key - KeyEvent.KEYCODE_0).toString()
             else -> KeyEvent.keyCodeToString(key).removePrefix("KEYCODE_")
@@ -142,6 +147,8 @@ sealed interface Shortcut {
             Entry(KeyEvent.KEYCODE_D, true, SplitDown, R.string.split_down),
             Entry(KeyEvent.KEYCODE_E, true, SplitRight, R.string.split_right),
             Entry(KeyEvent.KEYCODE_Z, true, Zoom, R.string.zoom_pane),
+            Entry(KeyEvent.KEYCODE_LEFT_BRACKET, true, SwapPane(next = false), R.string.swap_pane_previous),
+            Entry(KeyEvent.KEYCODE_RIGHT_BRACKET, true, SwapPane(next = true), R.string.swap_pane_next),
             Entry(KeyEvent.KEYCODE_DPAD_LEFT, true, FocusPane(Direction.Left), R.string.shortcut_pane_left),
             Entry(KeyEvent.KEYCODE_DPAD_RIGHT, true, FocusPane(Direction.Right), R.string.shortcut_pane_right),
             Entry(KeyEvent.KEYCODE_DPAD_UP, true, FocusPane(Direction.Up), R.string.shortcut_pane_up),

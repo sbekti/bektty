@@ -250,6 +250,18 @@ internal class PlainWorkspace(
         place(tab)
     }
 
+    override fun swapPane(next: Boolean) {
+        val tab = selected ?: return
+        val layout = layouts.getValue(tab.id)
+        val ids = layout.panes()
+        if (ids.size < 2) return
+        val other = ids[(ids.indexOf(tab.focusedId) + if (next) 1 else -1).mod(ids.size)]
+        tab.zoomed = false
+        layouts[tab.id] = layout.swap(tab.focusedId, other)
+        place(tab)
+        save()
+    }
+
     override fun focus(tab: Tab, paneId: String) {
         if (paneId in tab.panes) tab.focusedId = paneId
     }

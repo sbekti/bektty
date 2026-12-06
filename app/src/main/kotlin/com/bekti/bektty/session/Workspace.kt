@@ -205,6 +205,12 @@ abstract class Workspace internal constructor(
     /** Zooms the focused pane of the selected tab, or ends the zoom. */
     abstract fun zoom()
 
+    /**
+     * Swaps the focused pane with the [next] pane, or the previous one, in the order tmux numbers them,
+     * going round at the ends. The pane keeps the focus in its new place.
+     */
+    abstract fun swapPane(next: Boolean)
+
     abstract fun focus(tab: Tab, paneId: String)
 
     /** Makes child [index] of [group], a split in [tab], [size] cells wide or tall. */

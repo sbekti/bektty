@@ -117,6 +117,8 @@
     <string name="close_pane">Close pane</string>
     <string name="zoom_pane">Zoom pane</string>
     <string name="unzoom_pane">Unzoom pane</string>
+    <string name="swap_pane_previous">Swap with the previous pane</string>
+    <string name="swap_pane_next">Swap with the next pane</string>
     <string name="detach">Detach</string>
     <string name="detach_others">Detach other clients</string>
     <string name="disconnect">Disconnect</string>

@@ -43,6 +43,13 @@ class LayoutTest {
         assertEquals(listOf("a", "b", "c"), layout.panes())
     }
 
+    @Test fun swappingPanesKeepsTheLayout() {
+        val rects = threePanes().swap("a", "c").place(area).leaves().associate { it.id to it.rect }
+        assertEquals(CellRect(40, 24, 0, 0), rects["c"])
+        assertEquals(CellRect(40, 11, 41, 0), rects["b"])
+        assertEquals(CellRect(40, 12, 41, 12), rects["a"])
+    }
+
     @Test fun removingAPaneGivesItsSpaceBack() {
         val layout = LocalLayout.Pane("a").split("a", "b", horizontal = true)
         assertEquals(LocalLayout.Pane("b"), layout.remove("a"))
