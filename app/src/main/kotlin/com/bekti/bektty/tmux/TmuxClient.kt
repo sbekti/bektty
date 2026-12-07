@@ -50,8 +50,26 @@ internal class TmuxClient(
     /** Milliseconds on a clock that only moves forward. */
     private val clock: () -> Long = { System.nanoTime().nanoseconds.inWholeMilliseconds },
     /** What the client this one replaces handed over. Its panes keep showing until they load again. */
-    private val replacing: HandOver? = null
+    private val replacing: HandOver? = null,
+    quiet: Boolean = false,
+    /** A bell rang in window [id] while [quiet]. */
+    private val onBell: (id: String) -> Unit = {}
 ) {
+    /**
+     * While true, tmux holds back every pane's output, and the panes load again once it is false.
+     * tmux keeps reading the panes, so their programs keep running. Bells still reach [onBell].
+     */
+    var quiet = quiet
+        set(on) {
+            if (field == on) return
+            field = on
+            if (!ready) return
+            if (on) hush() else unhush()
+        }
+
+    // Each window's bell count while quiet, as tmux last reported it.
+    private val bells = mutableMapOf<String, String>()
+
     // The tmux server's process id and start time. A restarted server numbers its panes from %0 again.
     private var server: String? = null
 
@@ -183,12 +201,15 @@ internal class TmuxClient(
             }
 
             token == "%pause" -> {
-                // tmux stopped sending this pane's output because this client fell behind. Reload the
-                // pane, then let it continue. A pane not listed yet loads and continues once it is.
+                // tmux stopped sending this pane's output because this client fell behind, or asked
+                // it to while quiet. Reload the pane, then let it continue, once not quiet. A pane not
+                // listed yet loads and continues once it is.
                 val id = text.substringAfter(' ')
                 paused += id
-                if (id in panes) load(id)
+                if (id in panes && !quiet) load(id)
             }
+
+            token == "%subscription-changed" -> counted(text)
 
             token == "%layout-change" -> {
                 // %layout-change @window layout visible-layout flags. The program in each pane redraws
@@ -214,6 +235,55 @@ internal class TmuxClient(
 
             token in LAYOUT_EVENTS -> queueRefresh()
         }
+    }
+
+    /** Pauses every pane, and starts counting bells. */
+    private fun hush() {
+        if (panes.isNotEmpty()) pause(panes.keys)
+        countBells()
+    }
+
+    /**
+     * Asks tmux to pause [ids]. tmux announces each %pause inside its reply to this command, where it
+     * reads as reply content, so the panes count as paused from here.
+     */
+    private fun pause(ids: Collection<String>) {
+        paused += ids
+        command("refresh-client " + ids.joinToString(" ") { "-A '$it:pause'" })
+    }
+
+    /** Loads the panes paused while quiet, which then continue, and stops counting bells. */
+    private fun unhush() {
+        stopCountingBells()
+        paused.filter { it in panes }.forEach(::load)
+    }
+
+    /**
+     * Counts bells in a window option, which tmux reports changes of to this client. tmux reports no
+     * bells to a control client, and doesn't flag one in the window it shows, so a hook counts them.
+     */
+    private fun countBells() {
+        command("set-hook '$BELL_HOOK' \"set-option -wF $BELL_OPTION '#{e|+:0#{$BELL_OPTION},1}'\"")
+        command("refresh-client -B '$BELL_SUBSCRIPTION:@*:#{$BELL_OPTION}'")
+    }
+
+    private fun stopCountingBells() {
+        bells.clear()
+        command("set-hook -u '$BELL_HOOK'")
+        command("refresh-client -B $BELL_SUBSCRIPTION")
+    }
+
+    /**
+     * Reads a `%subscription-changed name $session @window index - : count` line. A window's first
+     * count is where it starts. A new count means a bell rang.
+     */
+    private fun counted(text: String) {
+        val fields = text.substringBefore(" : ").split(' ')
+        if (fields.getOrNull(1) != BELL_SUBSCRIPTION) return
+        val window = fields.getOrNull(WINDOW_FIELD) ?: return
+        val count = text.substringAfter(" : ", "")
+        val last = bells.put(window, count)
+        if (quiet && last != null && last != count) onBell(window)
     }
 
     /** A %begin, %end, or %error line's time and command number, which tie a reply's ends together. */
@@ -301,6 +371,9 @@ internal class TmuxClient(
             onSession(line.substringAfter(' '))
         }
         size?.let { (columns, rows) -> command("refresh-client -C ${columns}x$rows") }
+        // A client that stopped while quiet may have left the bell hook, and the subscription if it
+        // still runs and this one takes it over.
+        if (quiet) countBells() else stopCountingBells()
         checkLimit()
         refresh()
     }
@@ -448,7 +521,8 @@ internal class TmuxClient(
                 if (existing == null) {
                     panes[id] = reused(id, leaf.rect.columns, leaf.rect.rows)
                         ?: TerminalPane(id, leaf.rect.columns, leaf.rect.rows, { paste(id, it) }) { sendKeys(id, it) }
-                    load(id)
+                    // While quiet, a new pane loads once quiet ends, like the others.
+                    if (quiet) pause(listOf(id)) else load(id)
                 } else {
                     resizePane(id, leaf.rect.columns, leaf.rect.rows)
                 }
@@ -517,7 +591,7 @@ internal class TmuxClient(
                     "loaded $id: ${content.normal.size} lines$alternate, $held bytes held, ${clock() - started} ms"
                 )
                 show(id, content)
-                if (id in paused && id in panes) load(id)
+                if (id in paused && id in panes && !quiet) load(id)
             }
         )
         val resume = if (paused.remove(id)) listOf(Command("refresh-client -A '$id:continue'")) else emptyList()
@@ -792,6 +866,12 @@ internal class TmuxClient(
             "%layout-change", "%window-add", "%window-close", "%window-renamed", "%unlinked-window-add",
             "%unlinked-window-close", "%window-pane-changed", "%session-window-changed", "%session-changed"
         )
+
+        // An index of tmux's alert-bell hook array that leaves the user's own hooks alone.
+        const val BELL_HOOK = "alert-bell[2026]"
+        const val BELL_OPTION = "@bektty-bell"
+        const val BELL_SUBSCRIPTION = "bektty-bell"
+        const val WINDOW_FIELD = 3
 
         val REPLY_ENDS = setOf("%end", "%error")
         const val GUARD_FIELDS = 3

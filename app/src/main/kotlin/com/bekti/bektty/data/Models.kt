@@ -73,8 +73,10 @@ data class Settings(
     val reconnectOnLaunch: Boolean = true,
     /** How long the server keeps a disconnected Eternal Terminal session, or 0 for no limit. */
     val eternalTimeoutHours: Int = DEFAULT_ETERNAL_TIMEOUT_HOURS,
-    /** What connected hosts do while the screen is off or the device is locked. */
-    val screenOff: ScreenOff = ScreenOff.StayConnected,
+    /** While the device is locked, holds back the output of connected hosts until it is unlocked. */
+    val pauseOutputWhileLocked: Boolean = true,
+    /** How long connected hosts stay connected while the device is locked. They reconnect when it is unlocked. */
+    val disconnectAfter: DisconnectAfter = DisconnectAfter.After15Minutes,
     /** Reaches tailnet hosts through BekTTY's own Tailscale node, without the Tailscale app's VPN. */
     val tailscaleEnabled: Boolean = false,
     /** The node's name in the tailnet. Empty uses the device's name with "-bektty". */
@@ -90,18 +92,14 @@ data class Settings(
 
     enum class CursorStyle { Block, Bar, Underline }
 
-    /** What connected hosts do while the screen is off or the device is locked. */
-    enum class ScreenOff(
-        /** Minutes until tmux sessions disconnect, which reconnect once the device is unlocked. 0 never does. */
-        val disconnectMinutes: Int = 0
+    enum class DisconnectAfter(
+        /** Minutes the device is locked before hosts disconnect, or null for never. */
+        val minutes: Int?
     ) {
-        /** Connections stay open. In deep sleep, Android may pause them. */
-        StayConnected,
-
-        /** Connections stay open, and the device keeps running, so alerts arrive on time. */
-        StayAwake,
-        DisconnectAfter15Minutes(15),
-        DisconnectAfter1Hour(60)
+        Immediately(0),
+        After15Minutes(15),
+        After1Hour(60),
+        Never(null)
     }
 
     companion object {

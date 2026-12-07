@@ -16,7 +16,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,6 +56,10 @@ internal class PlainWorkspace(
 
     // Panes whose connection dropped. Their new shell starts on a fresh line below the old screen.
     private val droppedPanes = mutableSetOf<String>()
+
+    // While true, the panes' readers wait before reading on. SSH sends no more than a channel window
+    // that no one reads, so the server stops sending, and a program that keeps printing waits.
+    private val holding = MutableStateFlow(false)
     private var nextId = 0
 
     init {
@@ -130,7 +136,10 @@ internal class PlainWorkspace(
         pane.onResize = link::resize
         readers[pane.id] = scope.launch {
             try {
-                while (true) pane.receive(link.read() ?: break)
+                while (true) {
+                    if (holding.value) holding.first { !it }
+                    pane.receive(link.read() ?: break)
+                }
                 exited(pane.id)
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -307,7 +316,18 @@ internal class PlainWorkspace(
         eternal.clear()
     }
 
+    // An Eternal Terminal session keeps running on the server and resumes. A shell ends with its connection.
+    override fun quietChanged() {
+        if (host.eternalTerminal) {
+            if (quiet) sleep()
+        } else {
+            holding.value = quiet
+        }
+    }
+
     override suspend fun close() = withContext(NonCancellable) {
+        // Shells end with the connection, so each pane gets a new one, below the old one's screen.
+        if (!host.eternalTerminal) droppedPanes += links.keys
         links.keys.toList().forEach { detach(it) }
         connector.disconnect(client)
         client = null

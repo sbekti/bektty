@@ -84,7 +84,7 @@ sealed interface Status {
     /** The connection dropped and BekTTY is trying again. */
     data object Reconnecting : Status
 
-    /** Disconnected to save battery while the screen is off. Reconnects once the device is unlocked. */
+    /** Disconnected to save battery while the device is locked. Reconnects once it is unlocked. */
     data object Asleep : Status
 
     data class Failed(val failure: ConnectFailure) : Status
@@ -286,13 +286,30 @@ abstract class Workspace internal constructor(
     fun retry() = reconnect(attempts = BACKOFF_SECONDS.size)
 
     /**
-     * Disconnects to save battery while the screen is off, keeping the tabs. Only a workspace whose
-     * work keeps running on the server does, as a shell would end. [wake] reconnects.
+     * True while the device is locked and output is held back to save battery. The server keeps it
+     * until quiet ends, apart from the little a plain SSH channel window lets through.
+     */
+    internal var quiet = false
+        set(on) {
+            if (field == on) return
+            field = on
+            log.info(if (on) "holding back output while the device is locked" else "taking output again")
+            quietChanged()
+        }
+
+    /** Starts or stops holding back output, as [quiet] now says. */
+    protected abstract fun quietChanged()
+
+    /**
+     * Disconnects to save battery while the device is locked, keeping the tabs, and stops connecting
+     * if it is. [wake] reconnects. Without tmux or Eternal Terminal, the shells end, and new ones start
+     * on reconnecting.
      */
     internal fun sleep() {
-        if (!keepsRunning || ended || status != Status.Connected) return
-        log.info("disconnecting while the screen is off")
+        if (ended || status == Status.Asleep || status is Status.Failed) return
+        log.info("disconnecting while the device is locked")
         checking?.cancel()
+        connecting?.cancel()
         status = Status.Asleep
         sleeping = scope.launch {
             close()
@@ -316,15 +333,17 @@ abstract class Workspace internal constructor(
     /** Passes on [pane]'s alerts, with the tab it is in. */
     protected fun alertsFrom(pane: TerminalPane) {
         fun tab() = tabs.firstOrNull { pane.id in it.panes }
-        pane.onAlert = { alert ->
-            val tab = tab()
-            if (tab != null && tab !== selected) tab.activity = Activity.Attention
-            onAlert?.invoke(this, tab, alert)
-        }
+        pane.onAlert = { alert -> alert(tab(), alert) }
         pane.onOutput = {
             val tab = tab()
             if (tab != null && tab !== selected && tab.activity == Activity.None) tab.activity = Activity.Output
         }
+    }
+
+    /** Marks [tab] as wanting attention, unless it is selected, and passes on [alert]. */
+    protected fun alert(tab: Tab?, alert: Alert) {
+        if (tab != null && tab !== selected) tab.activity = Activity.Attention
+        onAlert?.invoke(this, tab, alert)
     }
 
     /** Called when a stream reports [failure]. Reconnects unless retrying can't help. */

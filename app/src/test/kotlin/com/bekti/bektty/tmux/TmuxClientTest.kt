@@ -16,6 +16,7 @@ class TmuxClientTest {
     private var sessionName: String? = null
     private var limitedTo: Pair<Int, Int>? = null
     private val copied = mutableListOf<String>()
+    private val bells = mutableListOf<String>()
 
     // Runs the client's delayed work, such as the refresh after layout events, when the test advances it.
     private val scope = TestScope()
@@ -26,7 +27,8 @@ class TmuxClientTest {
         onLimited = { limitedTo = it },
         onSession = { sessionName = it },
         onCopy = { copied += it },
-        clock = { now }
+        clock = { now },
+        onBell = { bells += it }
     )
     private var now = 0L
     private var number = 0
@@ -53,12 +55,16 @@ class TmuxClientTest {
         reply(to = to) // The reply to the attach itself.
     }
 
-    /** Answers the commands sent after attaching: the version, pause-after, the session id, the size, and the window's size. */
+    /**
+     * Answers the commands sent after attaching: the version, pause-after, the session id, the size, the
+     * two that start or stop counting bells, and the window's size.
+     */
     private fun started(window: String = "100 30", version: String = "3.5a 42 1700000000", to: TmuxClient = client) {
         reply(version, to = to)
         reply(to = to)
         reply("\$1 work 0", to = to)
         reply(to = to)
+        repeat(2) { reply(to = to) }
         reply(window, to = to)
     }
 
@@ -330,6 +336,77 @@ class TmuxClientTest {
         line("%pause %3")
         reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         assertTrue(sent.last(), sent.last().endsWith(" ; refresh-client -A '%3:continue'"))
+    }
+
+    @Test fun whileQuietHoldsBackEveryPaneAndLoadsThemOnceQuietEnds() {
+        oneWindow()
+        sent.clear()
+        client.quiet = true
+        assertEquals(
+            listOf(
+                "refresh-client -A '%3:pause'",
+                "set-hook 'alert-bell[2026]' \"set-option -wF @bektty-bell '#{e|+:0#{@bektty-bell},1}'\"",
+                "refresh-client -B 'bektty-bell:@*:#{@bektty-bell}'"
+            ),
+            sent
+        )
+        // tmux announces the pause inside its reply, as reply content.
+        reply("%pause %3")
+        repeat(2) { reply() }
+        // The pane keeps its screen while paused.
+        assertTrue(sent.none { it.startsWith("capture-pane") })
+        sent.clear()
+        client.quiet = false
+        assertEquals(listOf("set-hook -u 'alert-bell[2026]'", "refresh-client -B bektty-bell"), sent.take(2))
+        assertTrue(sent.last(), sent.last().startsWith("capture-pane"))
+        assertTrue(sent.last(), sent.last().endsWith(" ; refresh-client -A '%3:continue'"))
+    }
+
+    @Test fun whileQuietPassesOnBellsCountedInTheirWindow() {
+        oneWindow()
+        client.quiet = true
+        repeat(3) { reply() }
+        // A window's first count is where it starts.
+        line("%subscription-changed bektty-bell \$1 @1 0 - :")
+        line("%subscription-changed other \$1 @1 0 - : 5")
+        assertTrue(bells.isEmpty())
+        line("%subscription-changed bektty-bell \$1 @1 0 - : 1")
+        line("%subscription-changed bektty-bell \$1 @1 0 - : 2")
+        assertEquals(listOf("@1", "@1"), bells)
+    }
+
+    @Test fun whileQuietPausesNewPanesInsteadOfLoadingThem() {
+        oneWindow()
+        client.quiet = true
+        repeat(3) { reply() }
+        sent.clear()
+        line("%window-add @2")
+        scope.testScheduler.advanceUntilIdle()
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh", "@2 0 0 %4 ${layout("100x30,0,0,4")} vim")
+        assertEquals("refresh-client -A '%4:pause'", sent.last())
+        assertTrue(sent.none { it.startsWith("capture-pane") })
+        reply()
+        sent.clear()
+        client.quiet = false
+        assertTrue(sent.last(), sent.last().endsWith("-t %4 ; refresh-client -A '%4:continue'"))
+    }
+
+    @Test fun aClientStartedQuietStaysQuiet() {
+        val written = mutableListOf<String>()
+        val next = TmuxClient(scope, { written += it.decodeToString().trim() }, {}, clock = { now }, quiet = true)
+        attach(next)
+        started(to = next)
+        reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh", to = next)
+        assertTrue(written.any { it.startsWith("set-hook 'alert-bell[2026]' ") })
+        assertEquals("refresh-client -A '%3:pause'", written.last())
+        assertTrue(written.none { it.startsWith("capture-pane") })
+    }
+
+    @Test fun stopsCountingBellsThatAClientStoppedWhileQuietLeftRunning() {
+        attach()
+        started()
+        assertTrue(sent.contains("set-hook -u 'alert-bell[2026]'"))
+        assertTrue(sent.contains("refresh-client -B bektty-bell"))
     }
 
     @Test fun typingTakesTheWindowSizeBackFromAnotherClient() {

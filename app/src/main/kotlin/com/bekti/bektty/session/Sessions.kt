@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -54,12 +53,10 @@ class Sessions(private val context: Context, private val vault: Vault) {
     private val settings get() = settingsState.value
 
     // True while the screen is off or the device is locked.
-    private val asleep = MutableStateFlow(false)
+    private val locked = MutableStateFlow(false)
 
-    /** Whether to keep the device running while hosts are connected, as the user can choose for the screen off. */
-    val keepAwake: StateFlow<Boolean> = combine(open, settingsState) { workspaces, settings ->
-        workspaces.isNotEmpty() && settings.screenOff == Settings.ScreenOff.StayAwake
-    }.stateIn(scope, SharingStarted.Eagerly, false)
+    // True once the device has been locked for as long as the user chose before disconnecting.
+    private var disconnectDue = false
     private val savedWorkspaces = vault.data.map { it.savedWorkspaces }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
@@ -89,14 +86,14 @@ class Sessions(private val context: Context, private val vault: Vault) {
     fun workspace(hostId: String): Workspace? = open.value.firstOrNull { it.host.id == hostId }
 
     /**
-     * Disconnects tmux workspaces once the screen has been off or the device locked for as long as the
-     * user chose, and reconnects them when the device is unlocked.
+     * While the screen is off or the device locked, as after the power button or closing a cover, holds
+     * back output and disconnects after the time the user chose. Unlocking takes output and reconnects.
      */
     private fun watchScreen() {
         val power = context.getSystemService(PowerManager::class.java)
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         fun update() {
-            asleep.value = !power.isInteractive || keyguard.isKeyguardLocked
+            locked.value = !power.isInteractive || keyguard.isKeyguardLocked
         }
         update()
         val screen = IntentFilter().apply {
@@ -107,21 +104,28 @@ class Sessions(private val context: Context, private val vault: Vault) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = update()
         }
-        ContextCompat.registerReceiver(context, receiver, screen, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Exported, because SystemUI, not the system, sends USER_PRESENT, and a receiver that isn't exported
+        // never gets it. Only the system and SystemUI may send these protected broadcasts.
+        ContextCompat.registerReceiver(context, receiver, screen, ContextCompat.RECEIVER_EXPORTED)
         scope.launch {
-            asleep.collectLatest { asleep ->
-                if (!asleep) {
+            locked.collectLatest { locked ->
+                disconnectDue = false
+                open.value.forEach { it.quiet = quiet() }
+                if (!locked) {
                     open.value.forEach(Workspace::wake)
                     return@collectLatest
                 }
-                val minutes = settings.screenOff.disconnectMinutes
-                if (minutes == 0) return@collectLatest
-                awaitElapsed(minutes.minutes)
-                powerLog.info("screen off for $minutes minutes, disconnecting tmux sessions")
+                val minutes = settings.disconnectAfter.minutes ?: return@collectLatest
+                if (minutes > 0) awaitElapsed(minutes.minutes)
+                powerLog.info("disconnecting after $minutes minutes locked")
+                disconnectDue = true
                 open.value.forEach(Workspace::sleep)
             }
         }
     }
+
+    /** Whether to hold back output now: while locked, if the user chose to. */
+    private fun quiet() = locked.value && settings.pauseOutputWhileLocked
 
     /**
      * Waits [duration] on the clock that counts deep sleep too, unlike delay(). The alarm doesn't wake the
@@ -167,6 +171,9 @@ class Sessions(private val context: Context, private val vault: Vault) {
         open.update { it + workspace }
         context.startForegroundService(Intent(context, SessionService::class.java))
         workspace.start()
+        // As if it had been open when the device locked.
+        workspace.quiet = quiet()
+        if (disconnectDue) workspace.sleep()
         return workspace
     }
 

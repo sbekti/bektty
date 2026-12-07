@@ -169,6 +169,10 @@ internal class Connector(
             // BekTTY closes connections itself. Otherwise a command that ends, such as listing ports,
             // would close a connection that forwards and tunnels still use.
             autoDisconnectOnLastChannelClose = false
+            // While the device is locked, a plain SSH terminal stops reading, and the server stops sending
+            // once this window is full. sshlib's 2 MB lets that much arrive per terminal; 256 KB still
+            // carries about 2.5 MB/s over a 100 ms round trip.
+            sessionWindowSize = SESSION_WINDOW_BYTES
             handshakeTimeoutMs = TIMEOUT_MS
             if (via != null) {
                 transportFactory = via.openDirectTcpipTransport(this@Connector.host.address, this@Connector.host.port)
@@ -298,6 +302,7 @@ internal class Connector(
         const val PASSWORD_ATTEMPTS = 3
         const val KEEP_ALIVE_MS = 15_000L
         const val TIMEOUT_MS = 15_000L
+        const val SESSION_WINDOW_BYTES = 256 * 1024
     }
 }
 

@@ -7,6 +7,7 @@ import com.bekti.bektty.data.Settings
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.terminal.Alert
 import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.leaves
@@ -96,7 +97,9 @@ internal class TmuxWorkspace(
             // As a copy from a program in the focused pane, so the same settings apply.
             onCopy = { text -> selected?.focused?.copied(text) },
             log = tmuxLog,
-            replacing = handOver
+            replacing = handOver,
+            quiet = quiet,
+            onBell = { window -> alert(tabs.firstOrNull { it.id == window }, Alert.Bell) }
         )
         // Until the terminal area is measured, the windows keep their size. A placeholder size would
         // shrink them for a moment, and tmux would push lines that rewrap into the panes' history.
@@ -161,6 +164,10 @@ internal class TmuxWorkspace(
 
     override fun takeOver() {
         tmux?.takeOver()
+    }
+
+    override fun quietChanged() {
+        tmux?.quiet = quiet
     }
 
     /** Shows tmux's windows as tabs, keeping each tab's identity, and selects new windows. */

@@ -1,16 +1,15 @@
 package com.bekti.bektty.ui.settings
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -26,8 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
@@ -35,7 +34,7 @@ import com.bekti.bektty.ui.components.ConfirmDialog
 
 /**
  * What happens to sessions that outlive the app: reopening them when it starts, what they do while
- * the screen is off, how long the server keeps a disconnected Eternal Terminal session, and
+ * the device is locked, how long the server keeps a disconnected Eternal Terminal session, and
  * forgetting the [saved] ones.
  */
 @Composable
@@ -50,20 +49,29 @@ fun ConnectionScreen(access: SettingsAccess, saved: Int, onForget: () -> Unit, o
             settings.reconnectOnLaunch
         ) { on -> access.update { it.copy(reconnectOnLaunch = on) } }
 
-        SectionTitle(stringResource(R.string.screen_off))
-        Settings.ScreenOff.entries.forEach { choice ->
-            val selected = settings.screenOff == choice
-            ListItem(
-                leadingContent = { RadioButton(selected = selected, onClick = null) },
-                supportingContent = { Text(stringResource(choice.summary())) },
-                modifier = Modifier.selectable(selected = selected, role = Role.RadioButton) {
-                    access.update { it.copy(screenOff = choice) }
+        SectionTitle(stringResource(R.string.while_locked))
+        HelpText(stringResource(R.string.while_locked_summary))
+        SwitchRow(
+            stringResource(R.string.pause_output),
+            stringResource(R.string.pause_output_summary),
+            settings.pauseOutputWhileLocked
+        ) { on -> access.update { it.copy(pauseOutputWhileLocked = on) } }
+        ListItem(supportingContent = { Text(stringResource(R.string.disconnect_after_summary)) }) {
+            Text(stringResource(R.string.disconnect_after))
+        }
+        val disconnectChoices = Settings.DisconnectAfter.entries
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            disconnectChoices.forEachIndexed { index, choice ->
+                SegmentedButton(
+                    selected = settings.disconnectAfter == choice,
+                    onClick = { access.update { it.copy(disconnectAfter = choice) } },
+                    shape = SegmentedButtonDefaults.itemShape(index, disconnectChoices.size)
+                ) {
+                    Text(choice.label())
                 }
-            ) {
-                Text(stringResource(choice.label()))
             }
         }
-        BatteryOptimizationRow()
+        BackgroundBatteryRow()
 
         SectionTitle(stringResource(R.string.eternal_terminal))
         HelpText(stringResource(R.string.eternal_timeout_summary))
@@ -121,53 +129,68 @@ private fun timeoutLabel(hours: Int): String = when {
 
 private const val HOURS_PER_DAY = 24
 
-/**
- * Whether Android may pause BekTTY in deep sleep, with a button to change it. Android asks the user,
- * and the status updates when they come back.
- */
 @Composable
-private fun BatteryOptimizationRow() {
+private fun Settings.DisconnectAfter.label(): String = when (val minutes = minutes) {
+    null -> stringResource(R.string.never)
+
+    0 -> stringResource(R.string.now)
+
+    else -> if (minutes % MINUTES_PER_HOUR == 0) {
+        pluralStringResource(R.plurals.hours, minutes / MINUTES_PER_HOUR, minutes / MINUTES_PER_HOUR)
+    } else {
+        pluralStringResource(R.plurals.minutes_short, minutes, minutes)
+    }
+}
+
+private const val MINUTES_PER_HOUR = 60
+
+/** How Android lets BekTTY use the battery in the background, in the words of Android's settings. */
+private enum class BackgroundUsage(@StringRes val summary: Int) {
+    Restricted(R.string.background_restricted),
+    Optimized(R.string.background_optimized),
+    Unrestricted(R.string.background_unrestricted);
+
+    companion object {
+        fun of(context: Context): BackgroundUsage = when {
+            context.getSystemService(ActivityManager::class.java).isBackgroundRestricted -> Restricted
+
+            context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName) ->
+                Unrestricted
+
+            else -> Optimized
+        }
+    }
+}
+
+/** BekTTY's [BackgroundUsage], with a button to change it. It updates when the user comes back. */
+@Composable
+private fun BackgroundBatteryRow() {
     val context = LocalContext.current
-    val power = remember { context.getSystemService(PowerManager::class.java) }
-    var exempt by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
+    var usage by remember { mutableStateOf(BackgroundUsage.of(context)) }
     LifecycleResumeEffect(Unit) {
-        exempt = power.isIgnoringBatteryOptimizations(context.packageName)
+        usage = BackgroundUsage.of(context)
         onPauseOrDispose {}
     }
     ListItem(
-        supportingContent = {
-            Text(stringResource(if (exempt) R.string.battery_optimization_off else R.string.battery_optimization_on))
-        },
+        supportingContent = { Text(stringResource(usage.summary)) },
         trailingContent = {
-            TextButton(onClick = { context.startActivity(batteryOptimizationIntent(context, exempt)) }) {
-                Text(stringResource(if (exempt) R.string.settings else R.string.turn_off))
+            TextButton(onClick = { context.startActivity(changeIntent(context, usage)) }) {
+                Text(stringResource(R.string.change))
             }
         }
     ) {
-        Text(stringResource(R.string.battery_optimization))
+        Text(stringResource(R.string.background_battery))
     }
 }
 
-// BekTTY is installed from source, not Google Play, and asks only when the user taps the button.
+// From Optimized, Android's own dialog makes BekTTY Unrestricted in one step. BekTTY is installed from
+// source, not Google Play, and asks only when the user taps the button. Other changes are on App info.
 @SuppressLint("BatteryLife")
-private fun batteryOptimizationIntent(context: Context, exempt: Boolean): Intent = if (exempt) {
-    Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-} else {
-    Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
-}
-
-private fun Settings.ScreenOff.label(): Int = when (this) {
-    Settings.ScreenOff.StayConnected -> R.string.screen_off_stay_connected
-    Settings.ScreenOff.StayAwake -> R.string.screen_off_stay_awake
-    Settings.ScreenOff.DisconnectAfter15Minutes -> R.string.screen_off_disconnect_15
-    Settings.ScreenOff.DisconnectAfter1Hour -> R.string.screen_off_disconnect_60
-}
-
-private fun Settings.ScreenOff.summary(): Int = when (this) {
-    Settings.ScreenOff.StayConnected -> R.string.screen_off_stay_connected_summary
-
-    Settings.ScreenOff.StayAwake -> R.string.screen_off_stay_awake_summary
-
-    Settings.ScreenOff.DisconnectAfter15Minutes, Settings.ScreenOff.DisconnectAfter1Hour ->
-        R.string.screen_off_disconnect_summary
+private fun changeIntent(context: Context, usage: BackgroundUsage): Intent {
+    val app = "package:${context.packageName}".toUri()
+    return if (usage == BackgroundUsage.Optimized) {
+        Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app)
+    } else {
+        Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, app)
+    }
 }
