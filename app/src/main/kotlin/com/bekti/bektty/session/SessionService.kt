@@ -30,12 +30,6 @@ class SessionService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
         )
-        val first = notification(sessions.workspaces.value.map { it.host.displayName })
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, first)
-        }
         scope.launch {
             sessions.workspaces.collect { open ->
                 if (open.isEmpty()) {
@@ -48,8 +42,21 @@ class SessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_DISCONNECT_ALL) sessions.disconnectAll()
+        if (intent?.action == ACTION_DISCONNECT_ALL) sessions.disconnectAll() else startForeground()
         return START_NOT_STICKY
+    }
+
+    /**
+     * Answers each startForegroundService(), also when the service already runs: Android takes a restricted
+     * app's service out of the foreground when the device locks, and ends the app if it isn't answered.
+     */
+    private fun startForeground() {
+        val current = notification(sessions.workspaces.value.map { it.host.displayName })
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, current, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, current)
+        }
     }
 
     private fun notification(hosts: List<String>): Notification {
