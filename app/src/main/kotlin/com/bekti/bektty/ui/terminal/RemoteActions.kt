@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -46,9 +47,12 @@ import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.Forward
-import com.bekti.bektty.session.LOOPBACK
 import com.bekti.bektty.session.ListeningPort
 import com.bekti.bektty.session.Workspace
+import com.bekti.bektty.session.isServer
+import com.bekti.bektty.session.parsePortForward
+import com.bekti.bektty.session.portAddress
+import com.bekti.bektty.session.sameHost
 import com.bekti.bektty.ui.components.TooltipIconButton
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -60,7 +64,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * Forwards server ports to this device, where apps reach them at localhost. The field suggests the
- * ports programs listen on, filtered by what is typed, and takes any other port number too.
+ * ports programs listen on, filtered by what is typed, and takes any other port, or a host:port the
+ * server reaches.
+ *
+ * The menu has a fixed maximum height because Material 3 sizes it from the screen, not the window.
+ * In desktop windowing it would run past the window's edge, cut off and unable to scroll.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,7 +91,7 @@ internal fun PortForwardingDialog(workspace: Workspace, onCopy: (String) -> Unit
         }
     }
 
-    fun add(port: Int, target: String = LOOPBACK, program: String? = null) {
+    fun add(port: Int, target: String, program: String? = null) {
         query = ""
         expanded = false
         failure = null
@@ -93,18 +101,24 @@ internal fun PortForwardingDialog(workspace: Workspace, onCopy: (String) -> Unit
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                failure = resources.getString(R.string.port_failed, port, resources.toolFailure(error, host))
+                val reason = resources.toolFailure(error, host)
+                failure = resources.getString(R.string.port_failed, portAddress(port, target), reason)
             }
         }
     }
 
-    val forwarded = tools.forwards.map { it.port }.toSet()
+    fun isForwarded(port: Int, target: String) = tools.forwards.any { it.isTo(port, target) }
     val search = query.trim()
-    val typed = search.toIntOrNull()?.takeIf { it in VALID_PORTS && it !in forwarded }
+    val typed = parsePortForward(search)?.takeUnless { isForwarded(it.port, it.target) }
     val suggestions = listening.filter { port ->
-        port.port !in forwarded &&
+        !isForwarded(port.port, port.target) &&
             (search in port.port.toString() || port.program?.contains(search, ignoreCase = true) == true)
     }
+    // A typed port that a program listens on forwards to the address it listens on.
+    val match = typed?.let { typed ->
+        suggestions.firstOrNull { it.port == typed.port && sameHost(it.target, typed.target) }
+    }
+    fun addTyped() = match?.let { add(it.port, it.target, it.program) } ?: typed?.let { add(it.port, it.target) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.port_forwarding)) },
@@ -129,17 +143,21 @@ internal fun PortForwardingDialog(workspace: Workspace, onCopy: (String) -> Unit
                         singleLine = true,
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { typed?.let { add(it) } }),
+                        keyboardActions = KeyboardActions(onDone = { addTyped() }),
                         modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable)
                     )
                     ExposedDropdownMenu(
                         expanded = expanded && (typed != null || suggestions.isNotEmpty()),
-                        onDismissRequest = { expanded = false }
+                        onDismissRequest = { expanded = false },
+                        modifier = Modifier.heightIn(max = SUGGESTIONS_MAX_HEIGHT)
                     ) {
-                        if (typed != null && suggestions.none { it.port == typed }) {
+                        if (typed != null && match == null) {
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.port_forward_typed, typed)) },
-                                onClick = { add(typed) }
+                                text = {
+                                    val label = portAddress(typed.port, typed.target)
+                                    Text(stringResource(R.string.port_forward_typed, label))
+                                },
+                                onClick = { add(typed.port, typed.target) }
                             )
                         }
                         suggestions.forEach { port ->
@@ -158,7 +176,7 @@ internal fun PortForwardingDialog(workspace: Workspace, onCopy: (String) -> Unit
                     )
                 }
                 tools.forwards.forEach { forward ->
-                    ForwardRow(forward, onCopy) { scope.launch { workspace.stopForwarding(forward.port) } }
+                    ForwardRow(forward, onCopy) { scope.launch { workspace.stopForwarding(forward) } }
                 }
             }
         },
@@ -170,8 +188,9 @@ internal fun PortForwardingDialog(workspace: Workspace, onCopy: (String) -> Unit
 @Composable
 private fun ForwardRow(forward: Forward, onCopy: (String) -> Unit, onRemove: () -> Unit) {
     val address = forward.local?.let { "localhost:$it" }
+    val stop = stringResource(R.string.port_stop, portAddress(forward.port, forward.target))
     ListItem(
-        headlineContent = { PortLabel(forward.port, forward.program) },
+        headlineContent = { PortLabel(forward.port, forward.program ?: forward.target.takeUnless(::isServer)) },
         supportingContent = { Text(address ?: stringResource(R.string.port_reconnecting)) },
         trailingContent = {
             Row {
@@ -180,7 +199,7 @@ private fun ForwardRow(forward: Forward, onCopy: (String) -> Unit, onRemove: () 
                         onCopy(address)
                     })
                 }
-                TooltipIconButton(R.drawable.ic_close, stringResource(R.string.port_stop, forward.port), onRemove)
+                TooltipIconButton(R.drawable.ic_close, stop, onRemove)
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent)
@@ -269,7 +288,8 @@ internal fun Resources.toolFailure(error: Throwable, host: String): String = whe
     else -> error.message ?: failureMessage(ConnectFailure.from(error), host)
 }
 
-private val VALID_PORTS = 1..65_535
+// Four and a half menu rows, so the cut-off row shows that the list scrolls.
+private val SUGGESTIONS_MAX_HEIGHT = 216.dp
 
 // Claude Code and Codex read these.
 private val READABLE = setOf("image/png", "image/jpeg", "image/gif", "image/webp")

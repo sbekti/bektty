@@ -124,7 +124,8 @@ and sign in in your browser.
   `/tmp`, and any other folder is yours to manage.
 - Port forwarding in the menu makes a server port reachable on the device at
   `localhost`. Pick from the ports programs are listening on, or type any
-  port. BekTTY listens on loopback only and uses the same port number when it
+  port. To reach another machine through the server, type `host:port`, such
+  as `db.internal:5432`, with IPv6 addresses in brackets. BekTTY listens on loopback only and uses the same port number when it
   is free. Each host remembers its forwards and sets them up again on every
   connect, and after a dropped connection.
 - Tapping an http or https link to `localhost` or `127.0.0.1` with a port, such

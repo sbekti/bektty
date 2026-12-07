@@ -1,5 +1,6 @@
 package com.bekti.bektty.session
 
+import com.bekti.bektty.data.PortForward
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -34,6 +35,34 @@ internal fun parseListeningPorts(output: String): List<ListeningPort> = output.l
     .sortedBy { it.port }
 
 /**
+ * Reads a forward typed as a port on the server, such as 5432, or as a host and port the server
+ * reaches, such as db.internal:5432 or [fd00::5]:5432. Null when [text] is neither.
+ */
+internal fun parsePortForward(text: String): PortForward? {
+    val separator = text.lastIndexOf(':')
+    val port = text.substring(separator + 1).toIntOrNull()?.takeIf { it in VALID_PORTS } ?: return null
+    if (separator < 0) return PortForward(port, LOOPBACK)
+    val host = text.substring(0, separator)
+    val target = if (host.startsWith('[') && host.endsWith(']')) host.substring(1, host.length - 1) else host
+    // An IPv6 address needs brackets, or its last group would read as the port.
+    val valid = target.isNotEmpty() && target.none { it.isWhitespace() } && (':' !in target || target != host)
+    return if (valid) PortForward(port, target) else null
+}
+
+/** True when [target] is the server itself. Each loopback address reaches it, so they count as one. */
+internal fun isServer(target: String) = target in SERVER_NAMES
+
+/** True when targets [a] and [b] are the same host. */
+internal fun sameHost(a: String, b: String) = a == b || (isServer(a) && isServer(b))
+
+/** Server [port] at [target] as people write it: the port alone on the server itself, else host:port. */
+internal fun portAddress(port: Int, target: String): String = when {
+    isServer(target) -> port.toString()
+    ':' in target -> "[$target]:$port"
+    else -> "$target:$port"
+}
+
+/**
  * The server port that [link] opens, for an http or https link to localhost or 127.0.0.1 with a port,
  * such as a dev server's http://localhost:5173/. Null for any other link.
  */
@@ -59,6 +88,8 @@ private const val SSH_PORT = 22
 
 /** The IPv4 loopback address. */
 internal const val LOOPBACK = "127.0.0.1"
+private val VALID_PORTS = 1..65_535
+private val SERVER_NAMES = setOf(LOOPBACK, "::1", "localhost")
 private val WHITESPACE = Regex("\\s+")
 private val PROGRAM = Regex("users:\\(\\(\"([^\"]+)\"")
 private val WILDCARDS = setOf("*", "0.0.0.0", "::", "")

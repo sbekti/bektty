@@ -25,10 +25,13 @@ import org.connectbot.sshlib.getOrNull
 import org.connectbot.sshlib.getOrThrow
 
 /**
- * A server port forwarded to this device, which apps here reach at localhost:[local]. [local] is
- * null while the connection is down. [target] is the address the server's program listens on.
+ * A port forwarded to this device, which apps here reach at localhost:[local]. The server connects
+ * to [port] at [target]: the address the server's program listens on, or another host it reaches.
+ * [local] is null while the connection is down.
  */
-data class Forward(val port: Int, val target: String, val program: String?, val local: Int?)
+data class Forward(val port: Int, val target: String, val program: String?, val local: Int?) {
+    fun isTo(port: Int, target: String) = this.port == port && sameHost(this.target, target)
+}
 
 /**
  * Work beside the terminals, over one more SSH connection opened when first needed: listing the
@@ -41,7 +44,7 @@ class RemoteTools internal constructor(private val connector: Connector, private
 
     /** The ports forwarded, in the order added. They last until the workspace ends. */
     val forwards = mutableStateListOf<Forward>()
-    private val forwarders = mutableMapOf<Int, PortForwarder>()
+    private val forwarders = mutableMapOf<Pair<Int, String>, PortForwarder>()
 
     /** The TCP ports programs listen on, on the server. */
     suspend fun listeningPorts(): List<ListeningPort> {
@@ -51,27 +54,28 @@ class RemoteTools internal constructor(private val connector: Connector, private
     }
 
     /**
-     * Forwards server [port] to this device, listening on loopback only, and returns the port here.
-     * Forwarding it again returns the same port.
+     * Forwards [port] at [target], as the server reaches it, to this device, listening on loopback only,
+     * and returns the port here. Forwarding it again returns the same port.
      */
     suspend fun forward(port: Int, target: String = LOOPBACK, program: String? = null): Int = withClient { client ->
-        val index = forwards.indexOfFirst { it.port == port }
-        forwards.getOrNull(index)?.local?.let { return@withClient it }
-        val local = listen(client, port, target)
-        val forward = Forward(port, target, program, local)
-        if (index < 0) forwards += forward else forwards[index] = forward
+        val index = forwards.indexOfFirst { it.isTo(port, target) }
+        val forward = forwards.getOrNull(index) ?: Forward(port, target, program, local = null)
+        forward.local?.let { return@withClient it }
+        val local = listen(client, forward.port, forward.target)
+        if (index < 0) forwards += forward.copy(local = local) else forwards[index] = forward.copy(local = local)
         local
     }
 
-    /** Lists server [port] as forwarded but not listening yet, for [restoreForwards] to start. */
+    /** Lists [port] at [target] as forwarded but not listening yet, for [restoreForwards] to start. */
     internal fun remember(port: Int, target: String) {
-        if (forwards.none { it.port == port }) forwards += Forward(port, target, program = null, local = null)
+        if (forwards.none { it.isTo(port, target) }) forwards += Forward(port, target, program = null, local = null)
     }
 
-    /** Stops forwarding server [port]. */
-    suspend fun stopForwarding(port: Int) = lock.withLock {
-        withContext(NonCancellable) { forwarders.remove(port)?.let { runCatching { it.stop() } } }
-        forwards.removeAll { it.port == port }
+    /** Stops forwarding [forward]. */
+    suspend fun stopForwarding(forward: Forward) = lock.withLock {
+        val key = forward.port to forward.target
+        withContext(NonCancellable) { forwarders.remove(key)?.let { runCatching { it.stop() } } }
+        forwards.removeAll { it.port == forward.port && it.target == forward.target }
     }
 
     /**
@@ -90,7 +94,7 @@ class RemoteTools internal constructor(private val connector: Connector, private
         }
     }
 
-    /** Listens on this device for server [port] and returns the local port: the same number when it's free. */
+    /** Listens on this device for [port] at [target] and returns the local port: the same number when it's free. */
     private suspend fun listen(client: SshClient, port: Int, target: String): Int {
         // Apps can't listen below 1024, and another app may hold the number.
         val same = if (port >= FIRST_UNPRIVILEGED_PORT) {
@@ -105,7 +109,7 @@ class RemoteTools internal constructor(private val connector: Connector, private
         val forwarder = same
             ?: client.localPortForward(InetSocketAddress(LOOPBACK, 0), target, port)
             ?: throw ConnectFailure(ConnectFailure.Reason.Other, "This device couldn't listen for port $port")
-        forwarders[port] = forwarder
+        forwarders[port to target] = forwarder
         return forwarder.boundPort
     }
 

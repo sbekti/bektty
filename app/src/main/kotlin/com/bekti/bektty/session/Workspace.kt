@@ -114,19 +114,24 @@ abstract class Workspace internal constructor(
     var limitedTo: Pair<Int, Int>? by mutableStateOf(null)
         protected set
 
-    /** Forwards server [port] to this device, now and on every connect, and returns the port here. */
+    /**
+     * Forwards [port] at [target], as the server reaches it, to this device, now and on every connect,
+     * and returns the port here.
+     */
     suspend fun forward(port: Int, target: String = LOOPBACK, program: String? = null): Int {
         val local = tools.forward(port, target, program)
         vault.updatePortForwards(host.id) { saved ->
-            if (saved.any { it.port == port }) saved else saved + PortForward(port, target)
+            val known = saved.any { it.port == port && sameHost(it.target, target) }
+            if (known) saved else saved + PortForward(port, target)
         }
         return local
     }
 
-    /** Stops forwarding server [port], and stops forwarding it on connect. */
-    suspend fun stopForwarding(port: Int) {
-        tools.stopForwarding(port)
-        vault.updatePortForwards(host.id) { saved -> saved.filterNot { it.port == port } }
+    /** Stops [forward], and stops forwarding it on connect. */
+    suspend fun stopForwarding(forward: Forward) {
+        tools.stopForwarding(forward)
+        val stopped = PortForward(forward.port, forward.target)
+        vault.updatePortForwards(host.id) { saved -> saved - stopped }
     }
 
     private suspend fun forwardSavedPorts() {

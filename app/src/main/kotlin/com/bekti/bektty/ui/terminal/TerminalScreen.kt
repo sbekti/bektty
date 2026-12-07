@@ -231,7 +231,7 @@ private fun TerminalContent(
     fun openLink(link: String) {
         val port = serverPort(link) ?: return run { context.openLink(link) }
         val progress = resources.getString(R.string.port_forwarding_progress, port)
-        withProgress(progress, { resources.getString(R.string.port_failed, port, it) }) {
+        withProgress(progress, { resources.getString(R.string.port_failed, port.toString(), it) }) {
             context.openLink(withPort(link, workspace.forward(port)))
         }
     }

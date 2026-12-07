@@ -1,7 +1,10 @@
 package com.bekti.bektty.session
 
+import com.bekti.bektty.data.PortForward
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PortsTest {
@@ -52,6 +55,31 @@ class PortsTest {
         assertEquals("127.0.0.1", ListeningPort(3000, "0.0.0.0", null).target)
         assertEquals("::1", ListeningPort(3000, "::1", null).target)
         assertEquals("10.0.0.5", ListeningPort(3000, "10.0.0.5", null).target)
+    }
+
+    @Test fun readsTypedForwards() {
+        assertEquals(PortForward(5432, "127.0.0.1"), parsePortForward("5432"))
+        assertEquals(PortForward(5432, "db.internal"), parsePortForward("db.internal:5432"))
+        assertEquals(PortForward(5432, "fd00::5"), parsePortForward("[fd00::5]:5432"))
+    }
+
+    @Test fun rejectsOtherText() {
+        assertNull(parsePortForward(""))
+        assertNull(parsePortForward("vite"))
+        assertNull(parsePortForward("0"))
+        assertNull(parsePortForward("65536"))
+        assertNull(parsePortForward(":5432"))
+        assertNull(parsePortForward("db internal:5432"))
+        assertNull(parsePortForward("fd00::5:5432"))
+    }
+
+    @Test fun countsEveryLoopbackAddressAsTheServer() {
+        assertTrue(sameHost("127.0.0.1", "::1"))
+        assertTrue(sameHost("localhost", "127.0.0.1"))
+        assertFalse(sameHost("127.0.0.1", "db.internal"))
+        assertEquals("5432", portAddress(5432, "::1"))
+        assertEquals("db.internal:5432", portAddress(5432, "db.internal"))
+        assertEquals("[fd00::5]:5432", portAddress(5432, "fd00::5"))
     }
 
     @Test fun readsServerPortFromLocalLinks() {
