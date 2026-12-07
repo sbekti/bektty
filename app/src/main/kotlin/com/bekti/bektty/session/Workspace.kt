@@ -16,6 +16,8 @@ import com.bekti.bektty.terminal.CellRect
 import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
+import java.io.ByteArrayOutputStream
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -402,12 +404,29 @@ abstract class Workspace internal constructor(
     }
 }
 
-/** A stream with writes kept in order and resizes coalesced. */
-internal class Link(private val stream: TerminalStream, private val scope: CoroutineScope) {
+/**
+ * A stream with writes kept in order and resizes coalesced. Writes go out on [writeContext], off the
+ * main thread, and those that queue up while one goes out, as behind a slow link, go out together.
+ */
+internal class Link(
+    private val stream: TerminalStream,
+    private val scope: CoroutineScope,
+    writeContext: CoroutineContext = Dispatchers.IO
+) {
     private val writes = Channel<ByteArray>(Channel.UNLIMITED)
-    private val writer = scope.launch {
+    private val writer = scope.launch(writeContext) {
         // A failed write means the connection dropped, which the reader reports.
-        bestEffort { for (bytes in writes) stream.write(bytes) }
+        bestEffort { for (bytes in writes) stream.write(withQueued(bytes)) }
+    }
+
+    private fun withQueued(first: ByteArray): ByteArray {
+        var next = writes.tryReceive().getOrNull() ?: return first
+        val joined = ByteArrayOutputStream()
+        joined.write(first)
+        while (true) {
+            joined.write(next)
+            next = writes.tryReceive().getOrNull() ?: return joined.toByteArray()
+        }
     }
     private var resizing: Job? = null
 

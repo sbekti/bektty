@@ -203,7 +203,8 @@ class TerminalPane(
     /** Pastes [text], bracketed when the program asked for that, so a shell doesn't run it line by line. */
     fun paste(text: String) {
         toLive()
-        paste?.invoke(text) ?: emulator.paste(text)
+        // The emulator writes bracketed paste's start, the text, and its end separately.
+        paste?.invoke(text) ?: batched { emulator.paste(text) }
     }
 
     /** What find looks for, which the view highlights wherever it appears. */

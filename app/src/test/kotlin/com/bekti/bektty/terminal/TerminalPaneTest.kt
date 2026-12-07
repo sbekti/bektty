@@ -125,4 +125,10 @@ class TerminalPaneTest {
         pane.receive("\u001b[?2026h\u001b[?2026\$p".toByteArray())
         assertEquals(listOf("\u001b[?2026;2\$y", "\u001b[?2026;1\$y"), sent)
     }
+
+    @Test fun sendsABracketedPasteAsOneWrite() {
+        pane.receive("\u001b[?2004h".toByteArray())
+        pane.paste("one\ntwo")
+        assertEquals(listOf("\u001b[200~one\rtwo\u001b[201~"), sent)
+    }
 }
