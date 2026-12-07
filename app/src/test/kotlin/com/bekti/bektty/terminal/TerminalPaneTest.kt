@@ -131,4 +131,14 @@ class TerminalPaneTest {
         pane.paste("one\ntwo")
         assertEquals(listOf("\u001b[200~one\rtwo\u001b[201~"), sent)
     }
+
+    @Test fun reloadingKeepsTheViewAsFarBackInHistory() {
+        pane.receive((1..10).joinToString("\r\n").toByteArray())
+        pane.scrollBy(2)
+        pane.restore((1..12).joinToString("\r\n").toByteArray())
+        assertEquals(2, pane.scrollback)
+        // A shorter history keeps the view as far back as it goes.
+        pane.restore("a\r\nb\r\nc\r\nd".toByteArray())
+        assertEquals(1, pane.scrollback)
+    }
 }

@@ -29,6 +29,9 @@ data class TmuxWindow(
     val zoomed: Boolean = false
 )
 
+/** What a client hands over to the one that replaces it, as after reconnecting: its tmux server and panes. */
+internal class HandOver(val server: String, val panes: Map<String, TerminalPane>)
+
 /**
  * Drives a tmux control-mode client (`tmux -CC`). Reads its notifications line by line from [accept],
  * keeps a [TerminalPane] for each tmux pane, and reports windows through [onWindows].
@@ -45,8 +48,13 @@ internal class TmuxClient(
     private val onCopy: (text: String) -> Unit = {},
     private val log: Logger = Logger("tmux"),
     /** Milliseconds on a clock that only moves forward. */
-    private val clock: () -> Long = { System.nanoTime().nanoseconds.inWholeMilliseconds }
+    private val clock: () -> Long = { System.nanoTime().nanoseconds.inWholeMilliseconds },
+    /** What the client this one replaces handed over. Its panes keep showing until they load again. */
+    private val replacing: HandOver? = null
 ) {
+    // The tmux server's process id and start time. A restarted server numbers its panes from %0 again.
+    private var server: String? = null
+
     private var limited = false
 
     val panes = mutableMapOf<String, TerminalPane>()
@@ -280,7 +288,11 @@ internal class TmuxClient(
     }
 
     private fun start() {
-        command("display-message -p '#{version}'") { reply -> checkVersion(reply?.firstOrNull()) }
+        command("display-message -p '#{version} #{pid} #{start_time}'") { reply ->
+            val line = reply?.firstOrNull().orEmpty()
+            checkVersion(line.substringBefore(' '))
+            server = line.substringAfter(' ', "").ifEmpty { null }
+        }
         command("refresh-client -f pause-after=$PAUSE_AFTER_SECONDS")
         // The session's id, and its name, which a new session gets from tmux.
         command("display-message -p '#{session_id} #{session_name}'") { reply ->
@@ -434,9 +446,8 @@ internal class TmuxClient(
                 // pane that isn't paused does nothing.
                 if (existing == null && resumed) paused += id
                 if (existing == null) {
-                    panes[id] = TerminalPane(id, leaf.rect.columns, leaf.rect.rows, { paste(id, it) }) {
-                        sendKeys(id, it)
-                    }
+                    panes[id] = reused(id, leaf.rect.columns, leaf.rect.rows)
+                        ?: TerminalPane(id, leaf.rect.columns, leaf.rect.rows, { paste(id, it) }) { sendKeys(id, it) }
                     load(id)
                 } else {
                     resizePane(id, leaf.rect.columns, leaf.rect.rows)
@@ -454,6 +465,17 @@ internal class TmuxClient(
             onWindows(parsed)
         }
     }
+
+    /** The replaced client's pane [id], if it was in this same tmux server, now sending through this client. */
+    private fun reused(id: String, columns: Int, rows: Int): TerminalPane? {
+        val pane = replacing?.takeIf { it.server == server }?.panes?.get(id) ?: return null
+        pane.rebind({ paste(id, it) }) { sendKeys(id, it) }
+        pane.resize(columns, rows)
+        return pane
+    }
+
+    /** What to hand over to a client that replaces this one, once tmux has said which server it is. */
+    fun handOver(): HandOver? = server?.let { HandOver(it, panes.toMap()) }
 
     private fun parseWindow(line: String): TmuxWindow? {
         val fields = line.split(' ', limit = 6)

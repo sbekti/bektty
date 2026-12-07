@@ -11,6 +11,7 @@ import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.leaves
 import com.bekti.bektty.tmux.ControlFraming
+import com.bekti.bektty.tmux.HandOver
 import com.bekti.bektty.tmux.TmuxClient
 import com.bekti.bektty.tmux.TmuxWindow
 import com.bekti.bektty.tmux.parseTmuxSessions
@@ -48,6 +49,9 @@ internal class TmuxWorkspace(
     private var tmux: TmuxClient? = null
     private var framing: ControlFraming? = null
     private var watchdog: Job? = null
+
+    // What the last client handed over, so a reconnect keeps showing the panes until they load again.
+    private var handOver: HandOver? = null
     private val tmuxLog = Logger("${host.displayName} tmux")
 
     // The session to attach to, once known: the host's, the one chosen, or the name tmux gave a new one.
@@ -91,7 +95,8 @@ internal class TmuxWorkspace(
             },
             // As a copy from a program in the focused pane, so the same settings apply.
             onCopy = { text -> selected?.focused?.copied(text) },
-            log = tmuxLog
+            log = tmuxLog,
+            replacing = handOver
         )
         // Until the terminal area is measured, the windows keep their size. A placeholder size would
         // shrink them for a moment, and tmux would push lines that rewrap into the panes' history.
@@ -308,6 +313,7 @@ internal class TmuxWorkspace(
         reader = null
         watchdog?.cancel()
         watchdog = null
+        tmux?.handOver()?.let { handOver = it }
         tmux = null
         framing = null
         link?.close()

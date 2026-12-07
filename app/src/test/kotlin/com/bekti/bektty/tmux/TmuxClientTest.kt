@@ -31,14 +31,14 @@ class TmuxClientTest {
     private var now = 0L
     private var number = 0
 
-    private fun line(text: String) = client.accept(text.toByteArray())
+    private fun line(text: String, to: TmuxClient = client) = to.accept(text.toByteArray())
 
-    /** Answers the oldest unanswered command with [lines]. */
-    private fun reply(vararg lines: String) {
+    /** Answers the oldest unanswered command of [to] with [lines]. */
+    private fun reply(vararg lines: String, to: TmuxClient = client) {
         number++
-        line("%begin 1 $number 1")
-        lines.forEach(::line)
-        line("%end 1 $number 1")
+        line("%begin 1 $number 1", to)
+        lines.forEach { line(it, to) }
+        line("%end 1 $number 1", to)
     }
 
     private fun layout(geometry: String): String {
@@ -48,18 +48,18 @@ class TmuxClientTest {
         return "%04x,%s".format(checksum, geometry)
     }
 
-    private fun attach() {
-        client.resize(100, 30)
-        reply() // The reply to the attach itself.
+    private fun attach(to: TmuxClient = client) {
+        to.resize(100, 30)
+        reply(to = to) // The reply to the attach itself.
     }
 
     /** Answers the commands sent after attaching: the version, pause-after, the session id, the size, and the window's size. */
-    private fun started(window: String = "100 30") {
-        reply("3.5a")
-        reply()
-        reply("\$1 work 0")
-        reply()
-        reply(window)
+    private fun started(window: String = "100 30", version: String = "3.5a 42 1700000000", to: TmuxClient = client) {
+        reply(version, to = to)
+        reply(to = to)
+        reply("\$1 work 0", to = to)
+        reply(to = to)
+        reply(window, to = to)
     }
 
     /**
@@ -108,7 +108,7 @@ class TmuxClientTest {
         line("%output %3 old")
         assertEquals(1, sent.size)
         reply(marker)
-        assertTrue(sent[1].startsWith("display-message -p '#{version}'"))
+        assertTrue(sent[1].startsWith("display-message -p '#{version} "))
         started()
         reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh")
         // tmux may have paused the panes while no one read them. The load continues them in its own line.
@@ -201,6 +201,30 @@ class TmuxClientTest {
         )
         assertTrue(load, load.contains(" ; display-message -p -t %3 "))
         assertTrue(load, load.endsWith(" ; capture-pane -a -p -e -C -q -J -t %3"))
+    }
+
+    @Test fun keepsShowingThePanesOfTheSameServerAfterReconnecting() {
+        oneWindow()
+        val pane = client.panes.getValue("%3")
+        val handOver = client.handOver()
+
+        fun reconnect(version: String): Pair<TmuxClient, List<String>> {
+            val written = mutableListOf<String>()
+            val next =
+                TmuxClient(scope, { written += it.decodeToString().trim() }, {}, clock = { now }, replacing = handOver)
+            attach(next)
+            started(version = version, to = next)
+            reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh", to = next)
+            return next to written
+        }
+
+        val (same, written) = reconnect("3.5a 42 1700000000")
+        assertTrue(same.panes.getValue("%3") === pane)
+        pane.type("x")
+        assertTrue(written.last(), written.last().startsWith("send-keys -H -t %3 78"))
+        // A restarted server numbers its panes from %0 again, so its %3 is another pane.
+        val (restarted, _) = reconnect("3.5a 77 1700009999")
+        assertTrue(restarted.panes.getValue("%3") !== pane)
     }
 
     @Test fun loadsTheActiveWindowsPanesFirst() {

@@ -18,10 +18,10 @@ class TerminalPane(
     val id: String,
     columns: Int,
     rows: Int,
-    private val paste: ((String) -> Unit)? = null,
+    private var paste: ((String) -> Unit)? = null,
     /** Milliseconds on a clock that only moves forward. */
     private val clock: () -> Long = { System.nanoTime().nanoseconds.inWholeMilliseconds },
-    private val send: (ByteArray) -> Unit
+    private var send: (ByteArray) -> Unit
 ) {
     /** The title the remote program set, if any. */
     var title by mutableStateOf<String?>(null)
@@ -270,10 +270,22 @@ class TerminalPane(
      * Unlike [receive], this isn't new output.
      */
     fun restore(content: ByteArray) {
+        val kept = scrollback
         emulator = newEmulator(emulator.mColumns, emulator.mRows)
         scrollback = 0
         selection = null
         append(content)
+        // Back in history, the view stays as far from the newest line as it was, as far as the new history goes.
+        if (kept > 0) {
+            scrollback = kept.coerceAtMost(history)
+            changed()
+        }
+    }
+
+    /** Sends input and pastes through [send] and [paste] from now on, as a new connection does after reconnecting. */
+    internal fun rebind(paste: ((String) -> Unit)?, send: (ByteArray) -> Unit) {
+        this.paste = paste
+        this.send = send
     }
 
     private companion object {
