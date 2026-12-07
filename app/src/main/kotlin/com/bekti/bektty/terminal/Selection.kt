@@ -2,6 +2,7 @@ package com.bekti.bektty.terminal
 
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalRow
+import com.termux.terminal.WcWidth
 
 /** A cell in a pane: its column, and its row from the top of the screen, negative in history. */
 data class Cell(val column: Int, val row: Int) : Comparable<Cell> {
@@ -60,17 +61,54 @@ fun TerminalEmulator.findInRow(query: String, row: Int): List<IntRange> {
     if (query.isEmpty()) return emptyList()
     val line = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row))
     val text = String(line.mText, 0, line.spaceUsed)
-    val matches = mutableListOf<IntRange>()
     var index = text.indexOf(query, ignoreCase = true)
+    if (index < 0) return emptyList()
+    val columns = RowColumns(line)
+    val matches = mutableListOf<IntRange>()
     while (index >= 0) {
-        matches += columnOf(line, index)..columnOf(line, index + query.length - 1)
+        matches += columns.first[index]..columns.last[index + query.length - 1]
         index = text.indexOf(query, index + query.length, ignoreCase = true)
     }
     return matches
 }
 
-private fun TerminalEmulator.columnOf(line: TerminalRow, index: Int): Int =
-    (0 until mColumns).lastOrNull { line.findStartOfColumn(it) <= index } ?: 0
+/**
+ * The columns that each char of [line]'s text covers, from one pass over the row: both columns of a
+ * wide character, and for a combining character, those of the character it joins.
+ */
+private class RowColumns(line: TerminalRow) {
+    val first = IntArray(line.spaceUsed)
+    val last = IntArray(line.spaceUsed)
+
+    init {
+        var column = 0
+        var index = 0
+        while (index < line.spaceUsed) {
+            val codePoint = Character.codePointAt(line.mText, index)
+            val width = WcWidth.width(codePoint)
+            val start = if (width > 0) {
+                column
+            } else if (index > 0) {
+                first[index - 1]
+            } else {
+                0
+            }
+            val end = if (width > 0) {
+                column + width - 1
+            } else if (index > 0) {
+                last[index - 1]
+            } else {
+                0
+            }
+            repeat(Character.charCount(codePoint)) {
+                first[index + it] = start
+                last[index + it] = end
+            }
+            column += width.coerceAtLeast(0)
+            index += Character.charCount(codePoint)
+        }
+    }
+}
 
 private fun TerminalEmulator.codePointAt(cell: Cell): Int {
     val line = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(cell.row))

@@ -30,6 +30,12 @@ class SelectionTest {
         )
     }
 
+    @Test fun findsMatchesOnAndAfterWideCharacters() {
+        show("\u65e5\u672c match")
+        assertEquals(listOf(5..9), emulator.findInRow("match", 0))
+        assertEquals(listOf(2..3), emulator.findInRow("\u672c", 0))
+    }
+
     @Test fun findsLinksWithoutTheSentenceAroundThem() {
         show("(https://a.io/x).\nhttps://w.org/A_(b)")
         assertEquals("https://a.io/x", emulator.linkAt(Cell(3, 0))?.url)
