@@ -162,6 +162,10 @@ internal class Connector(
             // Terminal output and the history tmux sends on reconnecting compress well. Servers that
             // don't allow compression negotiate none.
             enableCompression = true
+            // sshlib, like OpenSSH 9.5+, sends keystrokes on a 20 ms schedule with chaff, which hides
+            // typing rhythm from someone watching the network, at a cost on every key and every slow
+            // link. Encryption already hides what is typed, and Eternal Terminal doesn't do this either.
+            obscureKeystrokeTimingIntervalMs = 0
             // BekTTY closes connections itself. Otherwise a command that ends, such as listing ports,
             // would close a connection that forwards and tunnels still use.
             autoDisconnectOnLastChannelClose = false
