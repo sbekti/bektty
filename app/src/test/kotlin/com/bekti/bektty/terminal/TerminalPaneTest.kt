@@ -6,7 +6,8 @@ import org.junit.Test
 
 class TerminalPaneTest {
     private val sent = mutableListOf<String>()
-    private val pane = TerminalPane("p", columns = 20, rows = 3) { sent += it.decodeToString() }
+    private var now = 0L
+    private val pane = TerminalPane("p", columns = 20, rows = 3, clock = { now }) { sent += it.decodeToString() }
 
     private fun row(index: Int) = pane.emulator.screen.getSelectedText(0, index, 19, index).trimEnd()
 
@@ -101,5 +102,27 @@ class TerminalPaneTest {
         pane.type("x")
         assertEquals(0, pane.scrollback)
         assertEquals(listOf("x"), sent)
+    }
+
+    @Test fun holdsBackAFrameDrawnWithSynchronizedOutputUntilItEnds() {
+        pane.receive("\u001b[?2026h\u001b[2Jpartial".toByteArray())
+        assertEquals(150L, pane.drawDelay())
+        now = 100
+        pane.receive("frame".toByteArray())
+        assertEquals(50L, pane.drawDelay())
+        pane.receive("\u001b[?2026l".toByteArray())
+        assertEquals(0L, pane.drawDelay())
+    }
+
+    @Test fun drawsAFrameThatNeverEndsAfterTheTimeout() {
+        pane.receive("\u001b[?2026h".toByteArray())
+        now = 150
+        assertEquals(0L, pane.drawDelay())
+    }
+
+    @Test fun reportsSynchronizedOutputToProgramsThatAsk() {
+        pane.receive("\u001b[?2026\$p".toByteArray())
+        pane.receive("\u001b[?2026h\u001b[?2026\$p".toByteArray())
+        assertEquals(listOf("\u001b[?2026;2\$y", "\u001b[?2026;1\$y"), sent)
     }
 }

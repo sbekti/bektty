@@ -7,6 +7,7 @@ import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
 import java.io.ByteArrayOutputStream
+import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * One terminal: the emulator that holds its screen and history, and where its input goes.
@@ -18,6 +19,8 @@ class TerminalPane(
     columns: Int,
     rows: Int,
     private val paste: ((String) -> Unit)? = null,
+    /** Milliseconds on a clock that only moves forward. */
+    private val clock: () -> Long = { System.nanoTime().nanoseconds.inWholeMilliseconds },
     private val send: (ByteArray) -> Unit
 ) {
     /** The title the remote program set, if any. */
@@ -124,8 +127,22 @@ class TerminalPane(
         onOutput?.invoke()
     }
 
+    // When the program began the frame it is drawing with synchronized output, if it is drawing one.
+    private var synchronizedSince: Long? = null
+
+    /**
+     * How many milliseconds to hold back drawing this pane, while the program draws a frame with
+     * synchronized output (DEC mode 2026), so the frame shows whole. A program that doesn't end its
+     * frame in [SYNCHRONIZED_OUTPUT_MS] is drawn anyway, as other terminals do.
+     */
+    fun drawDelay(): Long {
+        val since = synchronizedSince ?: return 0
+        return (since + SYNCHRONIZED_OUTPUT_MS - clock()).coerceAtLeast(0)
+    }
+
     private fun append(bytes: ByteArray) {
         emulator.append(bytes, bytes.size)
+        synchronizedSince = if (emulator.isSynchronizedOutput) synchronizedSince ?: clock() else null
         // Keep the same lines in view while scrolled back.
         val scrolled = emulator.scrollCounter
         if (scrollback > 0) scrollback = (scrollback + scrolled).coerceAtMost(history)
@@ -260,6 +277,7 @@ class TerminalPane(
 
     private companion object {
         const val HISTORY_ROWS = 10_000
+        const val SYNCHRONIZED_OUTPUT_MS = 150L
         const val MAX_TITLE = 100
         const val MAX_ALERT = 300
         const val MIN_SIZE = 2

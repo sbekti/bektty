@@ -167,7 +167,7 @@ class TerminalView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val inset = (INSET_DP * density).roundToInt()
     private val viewer = object : TerminalPane.Viewer {
-        override fun changed() = postInvalidateOnAnimation()
+        override fun changed() = redraw()
 
         override fun copy(text: String) = onCopy(text, true)
 
@@ -341,7 +341,26 @@ class TerminalView(context: Context) : View(context) {
         this.panes = panes.filterKeys { it in shown }
         this.focusedId = focusedId
         if (isAttachedToWindow) this.panes.values.forEach(::watch)
-        invalidate()
+        if (this.panes.values.any { it.drawDelay() > 0 }) redraw() else invalidate()
+    }
+
+    private var redrawPosted = false
+
+    // Runs at the start of a frame, so output that arrives before it, such as the end of a
+    // synchronized frame, is drawn in it.
+    private val redrawNow = Runnable {
+        redrawPosted = false
+        removeCallbacks(redrawLater)
+        val delay = panes.values.maxOfOrNull(TerminalPane::drawDelay) ?: 0
+        if (delay > 0) postDelayed(redrawLater, delay) else invalidate()
+    }
+    private val redrawLater = Runnable(::redraw)
+
+    /** Redraws in the next frame, unless a pane on screen holds its frame back until later. */
+    private fun redraw() {
+        if (redrawPosted) return
+        redrawPosted = true
+        postOnAnimation(redrawNow)
     }
 
     // Only the panes on screen may copy, so a program in the background can't fill the clipboard.
@@ -370,6 +389,9 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         removeCallbacks(blink)
+        removeCallbacks(redrawNow)
+        removeCallbacks(redrawLater)
+        redrawPosted = false
         focused?.focus(false)
         panes.values.forEach(::release)
         toolbar?.finish()
@@ -1104,7 +1126,7 @@ class TerminalView(context: Context) : View(context) {
         override fun run() {
             blinkOn = !blinkOn
             focused?.emulator?.setCursorBlinkState(blinkOn)
-            invalidate()
+            redraw()
             postDelayed(this, BLINK_MS)
         }
     }
@@ -1114,7 +1136,7 @@ class TerminalView(context: Context) : View(context) {
         blinkOn = true
         focused?.emulator?.setCursorBlinkState(true)
         if (cursorBlink && isAttachedToWindow) postDelayed(blink, BLINK_MS)
-        invalidate()
+        redraw()
     }
 
     // Where two fingers started, and whether this gesture already switched tabs.

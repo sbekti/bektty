@@ -14,8 +14,9 @@ Six files are modified, each marked at the top:
   screen title string (`ESC k title ESC \`), which shells send inside tmux and
   tmux control mode passes on, passes on OSC 9 and OSC 777 notifications,
   sends focus events to programs that ask for them (DECSET 1004), has a
-  default cursor style that `CSI 0 q` returns to, and records OSC 8
-  hyperlinks on the characters they cover.
+  default cursor style that `CSI 0 q` returns to, records OSC 8
+  hyperlinks on the characters they cover, and reports synchronized output
+  (DECSET 2026) for the view to hold frames back.
 - `terminal/TerminalRow.java` keeps each cell's OSC 8 hyperlink, only in rows
   that have one.
 - `terminal/TerminalOutput.java` adds `onNotification()` for those notifications.
