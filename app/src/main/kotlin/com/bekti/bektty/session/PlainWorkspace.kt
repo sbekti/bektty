@@ -1,5 +1,6 @@
 package com.bekti.bektty.session
 
+import android.net.Network
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.SavedWorkspace
 import com.bekti.bektty.data.Settings
@@ -15,7 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,7 +33,7 @@ internal class PlainWorkspace(
     host: Host,
     vault: Vault,
     scope: CoroutineScope,
-    network: Flow<Unit>,
+    network: StateFlow<Network?>,
     settings: () -> Settings,
     saved: SavedWorkspace?,
     onEnd: (Workspace) -> Unit

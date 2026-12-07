@@ -1,5 +1,6 @@
 package com.bekti.bektty.session
 
+import android.net.Network
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +29,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -93,7 +95,7 @@ abstract class Workspace internal constructor(
     val host: Host,
     protected val vault: Vault,
     protected val scope: CoroutineScope,
-    private val network: Flow<Unit>,
+    private val network: StateFlow<Network?>,
     private val settings: () -> Settings,
     private val onEnd: (Workspace) -> Unit
 ) : Asker {
@@ -309,7 +311,8 @@ abstract class Workspace internal constructor(
             status = Status.Failed(failure)
             return
         }
-        reconnect(attempts = BACKOFF_SECONDS.size)
+        // A session the user had open keeps trying, as long as the device has a network to try on.
+        reconnect(attempts = Int.MAX_VALUE)
     }
 
     private fun reconnect(attempts: Int) {
@@ -319,13 +322,11 @@ abstract class Workspace internal constructor(
             var failure: ConnectFailure? = null
             for (attempt in 0 until attempts) {
                 status = if (first) Status.Connecting else Status.Reconnecting
-                if (attempt > 0) {
-                    // Wait out the backoff, or less if the device joins a network.
-                    withTimeoutOrNull(BACKOFF_SECONDS[attempt].seconds) { network.first() }
-                }
+                if (attempt > 0) awaitRetry(BACKOFF_SECONDS[attempt.coerceAtMost(BACKOFF_SECONDS.lastIndex)])
                 try {
                     log.info(
-                        "connecting, attempt ${attempt + 1} of $attempts: " +
+                        "connecting, attempt ${attempt + 1}" + (if (attempts < Int.MAX_VALUE) " of $attempts" else "") +
+                            ": " +
                             (if (host.eternalTerminal) "Eternal Terminal" else "SSH") +
                             (if (host.tmux) ", tmux" else "")
                     )
@@ -348,6 +349,16 @@ abstract class Workspace internal constructor(
                 }
             }
             status = Status.Failed(failure ?: ConnectFailure(Reason.Other))
+        }
+    }
+
+    /** Waits [backoffSeconds], or less if the device joins a network. Without a network, waits for one. */
+    private suspend fun awaitRetry(backoffSeconds: Long) {
+        if (network.value == null) {
+            log.info("waiting for a network")
+            network.first { it != null }
+        } else {
+            withTimeoutOrNull(backoffSeconds.seconds) { network.drop(1).first { it != null } }
         }
     }
 

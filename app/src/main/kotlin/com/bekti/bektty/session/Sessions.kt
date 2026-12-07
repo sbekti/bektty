@@ -13,7 +13,6 @@ import com.bekti.bektty.terminal.Alert
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,8 +30,9 @@ class Sessions(private val context: Context, private val vault: Vault) {
     private val open = MutableStateFlow<List<Workspace>>(emptyList())
     val workspaces: StateFlow<List<Workspace>> = open.asStateFlow()
 
-    // Emits when the device joins a network, so reconnecting doesn't wait out its backoff.
-    private val network = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    // The device's default network, or null while it has none. Reconnecting waits for one, and
+    // doesn't wait out its backoff when the device joins one.
+    private val network = MutableStateFlow<Network?>(null)
 
     private val alerts = AlertNotifier(context)
     private val log = Logger("network")
@@ -50,9 +50,14 @@ class Sessions(private val context: Context, private val vault: Vault) {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     log.info("network available")
-                    this@Sessions.network.tryEmit(Unit)
+                    this@Sessions.network.value = network
                     // Connections made over the previous network may be dead without knowing it yet.
                     scope.launch { open.value.forEach { it.checkConnection() } }
+                }
+
+                override fun onLost(network: Network) {
+                    // Another network may have become the default first.
+                    if (this@Sessions.network.compareAndSet(network, null)) log.info("network lost")
                 }
             }
         )
