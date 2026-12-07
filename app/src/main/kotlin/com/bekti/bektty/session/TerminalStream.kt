@@ -1,5 +1,6 @@
 package com.bekti.bektty.session
 
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -25,7 +26,7 @@ internal interface TerminalStream {
 }
 
 /** A terminal on an SSH session channel. Several can share one [SshClient]. */
-internal class SshStream private constructor(private val session: SshSession) : TerminalStream {
+internal class SshStream @VisibleForTesting constructor(private val session: SshSession) : TerminalStream {
     override suspend fun read(): ByteArray? {
         val bytes = try {
             session.read()
@@ -36,11 +37,9 @@ internal class SshStream private constructor(private val session: SshSession) : 
         }
         if (bytes != null) return bytes
         // The output ended. The exit status can arrive just after, so wait for it briefly. A channel
-        // that closes without one went down with the connection, and sshlib then fails the exit
-        // status, which isCancelled reports.
-        val exit = session.exitInfo
-        withTimeoutOrNull(EXIT_STATUS_WAIT_MS) { exit.join() }
-        if (!exit.isCompleted || exit.isCancelled) throw ConnectFailure(ConnectFailure.Reason.Lost)
+        // that closes without one went down with the connection, and sshlib then reports it as null.
+        withTimeoutOrNull(EXIT_STATUS_WAIT_MS) { session.exitInfo.await() }
+            ?: throw ConnectFailure(ConnectFailure.Reason.Lost)
         return null
     }
 
