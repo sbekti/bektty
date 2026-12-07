@@ -159,6 +159,9 @@ internal class Connector(
             port = tailnetPort ?: this@Connector.host.port
             hostKeyVerifier = verifier
             keepAliveIntervalMs = KEEP_ALIVE_MS
+            // Terminal output and the history tmux sends on reconnecting compress well. Servers that
+            // don't allow compression negotiate none.
+            enableCompression = true
             // BekTTY closes connections itself. Otherwise a command that ends, such as listing ports,
             // would close a connection that forwards and tunnels still use.
             autoDisconnectOnLastChannelClose = false
