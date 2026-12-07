@@ -107,10 +107,13 @@ internal class TmuxClient(
     }
 
     fun accept(line: ByteArray) {
+        lastLineAt = clock()
+        val inReply = reply
+        // Most lines are pane output. Outside a reply, where a line is always reply content, they go
+        // to their pane without being decoded to text.
+        if (inReply == null && acceptOutput(line)) return
         val text = line.decodeToString()
         val token = text.substringBefore(' ')
-        val inReply = reply
-        lastLineAt = clock()
         // Only the %end or %error that matches the %begin ends a reply. Other lines are its content,
         // even ones that look like guards or notifications, as in a pane's history about tmux itself.
         if (inReply != null && !(token in REPLY_ENDS && guardOf(text) == replyGuard)) {
@@ -171,14 +174,6 @@ internal class TmuxClient(
                 }
             }
 
-            token == "%output" -> output(line, text.substringAfter(' ').substringBefore(' '), skipFields = 2)
-
-            token == "%extended-output" -> {
-                // %extended-output %id age ... : data
-                val marker = text.indexOf(" : ")
-                if (marker > 0) output(line, text.substringAfter(' ').substringBefore(' '), start = marker + 3)
-            }
-
             token == "%pause" -> {
                 // tmux stopped sending this pane's output because this client fell behind. Reload the
                 // pane, then let it continue. A pane not listed yet loads and continues once it is.
@@ -216,15 +211,32 @@ internal class TmuxClient(
     /** A %begin, %end, or %error line's time and command number, which tie a reply's ends together. */
     private fun guardOf(text: String) = text.split(' ', limit = GUARD_FIELDS + 1).take(GUARD_FIELDS).drop(1)
 
-    private fun output(line: ByteArray, id: String, skipFields: Int = 0, start: Int = -1) {
-        var offset = start
-        if (skipFields > 0) {
-            offset = 0
-            repeat(skipFields) { offset = line.indexOf(SPACE, offset) + 1 }
+    /**
+     * Passes on the data of a `%output %id data` line, or of a `%extended-output %id age ... : data`
+     * line, which tmux sends instead while pause-after is on. Returns false for other lines.
+     */
+    private fun acceptOutput(line: ByteArray): Boolean {
+        val prefix = when {
+            line.startsWith(OUTPUT) -> OUTPUT
+            line.startsWith(EXTENDED_OUTPUT) -> EXTENDED_OUTPUT
+            else -> return false
         }
-        if (offset <= 0) return
+        val idEnd = line.indexOf(SPACE, prefix.size)
+        if (idEnd < 0) return true
+        val start = if (prefix === OUTPUT) {
+            idEnd + 1
+        } else {
+            val marker = line.indexOf(EXTENDED_DATA, idEnd)
+            if (marker < 0) return true
+            marker + EXTENDED_DATA.size
+        }
+        output(line, String(line, prefix.size, idEnd - prefix.size, Charsets.US_ASCII), start)
+        return true
+    }
+
+    private fun output(line: ByteArray, id: String, start: Int) {
         if (id in skipping) return
-        val bytes = decodeTmuxOutput(line, offset)
+        val bytes = decodeTmuxOutput(line, start)
         outputBytes[id] = (outputBytes[id] ?: 0) + bytes.size
         val pending = loading[id]?.held
         if (pending != null) {
@@ -235,7 +247,24 @@ internal class TmuxClient(
         }
     }
 
-    private fun ByteArray.indexOf(byte: Byte, from: Int): Int = (from until size).firstOrNull { this[it] == byte } ?: -1
+    private fun ByteArray.startsWith(prefix: ByteArray): Boolean {
+        if (size < prefix.size) return false
+        for (index in prefix.indices) if (this[index] != prefix[index]) return false
+        return true
+    }
+
+    private fun ByteArray.indexOf(byte: Byte, from: Int): Int {
+        for (index in from until size) if (this[index] == byte) return index
+        return -1
+    }
+
+    private fun ByteArray.indexOf(bytes: ByteArray, from: Int): Int {
+        search@ for (index in from..size - bytes.size) {
+            for (offset in bytes.indices) if (this[index + offset] != bytes[offset]) continue@search
+            return index
+        }
+        return -1
+    }
 
     /**
      * Takes over a control-mode client that kept running in a resumed Eternal Terminal session, as
@@ -744,6 +773,9 @@ internal class TmuxClient(
         val REPLY_ENDS = setOf("%end", "%error")
         const val GUARD_FIELDS = 3
         val UNLOGGED = setOf("%begin", "%output", "%extended-output")
+        val OUTPUT = "%output ".toByteArray()
+        val EXTENDED_OUTPUT = "%extended-output ".toByteArray()
+        val EXTENDED_DATA = " : ".toByteArray()
         const val BEGIN_FLAGS_FIELD = 3
         val VERSION = Regex("([0-9]+)\\.([0-9]+)")
         const val VERSION_MINOR_SCALE = 100

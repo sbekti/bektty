@@ -37,6 +37,21 @@ class TmuxProtocolTest {
         )
     }
 
+    @Test fun framesLinesSplitAcrossChunksAndGoesOnAfterAnExitThatDoesNotEnd() {
+        val events = mutableListOf<String>()
+        val framing = ControlFraming(
+            { events += "shell:${it.decodeToString()}" },
+            {},
+            { events += it.decodeToString() },
+            { events += "left" },
+            inControlMode = true
+        )
+        // %exit ends control mode only when ESC \ follows it. Here a line follows, as a pane's history can.
+        listOf("%output %1 a", "b\r", "\n%exit\r\n%out", "put %1 c\r\n%exit\r\n\u001b", "\\d")
+            .forEach { framing.receive(it.encodeToByteArray()) }
+        assertEquals(listOf("%output %1 ab", "%exit", "%output %1 c", "%exit", "left", "shell:d"), events)
+    }
+
     @Test fun staysInControlModeThroughRepliesWithHyperlinks() {
         val events = mutableListOf<String>()
         val framing = ControlFraming({ events += "shell" }, {}, { events += it.decodeToString() }, { events += "left" })
@@ -65,6 +80,8 @@ class TmuxProtocolTest {
         val bytes = byteArrayOf(0, 27, 92, -30, -126, -84)
         assertArrayEquals(bytes, decodeTmuxOutput("\\000\\033\\134€".encodeToByteArray(), 0))
         assertArrayEquals(byteArrayOf(-30), decodeTmuxOutput(byteArrayOf(-30), 0))
+        // From an offset, with an escape at the very end and one cut short.
+        assertArrayEquals("b\u001b\\03".encodeToByteArray(), decodeTmuxOutput("%a b\\033\\03".encodeToByteArray(), 3))
     }
 
     @Test fun encodesPasteAsOneTmuxArgument() {

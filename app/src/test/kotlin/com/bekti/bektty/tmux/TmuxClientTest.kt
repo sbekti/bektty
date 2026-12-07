@@ -215,6 +215,18 @@ class TmuxClientTest {
         assertEquals(1, outputs)
     }
 
+    @Test fun showsExtendedOutputAndTreatsOutputInsideAReplyAsContent() {
+        oneWindow()
+        val pane = client.panes.getValue("%3")
+        // tmux sends this form instead of %output while pause-after is on.
+        line("%extended-output %3 12 : \\033[2J\\033[Hone : two")
+        line("%extended-output %3 12")
+        assertEquals("one : two", pane.emulator.screen.transcriptText.trim())
+        client.ping {}
+        reply("%output %3 not output")
+        assertEquals("one : two", pane.emulator.screen.transcriptText.trim())
+    }
+
     @Test fun showsAFullScreenProgramOverTheShellItSaved() {
         attach()
         started()

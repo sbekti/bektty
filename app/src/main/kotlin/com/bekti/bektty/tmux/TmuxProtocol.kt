@@ -17,7 +17,7 @@ internal class ControlFraming(
     private val open = "\u001bP1000p".toByteArray()
     private val close = byteArrayOf(27, 92)
     private val exit = "%exit".toByteArray()
-    private val buffer = ByteArrayOutputStream()
+    private val buffer = LineBuffer()
     private var matched = 0
 
     // True right after tmux's %exit line, the one place where ESC \ ends control mode. Anywhere else,
@@ -29,43 +29,67 @@ internal class ControlFraming(
         private set
 
     fun receive(bytes: ByteArray) {
-        for (byte in bytes) {
-            val marker = if (active) close else open
-            if (watching() && byte == marker[matched]) {
-                matched++
-                if (matched == marker.size) {
-                    if (active) {
-                        buffer.reset()
-                        exited = false
-                        leave()
-                    } else {
-                        flushShell()
-                        enter()
-                    }
-                    active = !active
-                    matched = 0
-                }
-                continue
-            }
-
-            if (matched > 0) {
-                buffer.write(marker, 0, matched)
-                matched = 0
-            }
-            if (watching() && byte == marker[0]) {
-                matched = 1
-            } else if (active && byte == 10.toByte()) {
-                val value = buffer.toByteArray()
-                buffer.reset()
-                val text = if (value.lastOrNull() == 13.toByte()) value.copyOf(value.size - 1) else value
-                exited = isExit(text)
-                line(text)
-            } else {
-                check(buffer.size() < MAX_LINE_BYTES) { "A tmux response exceeded the supported length." }
-                buffer.write(byte.toInt())
-            }
+        var index = 0
+        while (index < bytes.size) {
+            index = if (active && !watching()) receiveLine(bytes, index) else receiveByte(bytes, index)
         }
         if (!active) flushShell()
+    }
+
+    /**
+     * Takes the bytes up to the next line end at once, and the line if it ends there. Inside control
+     * mode, only a line's end can change what the bytes after it mean. Returns where to go on from.
+     */
+    private fun receiveLine(bytes: ByteArray, from: Int): Int {
+        var end = from
+        while (end < bytes.size && bytes[end] != LF) end++
+        check(buffer.size() + end - from <= MAX_LINE_BYTES) { "A tmux response exceeded the supported length." }
+        buffer.write(bytes, from, end - from)
+        if (end == bytes.size) return end
+        endLine()
+        return end + 1
+    }
+
+    /** Takes one byte, watching for the markers that start and end control mode. Returns where to go on from. */
+    private fun receiveByte(bytes: ByteArray, index: Int): Int {
+        val byte = bytes[index]
+        val marker = if (active) close else open
+        if (watching() && byte == marker[matched]) {
+            matched++
+            if (matched == marker.size) {
+                if (active) {
+                    buffer.reset()
+                    exited = false
+                    leave()
+                } else {
+                    flushShell()
+                    enter()
+                }
+                active = !active
+                matched = 0
+            }
+            return index + 1
+        }
+
+        if (matched > 0) {
+            buffer.write(marker, 0, matched)
+            matched = 0
+        }
+        if (watching() && byte == marker[0]) {
+            matched = 1
+        } else if (active && byte == LF) {
+            endLine()
+        } else {
+            check(buffer.size() < MAX_LINE_BYTES) { "A tmux response exceeded the supported length." }
+            buffer.write(byte.toInt())
+        }
+        return index + 1
+    }
+
+    private fun endLine() {
+        val text = buffer.takeLine()
+        exited = isExit(text)
+        line(text)
     }
 
     private fun watching() = !active || (exited && buffer.size() == 0)
@@ -83,6 +107,16 @@ internal class ControlFraming(
     private companion object {
         const val MAX_LINE_BYTES = 2 * 1024 * 1024
         const val SPACE: Byte = 32
+        const val LF: Byte = 10
+        const val CR: Byte = 13
+    }
+
+    /** Collects a line. Its bytes are copied out once, without the CR a terminal puts before the LF. */
+    private class LineBuffer : ByteArrayOutputStream() {
+        fun takeLine(): ByteArray {
+            val end = if (count > 0 && buf[count - 1] == CR) count - 1 else count
+            return buf.copyOf(end).also { reset() }
+        }
     }
 }
 
@@ -120,23 +154,38 @@ internal fun decodeCapture(line: String): String {
 private const val OCTAL_DIGITS = 3
 private const val OCTAL_RADIX = 8
 
+/**
+ * Decodes the data of a %output line, from [offset] on. tmux writes control characters and
+ * backslashes in it as a backslash and three octal digits.
+ */
 internal fun decodeTmuxOutput(bytes: ByteArray, offset: Int): ByteArray {
-    val result = ByteArrayOutputStream()
+    val result = ByteArray(bytes.size - offset)
+    var size = 0
     var cursor = offset
     while (cursor < bytes.size) {
-        if (bytes[cursor] == 92.toByte() && cursor + 3 < bytes.size &&
-            (1..3).all { bytes[cursor + it].toInt() in 48..55 }
+        val byte = bytes[cursor]
+        if (byte == BACKSLASH && cursor + OCTAL_DIGITS < bytes.size && isOctal(bytes[cursor + 1]) &&
+            isOctal(bytes[cursor + 2]) && isOctal(bytes[cursor + 3])
         ) {
-            val decoded = ((bytes[cursor + 1].toInt() - 48) shl 6) or
-                ((bytes[cursor + 2].toInt() - 48) shl 3) or (bytes[cursor + 3].toInt() - 48)
-            result.write(decoded)
-            cursor += 4
+            val value = (octal(bytes[cursor + 1]) * OCTAL_RADIX + octal(bytes[cursor + 2])) * OCTAL_RADIX +
+                octal(bytes[cursor + 3])
+            result[size++] = value.toByte()
+            cursor += OCTAL_DIGITS + 1
         } else {
-            result.write(bytes[cursor++].toInt())
+            result[size++] = byte
+            cursor++
         }
     }
-    return result.toByteArray()
+    return if (size == result.size) result else result.copyOf(size)
 }
+
+private fun isOctal(byte: Byte) = byte in ZERO..SEVEN
+
+private fun octal(digit: Byte) = digit - ZERO
+
+private const val BACKSLASH = '\\'.code.toByte()
+private const val ZERO = '0'.code.toByte()
+private const val SEVEN = '7'.code.toByte()
 
 internal fun parseTmuxLayout(value: String): SplitTree {
     var cursor = value.indexOf(',') + 1
