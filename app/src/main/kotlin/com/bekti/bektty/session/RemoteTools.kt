@@ -214,6 +214,9 @@ class RemoteTools internal constructor(private val connector: Connector, private
         client = null
     }
 
+    /** Closes the connection, keeping the forwards, which [restoreForwards] starts again. */
+    internal suspend fun pause() = lock.withLock { closeClient() }
+
     /** Stops every forward and closes the connection. */
     internal suspend fun close() = lock.withLock {
         closeClient()

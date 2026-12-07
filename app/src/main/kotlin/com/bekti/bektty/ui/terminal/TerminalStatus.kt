@@ -69,6 +69,13 @@ internal fun StatusBanner(workspace: Workspace, status: Status) {
             LinearProgressIndicator(Modifier.fillMaxWidth(), color = TerminalForeground)
         }
 
+        Status.Asleep -> Text(
+            stringResource(R.string.asleep),
+            color = TerminalForeground,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+
         is Status.Failed -> Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically

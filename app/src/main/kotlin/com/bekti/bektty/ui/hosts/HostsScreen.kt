@@ -241,6 +241,7 @@ private fun HostRow(
         null -> null
         Status.Connected -> CONNECTED
         Status.Connecting, Status.Reconnecting -> CONNECTING
+        Status.Asleep -> MaterialTheme.colorScheme.outline
         is Status.Failed -> MaterialTheme.colorScheme.error
     }
     val status = when (workspace?.status) {
@@ -248,6 +249,7 @@ private fun HostRow(
         Status.Connected -> R.string.connected
         Status.Connecting -> R.string.connecting
         Status.Reconnecting -> R.string.reconnecting_short
+        Status.Asleep -> R.string.asleep_short
         is Status.Failed -> R.string.disconnected
     }
     val features = listOfNotNull(

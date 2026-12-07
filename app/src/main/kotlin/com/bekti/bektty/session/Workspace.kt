@@ -84,6 +84,9 @@ sealed interface Status {
     /** The connection dropped and BekTTY is trying again. */
     data object Reconnecting : Status
 
+    /** Disconnected to save battery while the screen is off. Reconnects once the device is unlocked. */
+    data object Asleep : Status
+
     data class Failed(val failure: ConnectFailure) : Status
 }
 
@@ -199,6 +202,7 @@ abstract class Workspace internal constructor(
 
     private val prompts = Mutex()
     private var connecting: Job? = null
+    private var sleeping: Job? = null
     private var ended = false
 
     /** Opens the terminals, or reopens those whose connection dropped. Panes keep their screens. */
@@ -281,6 +285,26 @@ abstract class Workspace internal constructor(
     /** Tries again now, after a failure. */
     fun retry() = reconnect(attempts = BACKOFF_SECONDS.size)
 
+    /**
+     * Disconnects to save battery while the screen is off, keeping the tabs. Only a workspace whose
+     * work keeps running on the server does, as a shell would end. [wake] reconnects.
+     */
+    internal fun sleep() {
+        if (!keepsRunning || ended || status != Status.Connected) return
+        log.info("disconnecting while the screen is off")
+        checking?.cancel()
+        status = Status.Asleep
+        sleeping = scope.launch {
+            close()
+            tools.pause()
+        }
+    }
+
+    /** Reconnects a workspace that [sleep] disconnected. */
+    internal fun wake() {
+        if (status == Status.Asleep && !ended) reconnect(attempts = Int.MAX_VALUE)
+    }
+
     fun resize(columns: Int, rows: Int) {
         if (columns < 1 || rows < 1 || (measured && columns == this.columns && rows == this.rows)) return
         this.columns = columns
@@ -306,7 +330,7 @@ abstract class Workspace internal constructor(
     /** Called when a stream reports [failure]. Reconnects unless retrying can't help. */
     protected fun dropped(failure: ConnectFailure) {
         log.warn("dropped: ${failure.reason} ${failure.detail.orEmpty()}", failure.cause)
-        if (ended || connecting?.isActive == true) return
+        if (ended || status == Status.Asleep || connecting?.isActive == true) return
         if (failure.reason in FINAL) {
             status = Status.Failed(failure)
             return
@@ -318,6 +342,8 @@ abstract class Workspace internal constructor(
     private fun reconnect(attempts: Int) {
         connecting?.cancel()
         connecting = scope.launch {
+            // Disconnecting for sleep closes the streams that connecting replaces.
+            sleeping?.join()
             val first = !started
             var failure: ConnectFailure? = null
             for (attempt in 0 until attempts) {

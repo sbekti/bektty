@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import com.bekti.bektty.BekttyApplication
 import com.bekti.bektty.MainActivity
 import com.bekti.bektty.R
@@ -18,11 +19,15 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps BekTTY running while any host is connected, so sessions survive leaving the app.
- * Its notification names the hosts and offers Disconnect all.
+ * Its notification names the hosts and offers Disconnect all. It holds a wake lock while the user
+ * chose to keep the device running with the screen off.
  */
 class SessionService : Service() {
     private val scope = MainScope()
     private val sessions get() = (application as BekttyApplication).sessions
+    private val wakeLock by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -35,6 +40,15 @@ class SessionService : Service() {
             startForeground(NOTIFICATION_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, first)
+        }
+        scope.launch {
+            sessions.keepAwake.collect { on ->
+                if (on && !wakeLock.isHeld) {
+                    wakeLock.acquire()
+                } else if (!on && wakeLock.isHeld) {
+                    wakeLock.release()
+                }
+            }
         }
         scope.launch {
             sessions.workspaces.collect { open ->
@@ -86,6 +100,7 @@ class SessionService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        if (wakeLock.isHeld) wakeLock.release()
         super.onDestroy()
     }
 
@@ -95,5 +110,6 @@ class SessionService : Service() {
         const val CHANNEL = "connections"
         const val NOTIFICATION_ID = 1
         const val ACTION_DISCONNECT_ALL = "com.bekti.bektty.DISCONNECT_ALL"
+        const val WAKE_LOCK_TAG = "bektty:connected"
     }
 }
