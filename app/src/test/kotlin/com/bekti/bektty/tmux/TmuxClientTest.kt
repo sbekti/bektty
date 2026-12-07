@@ -203,6 +203,14 @@ class TmuxClientTest {
         assertTrue(load, load.endsWith(" ; capture-pane -a -p -e -C -q -J -t %3"))
     }
 
+    @Test fun loadsTheActiveWindowsPanesFirst() {
+        attach()
+        started()
+        reply("@1 0 0 %3 ${layout("100x30,0,0,3")} zsh", "@2 1 0 %4 ${layout("100x30,0,0,4")} vim")
+        val loads = sent.filter { it.startsWith("capture-pane") }.map { it.substringAfter("-t ").substringBefore(' ') }
+        assertEquals(listOf("%4", "%3"), loads)
+    }
+
     @Test fun loadingAPaneIsNotNewOutput() {
         attach()
         started()

@@ -420,7 +420,8 @@ internal class TmuxClient(
         ) { lines ->
             if (lines == null) return@command
             val parsed = lines.mapNotNull(::parseWindow)
-            val leaves = parsed.flatMap { it.tree.leaves() }.associateBy { it.id }
+            // tmux answers in order, so the active window's panes, the tab on screen, load first.
+            val leaves = parsed.sortedByDescending { it.active }.flatMap { it.tree.leaves() }.associateBy { it.id }
             panes.keys.retainAll(leaves.keys)
             paused.retainAll(leaves.keys)
             loading.keys.retainAll(leaves.keys)
