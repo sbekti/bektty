@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -83,6 +84,7 @@ import com.bekti.bektty.terminal.openLink
 import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
 import com.bekti.bektty.ui.components.DisconnectDialog
+import com.bekti.bektty.ui.components.TooltipIconButton
 import com.termux.terminal.TerminalEmulator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -368,6 +370,23 @@ private fun TerminalContent(
                     moving = moving,
                     onMoveEnd = { movingIn = null }
                 )
+                if (workspace.started && workspace.selected?.zoomed == true) {
+                    // Shows that a zoom hides other panes, as iTerm2 marks a maximized pane, and ends it.
+                    // TooltipBox doesn't pass on Box alignment, so a Box of its own aligns it.
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        CompositionLocalProvider(
+                            LocalContentColor provides TerminalForeground.copy(alpha = UNSELECTED_ALPHA)
+                        ) {
+                            TooltipIconButton(
+                                R.drawable.ic_open_in_full,
+                                stringResource(R.string.unzoom_pane),
+                                workspace::zoom,
+                                keys = Shortcut.keys(Shortcut.Zoom),
+                                focusable = false
+                            )
+                        }
+                    }
+                }
                 if (!workspace.started) StartingUp(workspace, status)
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             }

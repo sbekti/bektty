@@ -16,3 +16,6 @@ internal val TerminalBackground: Color
 internal val TerminalForeground: Color
     @Composable @ReadOnlyComposable
     get() = Color(LocalTerminalScheme.current.foreground)
+
+/** How faint controls and text that aren't selected are, over the terminal and in its bars. */
+internal const val UNSELECTED_ALPHA = 0.7f

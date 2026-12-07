@@ -120,8 +120,14 @@ internal fun TerminalTopBar(
             }
         },
         subtitle = {
-            val tabTitle = workspace.selected?.title
-            if (compact && tabTitle != null) Text(tabTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val tab = workspace.selected
+            val tabTitle = tab?.title
+            if (compact && tabTitle != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ZoomMark(tab)
+                    Text(tabTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         },
         actions = {
             if (compact) {
@@ -290,6 +296,7 @@ private fun TabItem(workspace: Workspace, tab: Tab, drag: TabDrag, onCloseTab: (
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.size(12.dp))
                 ActivityDot(tab.activity)
+                ZoomMark(tab)
                 Text(
                     title,
                     maxLines = 1,
@@ -349,6 +356,17 @@ private fun ActivityDot(activity: Activity) {
             .size(6.dp)
             .background(color, CircleShape)
             .semantics { contentDescription = label }
+    )
+}
+
+/** An icon before a tab's title while one of its panes is zoomed and hides the others. */
+@Composable
+private fun ZoomMark(tab: Tab) {
+    if (!tab.zoomed) return
+    Icon(
+        painterResource(R.drawable.ic_open_in_full),
+        stringResource(R.string.tab_zoomed),
+        Modifier.padding(end = 6.dp).size(14.dp)
     )
 }
 
@@ -420,7 +438,12 @@ private fun TabSwitcher(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
             workspace.tabs.forEach { tab ->
                 val title = tab.title ?: stringResource(R.string.shell)
                 DropdownMenuItem(
-                    text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ZoomMark(tab)
+                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
                     onClick = {
                         open = false
                         workspace.select(tab)
@@ -578,8 +601,6 @@ private fun ToggleItem(@StringRes label: Int, @DrawableRes icon: Int, toggle: Me
         }
     )
 }
-
-private const val UNSELECTED_ALPHA = 0.7f
 
 // Controls over the terminal leave keyboard focus with it, so typed keys always reach the shell.
 private val NotFocusable = Modifier.focusProperties { canFocus = false }

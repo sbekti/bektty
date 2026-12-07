@@ -292,6 +292,7 @@
     <string name="tab_name_hint">Leave empty for the automatic name.</string>
     <string name="tab_output">New output</string>
     <string name="tab_attention">Needs attention</string>
+    <string name="tab_zoomed">Zoomed</string>
     <string name="ports_program">%1$s on %2$s</string>
     <string name="port_forwarding">Port forwarding</string>
     <string name="port_forwarding_hint">Forward ports on %1$s to this device. Apps here reach them at localhost.</string>
