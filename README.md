@@ -157,8 +157,9 @@ ports).
   program rang the bell or sent a notification, as agents do when they need
   you.
 - Drag a tab sideways to move it, with a mouse, touchpad, or finger.
-- Right-click or long-press a tab to rename or move it. With tmux, this
-  renames and moves the tmux window.
+- Right-click or long-press a tab to rename or move it. With a mouse or
+  touchpad, double-click a tab to rename it. With tmux, this renames and moves
+  the tmux window.
 - To move a pane within its tab, Ctrl+drag it onto another pane with a mouse
   or touchpad. On a touch screen, choose Move pane from the menu, then tap the
   other pane. Near an edge of the other pane, the pane moves to that side. In

@@ -52,9 +52,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -239,6 +241,10 @@ private fun TabItem(workspace: Workspace, tab: Tab, drag: TabDrag, onCloseTab: (
     // Gestures run before the tab's click handling, which takes the press. Once the pointer moves
     // past the touch slop, the drag takes the gesture, and the tab isn't clicked.
     val gestures = Modifier.pointerInput(tab) {
+        // When and where the last mouse click ended. A second click soon after, in about the same place,
+        // renames the tab, as a double-click does in iTerm2. A finger has the long-press menu for that.
+        var lastClickTime = 0L
+        var lastClickAt = Offset.Zero
         awaitEachGesture {
             // A right-click was taken by onSecondaryClick, before this.
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
@@ -246,10 +252,14 @@ private fun TabItem(workspace: Workspace, tab: Tab, drag: TabDrag, onCloseTab: (
             if (mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
             // A finger held still opens the menu. A mouse has its right button for that.
             var dragging = false
+            var released: PointerInputChange? = null
             val decided = withTimeoutOrNull(if (mouse) Long.MAX_VALUE else viewConfiguration.longPressTimeoutMillis) {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
-                    if (change == null || !change.pressed) break
+                    if (change == null || !change.pressed) {
+                        released = change
+                        break
+                    }
                     if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                         change.consume()
                         dragging = true
@@ -276,6 +286,15 @@ private fun TabItem(workspace: Workspace, tab: Tab, drag: TabDrag, onCloseTab: (
                     }
                 } finally {
                     drag.end()
+                }
+
+                mouse -> released?.let { click ->
+                    val double = down.uptimeMillis - lastClickTime <= viewConfiguration.doubleTapTimeoutMillis &&
+                        (down.position - lastClickAt).getDistance() <= viewConfiguration.touchSlop
+                    if (double) onRename()
+                    // A third click starts over, rather than renaming again.
+                    lastClickTime = if (double) 0L else click.uptimeMillis
+                    lastClickAt = click.position
                 }
             }
         }
