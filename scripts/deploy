@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a release APK, installs it as the only BekTTY on the device, and opens it.
-# Removes every other com.bekti.* package (earlier names and test APKs).
+# Removes BekTTY's test APKs and the earlier com.bekti.terminal app; other apps stay.
 # Needs adb from Android platform-tools on PATH, or set ADB. Set ANDROID_SERIAL
 # when more than one device is connected.
 set -euo pipefail
@@ -8,13 +8,15 @@ cd "$(dirname "$0")/.."
 adb="${ADB:-adb}"
 app=com.bekti.bektty
 scripts/build-apk release
-for old in $("$adb" shell pm list packages com.bekti. | sed 's/^package://'); do
+# BekTTY's own packages: test APKs (com.bekti.bektty.*) and the earlier app ID.
+ours() { "$adb" shell pm list packages | sed -n 's/^package://p' | grep -E '^com\.bekti\.(bektty|terminal)(\.|$)' || true; }
+for old in $(ours); do
     if [[ "$old" != "$app" ]]; then "$adb" uninstall "$old"; fi
 done
 "$adb" install -r app/build/outputs/apk/release/app-release.apk
 "$adb" shell am start -W -n "$app/.MainActivity" >/dev/null
-packages=$("$adb" shell pm list packages com.bekti.)
-if [[ "$packages" != "package:$app" ]]; then
+packages=$(ours)
+if [[ "$packages" != "$app" ]]; then
     printf 'Expected only %s, found:\n%s\n' "$app" "$packages" >&2
     exit 1
 fi
