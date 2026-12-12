@@ -23,27 +23,38 @@ import kotlinx.coroutines.launch
 class SessionService : Service() {
     private val scope = MainScope()
     private val sessions get() = (application as BekttyApplication).sessions
+    private val manager get() = getSystemService(NotificationManager::class.java)
+    private var lastStartId = 0
 
     override fun onCreate() {
         super.onCreate()
-        val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
         )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_DISCONNECT_ALL) sessions.disconnectAll() else startForeground()
+        if (lastStartId == 0) watchWorkspaces()
+        lastStartId = startId
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Keeps the notification up to date, and stops once no host is open. It starts after the first start
+     * command is answered, because stopping before that ends the app. Stopping with the last start's ID
+     * leaves the service running when a newer start is on its way.
+     */
+    private fun watchWorkspaces() {
         scope.launch {
             sessions.workspaces.collect { open ->
                 if (open.isEmpty()) {
-                    stopSelf()
+                    stopSelf(lastStartId)
                 } else {
                     manager.notify(NOTIFICATION_ID, notification(open.map { it.host.displayName }))
                 }
             }
         }
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_DISCONNECT_ALL) sessions.disconnectAll() else startForeground()
-        return START_NOT_STICKY
     }
 
     /**

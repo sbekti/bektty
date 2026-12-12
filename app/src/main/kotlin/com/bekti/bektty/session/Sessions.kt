@@ -1,6 +1,7 @@
 package com.bekti.bektty.session
 
 import android.app.AlarmManager
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -169,7 +170,13 @@ class Sessions(private val context: Context, private val vault: Vault) {
         }
         workspace.onAlert = ::alert
         open.update { it + workspace }
-        context.startForegroundService(Intent(context, SessionService::class.java))
+        try {
+            context.startForegroundService(Intent(context, SessionService::class.java))
+        } catch (refused: ForegroundServiceStartNotAllowedException) {
+            // Reopening at launch can finish after the user has left the app. The host connects
+            // anyway, and the service starts with the next host opened from the app.
+            powerLog.warn("foreground service not allowed to start", refused)
+        }
         workspace.start()
         // As if it had been open when the device locked.
         workspace.quiet = quiet()
