@@ -1054,7 +1054,7 @@ class TerminalView(context: Context) : View(context) {
 
     private fun selected(): TerminalPane? = panes.values.firstOrNull { it.selection != null }
 
-    private fun selectedText(): String? = selected()?.let { pane -> pane.selection?.let(pane.emulator::text) }
+    fun selectedText(): String? = selected()?.let { pane -> pane.selection?.let(pane.emulator::text) }
 
     /** The link the selection covers exactly, as after a long press on one. */
     private fun selectedLink(): Link? {

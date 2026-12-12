@@ -19,8 +19,8 @@ from source (see [Build](#build)).
 - Drives tmux in control mode (`tmux -CC`), like iTerm2: each tmux window is a
   tab and each pane a split, with local scrollback and text selection.
 - Reopens tmux and Eternal Terminal workspaces after the app restarts.
-- Uploads pasted files and images for agents to read, and forwards server ports
-  to the device.
+- Uploads pasted files and images for agents to read, downloads the files they
+  make, and forwards server ports to the device.
 - Turns agent notifications and the terminal bell into Android notifications.
 
 ## Server requirements
@@ -122,6 +122,10 @@ and sign in in your browser.
 - Uploads go to the host's upload folder, `/tmp` unless you set another, and
   only you can read them. BekTTY never deletes uploads: the system cleans
   `/tmp`, and any other folder is yours to manage.
+- Download file in the menu saves a file from the server on this device. Type
+  its path, or select it in the terminal first, as agents print the paths of
+  files they make. A relative path starts in the folder of the pane you're in
+  with tmux, and in your home folder otherwise. Then choose where to save it.
 - Port forwarding in the menu makes a server port reachable on the device at
   `localhost`. Pick from the ports programs are listening on, or type any
   port. To reach another machine through the server, type `host:port`, such
@@ -133,7 +137,7 @@ and sign in in your browser.
   and opens the link. When the device uses another port number, the link opens
   with that number.
 
-Uploads and forwards use an SSH connection of their own.
+Uploads, downloads, and forwards use an SSH connection of their own.
 
 ## Links
 

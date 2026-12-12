@@ -187,8 +187,11 @@ abstract class Workspace internal constructor(
     /** Gives up a connection that stopped answering, so it reconnects. */
     protected open suspend fun reset() = dropped(ConnectFailure(Reason.Lost, "No answer after a network change"))
 
-    /** Ports and image uploads, over a connection of their own. */
+    /** Ports and file transfers, over a connection of their own. */
     val tools = RemoteTools(connector, scope)
+
+    /** The folder the focused pane's program is in, when the server says. */
+    open suspend fun directory(): String? = null
 
     /** The size of the terminal area in cells, shared by all tabs. */
     protected var columns = DEFAULT_COLUMNS

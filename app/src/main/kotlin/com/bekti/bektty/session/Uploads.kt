@@ -19,13 +19,16 @@ internal object Uploads {
         return NAME_TIME.format(time) + if (safe.isEmpty()) "" else "-$safe"
     }
 
-    /** The absolute path of [folder] on a server where [home] is the user's home folder. ~ means home. */
-    fun resolve(folder: String, home: String): String {
+    /**
+     * The absolute path of [folder] on a server where [home] is the user's home folder. ~ means home,
+     * and a relative path starts in [from].
+     */
+    fun resolve(folder: String, home: String, from: String = home): String {
         val path = when {
             folder == "~" -> home
             folder.startsWith("~/") -> home + folder.drop(1)
             folder.startsWith("/") -> folder
-            else -> "$home/$folder"
+            else -> "${from.trimEnd('/')}/$folder"
         }
         return path.trimEnd('/').ifEmpty { "/" }
     }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.connectbot.sshlib.SshClient
 
 /**
@@ -160,6 +161,14 @@ internal class TmuxWorkspace(
         tmux.ping { answer.complete(Unit) }
         answer.await()
         return true
+    }
+
+    override suspend fun directory(): String? {
+        val tmux = tmux ?: return null
+        val pane = selected?.focusedId ?: return null
+        val answer = CompletableDeferred<String?>()
+        tmux.paneDirectory(pane) { answer.complete(it) }
+        return withTimeoutOrNull(DIRECTORY_TIMEOUT_MS) { answer.await() }
     }
 
     override fun takeOver() {
@@ -331,6 +340,7 @@ internal class TmuxWorkspace(
     private companion object {
         const val MAX_SHELL_CHARS = 4_096
         const val DETACH_TIMEOUT_MS = 3_000L
+        const val DIRECTORY_TIMEOUT_MS = 3_000L
         const val STALL_CHECK_MS = 5_000L
         const val SESSION_FORMAT = "#{session_name}\t#{session_windows}\t#{session_attached}"
     }

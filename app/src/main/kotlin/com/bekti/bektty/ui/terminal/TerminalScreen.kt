@@ -87,6 +87,7 @@ import com.bekti.bektty.ui.components.DisconnectDialog
 import com.bekti.bektty.ui.components.TooltipIconButton
 import com.termux.terminal.TerminalEmulator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** A confirmation for an action that stops programs. */
@@ -155,6 +156,7 @@ private fun TerminalContent(
     val moving = selected != null && movingIn == selected && selected.canMovePanes
     val moveHint = stringResource(R.string.move_pane_hint)
     val cancelLabel = stringResource(R.string.cancel)
+    val openLabel = stringResource(R.string.open)
     DarkSystemBars(LocalTerminalScheme.current.dark)
 
     // Moving ends when another tab shows or no other pane is left, and the hint goes with it.
@@ -173,10 +175,23 @@ private fun TerminalContent(
         scope.launch { input.play(sequence) }
     }
 
-    /** Runs [work] on the server while [progress] shows, then shows [failed] with the reason if it fails. */
-    fun withProgress(progress: String, failed: (reason: String) -> String, work: suspend () -> Unit) {
+    /**
+     * Runs [work] on the server while [progress] shows, then shows [failed] with the reason if it fails.
+     * When [cancelable], the progress message has Cancel, which stops [work].
+     */
+    fun withProgress(
+        progress: String,
+        failed: (reason: String) -> String,
+        cancelable: Boolean = false,
+        work: suspend () -> Unit
+    ) {
         scope.launch {
-            val showing = launch { snackbar.showSnackbar(progress, duration = SnackbarDuration.Indefinite) }
+            val running = coroutineContext.job
+            val showing = launch {
+                val action = cancelLabel.takeIf { cancelable }
+                val result = snackbar.showSnackbar(progress, action, duration = SnackbarDuration.Indefinite)
+                if (result == SnackbarResult.ActionPerformed) running.cancel()
+            }
             val failure = try {
                 work()
                 null
@@ -207,6 +222,39 @@ private fun TerminalContent(
     // Android's file picker, where Photos, Downloads, and Drive are all sources.
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { pasteFile(it) }
+    }
+
+    // Saves the server file at [path] where the user chose, then offers to open it, as browsers do.
+    fun download(path: String, uri: Uri) {
+        val name = path.substringAfterLast('/')
+        val progress = resources.getString(R.string.download_progress, name)
+        withProgress(progress, { resources.getString(R.string.download_failed, name, it) }, cancelable = true) {
+            context.saveDownload(workspace.tools, path, uri)
+            scope.launch {
+                val saved = resources.getString(R.string.download_saved, name)
+                // A message with an action stays until dismissed unless it has a duration, and would hold
+                // back the next one.
+                val result = snackbar.showSnackbar(saved, openLabel, duration = SnackbarDuration.Long)
+                if (result == SnackbarResult.ActionPerformed &&
+                    !context.openDocument(uri)
+                ) {
+                    snackbar.showSnackbar(resources.getString(R.string.download_no_app, name))
+                }
+            }
+        }
+    }
+
+    // Agents print the paths of files they make, so a path selected in the terminal is the likely one.
+    fun selectedPath(): String = view?.selectedText()?.trim()?.trim('\'', '"', '`')?.takeUnless { '\n' in it }.orEmpty()
+
+    // The download dialog's starting text while it shows, and then the server file being saved, while
+    // Android's save picker shows.
+    var downloadDialog by rememberSaveable { mutableStateOf<String?>(null) }
+    var saving by rememberSaveable { mutableStateOf<String?>(null) }
+    val saveFile = rememberLauncherForActivityResult(SaveDocument()) { uri ->
+        val path = saving
+        saving = null
+        if (uri != null && path != null) download(path, uri)
     }
 
     fun paste() {
@@ -321,6 +369,7 @@ private fun TerminalContent(
                     uploadFile = {
                         pickFile.launch(arrayOf("*/*"))
                     },
+                    downloadFile = { downloadDialog = selectedPath() },
                     portForwarding = { forwarding = true },
                     fullScreen = { fullScreen = true },
                     settings = onOpenSettings,
@@ -420,6 +469,18 @@ private fun TerminalContent(
 
     workspace.prompt?.let { PromptDialog(it) }
     if (forwarding) PortForwardingDialog(workspace, onCopy = { copy(it, remote = false) }) { forwarding = false }
+    downloadDialog?.let { initial ->
+        DownloadDialog(
+            workspace = workspace,
+            initial = initial,
+            onFound = { path ->
+                downloadDialog = null
+                saving = path
+                saveFile.launch(path.substringAfterLast('/'))
+            },
+            onDismiss = { downloadDialog = null }
+        )
+    }
 
     when (val pending = confirm) {
         null -> Unit

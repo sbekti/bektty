@@ -485,6 +485,7 @@ internal class TerminalMenuActions(
     val movePane: () -> Unit,
     val find: () -> Unit,
     val uploadFile: () -> Unit,
+    val downloadFile: () -> Unit,
     val portForwarding: () -> Unit,
     val fullScreen: () -> Unit,
     val settings: () -> Unit,
@@ -555,6 +556,7 @@ private fun TerminalMenu(workspace: Workspace, actions: TerminalMenuActions) {
                 HorizontalDivider()
                 MenuItem(R.string.find, R.drawable.ic_search, close, Shortcut.keys(Shortcut.Find), actions.find)
                 MenuItem(R.string.upload_file, R.drawable.ic_upload_file, close, onClick = actions.uploadFile)
+                MenuItem(R.string.download_file, R.drawable.ic_download, close, onClick = actions.downloadFile)
                 MenuItem(
                     R.string.port_forwarding,
                     R.drawable.ic_settings_ethernet,

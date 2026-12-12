@@ -758,6 +758,10 @@ internal class TmuxClient(
 
     fun detach() = command("detach-client")
 
+    /** Calls [done] with the folder pane [id]'s program is in, or null if tmux doesn't know it. */
+    fun paneDirectory(id: String, done: (String?) -> Unit) =
+        command("display-message -p -t $id '#{pane_current_path}'") { done(it?.firstOrNull()?.ifBlank { null }) }
+
     /** Asks tmux for an answer, to check that the connection still works. Calls [answered] when it does. */
     fun ping(answered: () -> Unit) = command("display-message -p ping") { answered() }
 

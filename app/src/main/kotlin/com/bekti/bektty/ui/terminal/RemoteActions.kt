@@ -1,12 +1,16 @@
 package com.bekti.bektty.ui.terminal
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,20 +38,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.Forward
 import com.bekti.bektty.session.ListeningPort
+import com.bekti.bektty.session.NotAFile
+import com.bekti.bektty.session.RemoteTools
 import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.session.isServer
 import com.bekti.bektty.session.parsePortForward
@@ -59,8 +72,12 @@ import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.connectbot.sshlib.SftpException
+import org.connectbot.sshlib.SftpStatusCode
 
 /**
  * Forwards server ports to this device, where apps reach them at localhost. The field suggests the
@@ -227,6 +244,131 @@ private fun ListeningPort.describe(): String? {
     }
 }
 
+/**
+ * Asks which server file to download, starting with [initial], such as a path selected in the terminal.
+ * It checks that the file is there before Android's save picker opens with [onFound]'s full path, so a
+ * mistyped path is fixed here rather than after choosing where to save.
+ */
+@Composable
+internal fun DownloadDialog(workspace: Workspace, initial: String, onFound: (String) -> Unit, onDismiss: () -> Unit) {
+    val resources = LocalResources.current
+    val host = workspace.host.displayName
+    val scope = rememberCoroutineScope()
+    var path by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
+    }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    // Relative paths start where the focused pane's shell is, as they would typed there.
+    val directory = remember { scope.async { workspace.directory() } }
+    val shownDirectory by produceState<String?>(null) { value = directory.await() }
+    val focus = remember { FocusRequester() }
+
+    fun download() {
+        val typed = path.text.trim()
+        if (typed.isEmpty() || checking) return
+        checking = true
+        failure = null
+        scope.launch {
+            try {
+                onFound(workspace.tools.findFile(typed, directory.await()))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                failure = when {
+                    error is NotAFile -> resources.getString(R.string.download_folder, typed)
+
+                    error is SftpException && error.statusCode == SftpStatusCode.NO_SUCH_FILE ->
+                        resources.getString(R.string.download_not_found, typed)
+
+                    error is SftpException && error.statusCode == SftpStatusCode.PERMISSION_DENIED ->
+                        resources.getString(R.string.download_denied, typed)
+
+                    else -> resources.toolFailure(error, host)
+                }
+            } finally {
+                checking = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.download_file)) },
+        text = {
+            OutlinedTextField(
+                value = path,
+                onValueChange = {
+                    path = it
+                    failure = null
+                },
+                label = { Text(stringResource(R.string.download_path, host)) },
+                supportingText = {
+                    Text(
+                        failure ?: shownDirectory?.let { stringResource(R.string.download_from, it) }
+                            ?: stringResource(R.string.download_from_home)
+                    )
+                },
+                isError = failure != null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { download() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus)
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = ::download, enabled = path.text.isNotBlank() && !checking) {
+                Text(stringResource(R.string.download))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+/**
+ * Android's save picker, told the file's type from its name, so the right apps and folders offer to
+ * keep it.
+ */
+internal class SaveDocument : ActivityResultContracts.CreateDocument(GENERIC_TYPE) {
+    override fun createIntent(context: Context, input: String): Intent =
+        super.createIntent(context, input).setType(typeOf(input))
+}
+
+/**
+ * Downloads the server file at [path] into the document at [uri]. A download that fails or is
+ * canceled deletes the document, so no partial file is left.
+ */
+internal suspend fun Context.saveDownload(tools: RemoteTools, path: String, uri: Uri) = withContext(Dispatchers.IO) {
+    try {
+        val output = contentResolver.openOutputStream(uri) ?: throw IOException("Can't write to $uri")
+        output.use { tools.download(path, it) }
+    } catch (failure: Throwable) {
+        withContext(NonCancellable) { runCatching { DocumentsContract.deleteDocument(contentResolver, uri) } }
+        throw failure
+    }
+}
+
+/** Opens the document at [uri] in the app the user chooses for its type. False when no app can. */
+internal fun Context.openDocument(uri: Uri): Boolean = try {
+    startActivity(
+        Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, contentResolver.getType(uri))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    )
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+}
+
+private fun typeOf(fileName: String): String =
+    MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
+        ?: GENERIC_TYPE
+
 /** A file ready to upload, and the name it had here. */
 internal class PastedFile(val bytes: ByteArray, val name: String)
 
@@ -295,3 +437,4 @@ private val SUGGESTIONS_MAX_HEIGHT = 216.dp
 private val READABLE = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
 private const val MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 private const val PNG_QUALITY = 100
+private const val GENERIC_TYPE = "application/octet-stream"

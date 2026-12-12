@@ -20,6 +20,13 @@ class UploadsTest {
         assertEquals("/home/me/pastes", Uploads.resolve("pastes", "/home/me"))
     }
 
+    @Test fun resolvesARelativePathFromTheFolderGiven() {
+        assertEquals("/srv/app/out/a.png", Uploads.resolve("out/a.png", "/home/me", "/srv/app"))
+        assertEquals("/a.png", Uploads.resolve("a.png", "/home/me", "/"))
+        assertEquals("/home/me/a.png", Uploads.resolve("~/a.png", "/home/me", "/srv/app"))
+        assertEquals("/tmp/a.png", Uploads.resolve("/tmp/a.png", "/home/me", "/srv/app"))
+    }
+
     @Test fun quotesPathsThatAShellWouldSplit() {
         assertEquals("/tmp/a.png", Uploads.quote("/tmp/a.png"))
         assertEquals("'/home/my files/a.png'", Uploads.quote("/home/my files/a.png"))
