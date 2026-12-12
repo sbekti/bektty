@@ -138,7 +138,7 @@ fun KeysScreen(viewModel: KeysViewModel, onBack: (() -> Unit)?) {
     ) { padding ->
         val current = data ?: return@Scaffold
         LazyColumn(contentPadding = padding) {
-            section(R.string.keys, R.string.keys_empty, current.keys) { key ->
+            section(R.string.keys, R.string.keys_empty, current.keys, key = { it.id }) { key ->
                 KeyRow(
                     key = key,
                     onCopy = { copy(key) },
@@ -149,7 +149,8 @@ fun KeysScreen(viewModel: KeysViewModel, onBack: (() -> Unit)?) {
             section(
                 R.string.known_hosts,
                 R.string.known_hosts_empty,
-                current.knownHosts
+                current.knownHosts,
+                key = { it.endpoint }
             ) { host ->
                 ListItem(
                     supportingContent = {
@@ -201,7 +202,13 @@ fun KeysScreen(viewModel: KeysViewModel, onBack: (() -> Unit)?) {
     }
 }
 
-private fun <T> LazyListScope.section(title: Int, empty: Int, items: List<T>, row: @Composable (T) -> Unit) {
+private fun <T> LazyListScope.section(
+    title: Int,
+    empty: Int,
+    items: List<T>,
+    key: (T) -> Any,
+    row: @Composable (T) -> Unit
+) {
     item {
         Text(
             stringResource(title),
@@ -220,7 +227,7 @@ private fun <T> LazyListScope.section(title: Int, empty: Int, items: List<T>, ro
             )
         }
     } else {
-        items(items) { row(it) }
+        items(items, key = key) { row(it) }
     }
 }
 

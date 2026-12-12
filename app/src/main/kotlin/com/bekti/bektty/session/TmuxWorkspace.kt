@@ -223,7 +223,6 @@ internal class TmuxWorkspace(
         client = null
     }
 
-    /** Runs [command] and returns what it prints, or null if it fails, as tmux does with no sessions. */
     override fun snapshot(): Pair<SavedWorkspace, Map<String, String>> {
         val eternal = eternal
         val saved = SavedWorkspace(

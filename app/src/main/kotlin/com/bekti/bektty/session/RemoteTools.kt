@@ -1,6 +1,7 @@
 package com.bekti.bektty.session
 
 import androidx.compose.runtime.mutableStateListOf
+import com.bekti.bektty.diag.Logger
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -59,6 +60,7 @@ class UploadTarget(val path: String, val exists: Boolean)
  * may run over Eternal Terminal, so this doesn't share their connection.
  */
 class RemoteTools internal constructor(private val connector: Connector, private val scope: CoroutineScope) {
+    private val log = Logger("forwards")
     private val lock = Mutex()
     private var client: SshClient? = null
 
@@ -108,8 +110,8 @@ class RemoteTools internal constructor(private val connector: Connector, private
                 forward(forward.port, forward.target, forward.program)
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
-                // Listed as not listening.
+            } catch (error: Exception) {
+                log.warn("Port ${forward.port} to ${forward.target} did not restart", error)
             }
         }
     }

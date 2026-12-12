@@ -219,17 +219,11 @@ fun HostFormDialog(
                         onClick = { auth = option },
                         shape = SegmentedButtonDefaults.itemShape(index, Host.Auth.entries.size)
                     ) {
-                        Text(
-                            stringResource(
-                                if (option ==
-                                    Host.Auth.Password
-                                ) {
-                                    R.string.auth_password
-                                } else {
-                                    R.string.auth_key
-                                }
-                            )
-                        )
+                        val label = when (option) {
+                            Host.Auth.Password -> R.string.auth_password
+                            Host.Auth.Key -> R.string.auth_key
+                        }
+                        Text(stringResource(label))
                     }
                 }
             }
@@ -250,8 +244,7 @@ fun HostFormDialog(
             AnimatedVisibility(advanced) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SwitchRow(R.string.eternal_terminal, R.string.eternal_terminal_hint, eternalTerminal) {
-                        eternalTerminal =
-                            it
+                        eternalTerminal = it
                     }
                     if (eternalTerminal) {
                         FormField(
@@ -286,12 +279,9 @@ fun HostFormDialog(
                                 choices = Host.AgentKeys.entries,
                                 selected = agentKeys,
                                 text = {
-                                    if (it ==
-                                        Host.AgentKeys.ThisKey
-                                    ) {
-                                        R.string.agent_this_key
-                                    } else {
-                                        R.string.agent_all_keys
+                                    when (it) {
+                                        Host.AgentKeys.ThisKey -> R.string.agent_this_key
+                                        Host.AgentKeys.AllKeys -> R.string.agent_all_keys
                                     }
                                 },
                                 onSelect = { agentKeys = it }

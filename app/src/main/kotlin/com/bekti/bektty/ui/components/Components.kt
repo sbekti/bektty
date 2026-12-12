@@ -1,7 +1,10 @@
 package com.bekti.bektty.ui.components
 
 import android.content.ClipData
+import android.content.Context
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -224,3 +227,10 @@ val systemConfirmsCopy: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_C
 
 suspend fun Clipboard.pasteText(): String? =
     getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+
+/** The name the app sharing [uri] gives it, such as report.pdf, if it gives one. */
+fun Context.displayName(uri: Uri): String? = runCatching {
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+}.getOrNull()?.takeIf { it.isNotBlank() }

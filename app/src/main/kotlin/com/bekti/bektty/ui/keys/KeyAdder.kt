@@ -3,7 +3,6 @@ package com.bekti.bektty.ui.keys
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,6 +44,7 @@ import com.bekti.bektty.data.KeyImport
 import com.bekti.bektty.data.SshKey
 import com.bekti.bektty.ui.components.MenuItem
 import com.bekti.bektty.ui.components.copyText
+import com.bekti.bektty.ui.components.displayName
 import com.bekti.bektty.ui.components.pasteText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,12 +100,11 @@ class KeyAdder internal constructor(
     internal fun onFile(uri: Uri) {
         scope.launch {
             val text = withContext(Dispatchers.IO) { readSmallText(uri) }
-            if (text ==
-                null
-            ) {
+            if (text == null) {
                 onError()(R.string.file_unreadable)
             } else {
-                add(fileName(uri) ?: context.getString(R.string.imported_key_name), text, R.string.file_no_key)
+                val name = context.displayName(uri) ?: context.getString(R.string.imported_key_name)
+                add(name, text, R.string.file_no_key)
             }
         }
     }
@@ -151,11 +150,6 @@ class KeyAdder internal constructor(
             buffer.takeIf { size <= MAX_KEY_FILE_BYTES }?.decodeToString(0, size)
         }
     }.getOrNull()
-
-    private fun fileName(uri: Uri): String? =
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }
 
     private companion object {
         const val MAX_KEY_FILE_BYTES = 64 * 1024

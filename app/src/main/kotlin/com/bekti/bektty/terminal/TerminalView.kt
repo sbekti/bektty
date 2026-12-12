@@ -252,7 +252,7 @@ class TerminalView(context: Context) : View(context) {
                 }
                 val paneId = paneAt(e.x, e.y) ?: return false
                 focus(paneId)
-                if (!hasHardwareKeyboard()) {
+                if (!resources.configuration.hasHardwareKeyboard()) {
                     context.getSystemService(InputMethodManager::class.java).showSoftInput(this@TerminalView, 0)
                 }
                 return performClick()
@@ -1092,10 +1092,6 @@ class TerminalView(context: Context) : View(context) {
 
     // Keys and typed text
 
-    private fun hasHardwareKeyboard(): Boolean = resources.configuration.let {
-        it.keyboard != Configuration.KEYBOARD_NOKEYS && it.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
-    }
-
     private val focused: TerminalPane? get() = panes[focusedId]
 
     /** Keys and typed text, for the focused pane. */
@@ -1208,3 +1204,7 @@ class TerminalView(context: Context) : View(context) {
         private const val OPEN = 3
     }
 }
+
+/** True when a hardware keyboard is attached and open. */
+internal fun Configuration.hasHardwareKeyboard(): Boolean =
+    keyboard != Configuration.KEYBOARD_NOKEYS && hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO

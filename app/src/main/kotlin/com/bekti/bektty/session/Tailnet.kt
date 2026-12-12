@@ -180,10 +180,11 @@ object Tailnet {
  */
 internal fun looksLikeTailnet(address: String): Boolean {
     val name = address.lowercase().trimEnd('.')
-    val octets = name.split('.').map { it.toIntOrNull() }
+    val parts = name.split('.')
+    val octets = parts.mapNotNull { part -> part.toIntOrNull()?.takeIf { it in 0..MAX_OCTET } }
     return when {
-        octets.size == IPV4_OCTETS && octets.all { it != null && it in 0..MAX_OCTET } ->
-            octets[0] == CGNAT_FIRST && octets[1]!! and CGNAT_MASK == CGNAT_SECOND
+        parts.size == IPV4_OCTETS && octets.size == IPV4_OCTETS ->
+            octets[0] == CGNAT_FIRST && octets[1] and CGNAT_MASK == CGNAT_SECOND
 
         ':' in name -> name.startsWith("fd7a:115c:a1e0:")
 

@@ -69,6 +69,7 @@ import com.bekti.bektty.session.parsePortForward
 import com.bekti.bektty.session.portAddress
 import com.bekti.bektty.session.sameHost
 import com.bekti.bektty.ui.components.TooltipIconButton
+import com.bekti.bektty.ui.components.displayName
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -520,13 +521,6 @@ internal suspend fun Context.readFile(uri: Uri): PastedFile = withContext(Dispat
         PastedFile(bytes, name)
     }
 }
-
-/** The name the app sharing [uri] gives it, such as report.pdf, if it gives one. */
-private fun Context.displayName(uri: Uri): String? = runCatching {
-    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-    }
-}.getOrNull()?.takeIf { it.isNotBlank() }
 
 private fun InputStream.readAtMost(limit: Int): ByteArray {
     val output = ByteArrayOutputStream()

@@ -3,7 +3,6 @@ package com.bekti.bektty.ui.terminal
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
@@ -83,6 +82,7 @@ import com.bekti.bektty.terminal.StickyModifiers
 import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.TerminalScheme
 import com.bekti.bektty.terminal.TerminalView
+import com.bekti.bektty.terminal.hasHardwareKeyboard
 import com.bekti.bektty.terminal.neighbor
 import com.bekti.bektty.terminal.openLink
 import com.bekti.bektty.terminal.terminalTypeface
@@ -133,7 +133,7 @@ private fun TerminalContent(
 ) {
     val fontSize = settings.fontSize
     val onFontSize = { size: Int -> onSettings { it.copy(fontSize = size) } }
-    val keyboard = hasHardwareKeyboard()
+    val keyboard = LocalConfiguration.current.hasHardwareKeyboard()
     val showExtraKeys = !keyboard || settings.extraKeysWithKeyboard
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var finding by remember { mutableStateOf(false) }
@@ -593,11 +593,6 @@ private fun KeyboardShortcuts() {
         activity.keyboardShortcuts = Shortcut.group(activity)
         onDispose { activity.keyboardShortcuts = null }
     }
-}
-
-@Composable
-private fun hasHardwareKeyboard(): Boolean = LocalConfiguration.current.let {
-    it.keyboard != Configuration.KEYBOARD_NOKEYS && it.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
 }
 
 private const val PASTE_PREVIEW_LINES = 6

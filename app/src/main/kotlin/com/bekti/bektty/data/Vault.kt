@@ -76,14 +76,8 @@ class Vault(context: Context) {
     suspend fun updatePortForwards(hostId: String, change: (List<PortForward>) -> List<PortForward>) {
         store.updateData { data ->
             data.copy(
-                hosts = data.hosts.map {
-                    if (it.id ==
-                        hostId
-                    ) {
-                        it.copy(portForwards = change(it.portForwards))
-                    } else {
-                        it
-                    }
+                hosts = data.hosts.map { host ->
+                    if (host.id == hostId) host.copy(portForwards = change(host.portForwards)) else host
                 }
             )
         }

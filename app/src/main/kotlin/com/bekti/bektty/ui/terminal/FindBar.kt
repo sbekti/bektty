@@ -129,14 +129,13 @@ internal fun FindBar(pane: TerminalPane?, onShortcut: (KeyEvent) -> Boolean, onC
             )
             if (query.isNotEmpty()) {
                 val (number, count) = position
+                val label = if (count == 0) {
+                    stringResource(R.string.find_none)
+                } else {
+                    stringResource(R.string.find_count, number, count)
+                }
                 Text(
-                    if (count ==
-                        0
-                    ) {
-                        stringResource(R.string.find_none)
-                    } else {
-                        stringResource(R.string.find_count, number, count)
-                    },
+                    label,
                     style = MaterialTheme.typography.bodyMedium,
                     color = TerminalForeground.copy(alpha = HINT_ALPHA)
                 )
