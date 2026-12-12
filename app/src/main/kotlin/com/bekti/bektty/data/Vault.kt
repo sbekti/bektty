@@ -5,7 +5,9 @@ import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStoreFile
+import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.ssh.KeyCodec
 import com.bekti.bektty.ssh.ParsedKey
 import java.io.InputStream
@@ -24,7 +26,18 @@ import org.connectbot.sshlib.SshException
 class Vault(context: Context) {
     private val store: DataStore<AppData> = DataStoreFactory.create(
         serializer = AppDataSerializer,
-        produceFile = { context.dataStoreFile("app-data.json") }
+        // Starting over beats failing on every launch. The unreadable file is kept for a look later.
+        // The error's message is left out of the log because it quotes the file's contents.
+        corruptionHandler = ReplaceFileCorruptionHandler { failure ->
+            val kept = runCatching {
+                context.dataStoreFile(APP_DATA).copyTo(context.dataStoreFile(UNREADABLE_APP_DATA), overwrite = true)
+            }
+            Logger("data").warn(
+                "app data unreadable (${failure.cause?.javaClass?.simpleName}), starting over, copy kept=${kept.isSuccess}"
+            )
+            AppData()
+        },
+        produceFile = { context.dataStoreFile(APP_DATA) }
     )
     private val secrets = SecretStore(context)
 
@@ -216,9 +229,17 @@ sealed interface KeyImport {
     data object Invalid : KeyImport
 }
 
-private val json = Json { ignoreUnknownKeys = true }
+private const val APP_DATA = "app-data.json"
+private const val UNREADABLE_APP_DATA = "app-data.unreadable.json"
 
-private object AppDataSerializer : Serializer<AppData> {
+// Data written by a newer BekTTY still reads: unknown fields are skipped, and unknown choices take
+// their defaults.
+private val json = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+}
+
+internal object AppDataSerializer : Serializer<AppData> {
     override val defaultValue = AppData()
 
     override suspend fun readFrom(input: InputStream): AppData = try {
