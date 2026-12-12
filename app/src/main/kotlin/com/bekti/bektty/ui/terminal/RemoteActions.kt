@@ -59,7 +59,9 @@ import com.bekti.bektty.R
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.Forward
 import com.bekti.bektty.session.ListeningPort
+import com.bekti.bektty.session.NoFolder
 import com.bekti.bektty.session.NotAFile
+import com.bekti.bektty.session.RemoteFile
 import com.bekti.bektty.session.RemoteTools
 import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.session.isServer
@@ -70,6 +72,7 @@ import com.bekti.bektty.ui.components.TooltipIconButton
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.Serializable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -250,7 +253,12 @@ private fun ListeningPort.describe(): String? {
  * mistyped path is fixed here rather than after choosing where to save.
  */
 @Composable
-internal fun DownloadDialog(workspace: Workspace, initial: String, onFound: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun DownloadDialog(
+    workspace: Workspace,
+    initial: String,
+    onFound: (RemoteFile) -> Unit,
+    onDismiss: () -> Unit
+) {
     val resources = LocalResources.current
     val host = workspace.host.displayName
     val scope = rememberCoroutineScope()
@@ -302,7 +310,7 @@ internal fun DownloadDialog(workspace: Workspace, initial: String, onFound: (Str
                     path = it
                     failure = null
                 },
-                label = { Text(stringResource(R.string.download_path, host)) },
+                label = { Text(stringResource(R.string.server_path, host)) },
                 supportingText = {
                     Text(
                         failure ?: shownDirectory?.let { stringResource(R.string.download_from, it) }
@@ -343,15 +351,131 @@ internal class SaveDocument : ActivityResultContracts.CreateDocument(GENERIC_TYP
  * Downloads the server file at [path] into the document at [uri]. A download that fails or is
  * canceled deletes the document, so no partial file is left.
  */
-internal suspend fun Context.saveDownload(tools: RemoteTools, path: String, uri: Uri) = withContext(Dispatchers.IO) {
-    try {
-        val output = contentResolver.openOutputStream(uri) ?: throw IOException("Can't write to $uri")
-        output.use { tools.download(path, it) }
-    } catch (failure: Throwable) {
-        withContext(NonCancellable) { runCatching { DocumentsContract.deleteDocument(contentResolver, uri) } }
-        throw failure
+internal suspend fun Context.saveDownload(tools: RemoteTools, path: String, uri: Uri, onProgress: (Long) -> Unit) =
+    withContext(Dispatchers.IO) {
+        try {
+            val output = contentResolver.openOutputStream(uri) ?: throw IOException("Can't write to $uri")
+            output.use { tools.download(path, it, onProgress) }
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) { runCatching { DocumentsContract.deleteDocument(contentResolver, uri) } }
+            throw failure
+        }
     }
+
+/**
+ * Asks where on the server to upload [fileName], as scp takes a path: into a folder under its own name, or
+ * as the file the path names. The path is checked before the upload starts, and a file already there is
+ * replaced only after the button has changed to Replace.
+ */
+@Composable
+internal fun UploadDialog(
+    workspace: Workspace,
+    fileName: String,
+    onUpload: (path: String, replace: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val resources = LocalResources.current
+    val host = workspace.host.displayName
+    val scope = rememberCoroutineScope()
+    var path by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(HOME, TextRange(HOME.length)))
+    }
+    var failure by remember { mutableStateOf<String?>(null) }
+    // The file already at the path, which the next press replaces.
+    var replacing by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+
+    fun upload() {
+        val existing = replacing
+        if (existing != null) return onUpload(existing, true)
+        if (checking) return
+        checking = true
+        failure = null
+        scope.launch {
+            try {
+                val target = workspace.tools.uploadTarget(path.text, fileName)
+                if (target.exists) replacing = target.path else onUpload(target.path, false)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                failure = when (error) {
+                    is NoFolder -> resources.getString(R.string.upload_no_folder, error.path)
+                    is NotAFile -> resources.getString(R.string.upload_not_file, error.path)
+                    else -> resources.toolFailure(error, host)
+                }
+            } finally {
+                checking = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.upload_title, fileName)) },
+        text = {
+            OutlinedTextField(
+                value = path,
+                onValueChange = {
+                    if (it.text != path.text) {
+                        failure = null
+                        replacing = null
+                    }
+                    path = it
+                },
+                label = { Text(stringResource(R.string.server_path, host)) },
+                supportingText = {
+                    Text(
+                        failure ?: replacing?.let { stringResource(R.string.upload_exists, it) }
+                            ?: stringResource(R.string.upload_hint, fileName)
+                    )
+                },
+                isError = failure != null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { upload() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus)
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = ::upload, enabled = !checking) {
+                Text(stringResource(if (replacing != null) R.string.replace else R.string.upload))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+    LaunchedEffect(Unit) { focus.requestFocus() }
 }
+
+/** A file picked on this device to upload: its link, its name, and its size when known. */
+internal data class PickedFile(val uri: String, val name: String, val size: Long?) : Serializable
+
+internal suspend fun Context.pickedFile(uri: Uri): PickedFile = withContext(Dispatchers.IO) {
+    PickedFile(uri.toString(), displayName(uri) ?: UNNAMED_FILE, fileSize(uri))
+}
+
+/** Uploads the file at [uri] to [path] on the server, as [RemoteTools.upload] does. */
+internal suspend fun Context.sendUpload(
+    tools: RemoteTools,
+    uri: Uri,
+    path: String,
+    replace: Boolean,
+    onProgress: (Long) -> Unit
+) = withContext(Dispatchers.IO) {
+    val input = contentResolver.openInputStream(uri) ?: throw IOException("Can't open $uri")
+    input.use { tools.upload(it, path, replace, onProgress) }
+}
+
+/** The size of the file at [uri], if the app sharing it says. */
+private fun Context.fileSize(uri: Uri): Long? = runCatching {
+    contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+    }
+}.getOrNull()
 
 /** Opens the document at [uri] in the app the user chooses for its type. False when no app can. */
 internal fun Context.openDocument(uri: Uri): Boolean = try {
@@ -438,3 +562,7 @@ private val READABLE = setOf("image/png", "image/jpeg", "image/gif", "image/webp
 private const val MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 private const val PNG_QUALITY = 100
 private const val GENERIC_TYPE = "application/octet-stream"
+private const val HOME = "~"
+
+// For a file whose app gives it no name.
+private const val UNNAMED_FILE = "file"

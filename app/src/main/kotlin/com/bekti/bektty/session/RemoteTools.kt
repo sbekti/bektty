@@ -3,7 +3,9 @@ package com.bekti.bektty.session
 import androidx.compose.runtime.mutableStateListOf
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
+import java.io.Serializable
 import java.net.InetSocketAddress
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -42,8 +44,14 @@ data class Forward(val port: Int, val target: String, val program: String?, val 
     fun isTo(port: Int, target: String) = this.port == port && sameHost(this.target, target)
 }
 
-/** The path names a folder, or something else that isn't a file, such as a device. */
-class NotAFile : IOException("Not a file")
+/** [path] names a folder, or something else that isn't a file, such as a device. */
+class NotAFile(val path: String) : IOException("Not a file: $path")
+
+/** A file on the server: its full path, and its size when the server says. */
+data class RemoteFile(val path: String, val size: Long?) : Serializable
+
+/** Where an upload goes on the server, and whether a file is already there. */
+class UploadTarget(val path: String, val exists: Boolean)
 
 /**
  * Work beside the terminals, over one more SSH connection opened when first needed: listing the
@@ -135,41 +143,74 @@ class RemoteTools internal constructor(private val connector: Connector, private
             val directory = Uploads.resolve(folder, files.realpath(".").getOrThrow())
             files.makeDirectories(directory)
             val path = "$directory/${Uploads.name(LocalDateTime.now(ZoneId.systemDefault()), fileName)}"
-            files.write(path, bytes)
+            files.write(path, bytes.inputStream(), NEW_FILE, SftpAttributes(permissions = PRIVATE_FILE))
             path
         }
     }
 
     /**
-     * Returns the full path of the file at [path] on the server, which may start with ~ or be relative to
-     * [directory], or to the home folder when that is null. Throws [SftpException] when there is nothing
-     * there or it can't be read, and [NotAFile] for a folder.
+     * Uploads [input] to the file at [path], replacing it when [replace], with the server's usual permissions.
+     * Calls [onProgress] with the bytes sent so far.
      */
-    suspend fun findFile(path: String, directory: String?): String = withClient { client ->
-        client.openSftp().getOrThrow().use { files ->
-            val home = files.realpath(".").getOrThrow()
-            val full = Uploads.resolve(path, home, directory ?: home)
-            val type = files.stat(full).getOrThrow().permissions?.and(FILE_TYPE)
-            if (type != null && type != REGULAR_FILE) throw NotAFile()
-            full
+    suspend fun upload(input: InputStream, path: String, replace: Boolean, onProgress: (Long) -> Unit) {
+        // Only getting the connection holds its lock, so forwards keep working during a long upload.
+        val client = withClient { it }
+        withContext(Dispatchers.IO) {
+            client.openSftp().getOrThrow().use { files ->
+                files.write(path, input, if (replace) REPLACE else NEW_FILE, SftpAttributes(), onProgress)
+            }
         }
     }
 
-    /** Downloads the server file at [path] into [output]. */
-    suspend fun download(path: String, output: OutputStream) {
+    /** Where a file named [fileName] uploads to for [path], as scp decides. See [Uploads.destination]. */
+    suspend fun uploadTarget(path: String, fileName: String): UploadTarget = withClient { client ->
+        client.openSftp().getOrThrow().use { files ->
+            val home = files.realpath(".").getOrThrow()
+            val target = Uploads.destination(path, fileName, home) { files.entry(it) }
+            UploadTarget(target, exists = files.entry(target) != ServerEntry.Missing)
+        }
+    }
+
+    /**
+     * Returns the file at [path] on the server, which may start with ~ or be relative to [directory], or to
+     * the home folder when that is null. Throws [SftpException] when there is nothing there or it can't be
+     * read, and [NotAFile] for a folder.
+     */
+    suspend fun findFile(path: String, directory: String?): RemoteFile = withClient { client ->
+        client.openSftp().getOrThrow().use { files ->
+            val home = files.realpath(".").getOrThrow()
+            val full = Uploads.resolve(path, home, directory ?: home)
+            val attributes = files.stat(full).getOrThrow()
+            if (attributes.entry != ServerEntry.File) throw NotAFile(full)
+            RemoteFile(full, attributes.size)
+        }
+    }
+
+    /** Downloads the server file at [path] into [output]. Calls [onProgress] with the bytes saved so far. */
+    suspend fun download(path: String, output: OutputStream, onProgress: (Long) -> Unit) {
         // Only getting the connection holds its lock, so forwards keep working during a long download.
         val client = withClient { it }
         withContext(Dispatchers.IO) {
-            client.openSftp().getOrThrow().use { files -> files.read(path, output) }
+            client.openSftp().getOrThrow().use { files -> files.read(path, output, onProgress) }
         }
     }
+
+    private suspend fun SftpClient.entry(path: String): ServerEntry =
+        stat(path).getOrNull()?.entry ?: ServerEntry.Missing
+
+    private val SftpAttributes.entry: ServerEntry
+        get() = when (permissions?.and(FILE_TYPE)) {
+            null, REGULAR_FILE -> ServerEntry.File
+            FOLDER -> ServerEntry.Folder
+            else -> ServerEntry.Other
+        }
 
     /**
      * Reads the file at [path] into [output], with [MAX_REQUESTS] reads on their way at once, as OpenSSH's
      * sftp and scp do. Waiting for each reply before asking for the next would leave the connection idle
      * for most of each round trip.
      */
-    private suspend fun SftpClient.read(path: String, output: OutputStream) {
+    private suspend fun SftpClient.read(path: String, output: OutputStream, onProgress: (Long) -> Unit) {
         val handle = open(path, setOf(SftpOpenFlag.READ)).getOrThrow()
         try {
             coroutineScope {
@@ -181,9 +222,12 @@ class RemoteTools internal constructor(private val connector: Connector, private
                     next += CHUNK_BYTES
                 }
                 repeat(MAX_REQUESTS) { readNext() }
+                var saved = 0L
                 while (reads.isNotEmpty()) {
                     val chunk = reads.removeFirst().await()
                     output.write(chunk)
+                    saved += chunk.size
+                    onProgress(saved)
                     // A short chunk is the end of the file. The reads after it find nothing.
                     if (chunk.size < CHUNK_BYTES) break
                     readNext()
@@ -217,28 +261,64 @@ class RemoteTools internal constructor(private val connector: Connector, private
         }
     }
 
-    /** Writes [bytes] to a new file at [path], with up to [MAX_REQUESTS] writes on their way at once. */
-    private suspend fun SftpClient.write(path: String, bytes: ByteArray) {
-        val flags = setOf(SftpOpenFlag.WRITE, SftpOpenFlag.CREATE, SftpOpenFlag.EXCLUDE)
-        val handle = open(path, flags, SftpAttributes(permissions = PRIVATE_FILE)).getOrThrow()
+    /**
+     * Writes [input] to the file at [path], opened with [flags], with up to [MAX_REQUESTS] writes on their
+     * way at once. Calls [onProgress] with the bytes written so far. A write that fails or is canceled
+     * removes the file, which [flags] made or emptied.
+     */
+    private suspend fun SftpClient.write(
+        path: String,
+        input: InputStream,
+        flags: Set<SftpOpenFlag>,
+        attributes: SftpAttributes,
+        onProgress: (Long) -> Unit = {}
+    ) {
+        val handle = open(path, flags, attributes).getOrThrow()
         try {
             coroutineScope {
                 val writes = Semaphore(MAX_REQUESTS)
-                for (offset in bytes.indices step CHUNK_BYTES) {
-                    val chunk = bytes.copyOfRange(offset, (offset + CHUNK_BYTES).coerceAtMost(bytes.size))
+                // Writes finish in any order, so the count only grows under the lock.
+                val counting = Any()
+                var written = 0L
+                var offset = 0L
+                while (true) {
+                    val chunk = input.readUpTo(CHUNK_BYTES).takeIf { it.isNotEmpty() } ?: break
                     writes.acquire()
+                    val at = offset
                     launch {
                         try {
-                            write(handle, offset.toLong(), chunk).getOrThrow()
+                            write(handle, at, chunk).getOrThrow()
+                            synchronized(counting) {
+                                written += chunk.size
+                                onProgress(written)
+                            }
                         } finally {
                             writes.release()
                         }
                     }
+                    offset += chunk.size
                 }
             }
-        } finally {
-            withContext(NonCancellable) { close(handle) }
+            close(handle).getOrThrow()
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) {
+                close(handle)
+                remove(path)
+            }
+            throw failure
         }
+    }
+
+    /** Reads [size] bytes, or fewer at the end of the stream. */
+    private fun InputStream.readUpTo(size: Int): ByteArray {
+        val bytes = ByteArray(size)
+        var count = 0
+        while (count < size) {
+            val read = read(bytes, count, size - count)
+            if (read < 0) break
+            count += read
+        }
+        return if (count == size) bytes else bytes.copyOf(count)
     }
 
     /**
@@ -326,7 +406,11 @@ class RemoteTools internal constructor(private val connector: Connector, private
 
         // The file type bits of a file's mode, as in stat(2).
         const val FILE_TYPE = 0xF000 // 0170000
+        const val FOLDER = 0x4000 // 0040000
         const val REGULAR_FILE = 0x8000 // 0100000
+
+        val NEW_FILE = setOf(SftpOpenFlag.WRITE, SftpOpenFlag.CREATE, SftpOpenFlag.EXCLUDE)
+        val REPLACE = setOf(SftpOpenFlag.WRITE, SftpOpenFlag.CREATE, SftpOpenFlag.TRUNCATE)
 
         val RESTORE_DELAYS_MS = listOf(1_000L, 5_000L, 15_000L)
     }

@@ -1,7 +1,9 @@
 package com.bekti.bektty.session
 
 import java.time.LocalDateTime
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class UploadsTest {
@@ -31,5 +33,43 @@ class UploadsTest {
         assertEquals("/tmp/a.png", Uploads.quote("/tmp/a.png"))
         assertEquals("'/home/my files/a.png'", Uploads.quote("/home/my files/a.png"))
         assertEquals("'/home/it'\\''s/a.png'", Uploads.quote("/home/it's/a.png"))
+    }
+
+    private val home = "/home/me"
+    private val server = mapOf(
+        "/" to ServerEntry.Folder,
+        "/home/me" to ServerEntry.Folder,
+        "/home/me/notes" to ServerEntry.Folder,
+        "/home/me/notes/a.png" to ServerEntry.File
+    )
+
+    private fun destination(typed: String) =
+        runBlocking { Uploads.destination(typed, "a.png", home) { server[it] ?: ServerEntry.Missing } }
+
+    @Test fun putsTheFileInAFolderUnderItsOwnName() {
+        assertEquals("/home/me/a.png", destination("~"))
+        assertEquals("/home/me/notes/a.png", destination("notes"))
+        assertEquals("/home/me/notes/a.png", destination("~/notes/"))
+        assertEquals("/a.png", destination("/"))
+    }
+
+    @Test fun namesTheFileWhenThePathIsNotAFolder() {
+        assertEquals("/home/me/notes/b.png", destination("notes/b.png"))
+        assertEquals("/home/me/notes/a.png", destination("~/notes/a.png"))
+    }
+
+    @Test fun needsTheFolderToBeThere() {
+        assertEquals("/home/me/missing", assertThrows(NoFolder::class.java) { destination("missing/") }.path)
+        assertEquals("/home/me/missing", assertThrows(NoFolder::class.java) { destination("missing/b.png") }.path)
+    }
+
+    @Test fun needsAPathEndingInASlashToBeAFolder() {
+        assertThrows(NoFolder::class.java) { destination("notes/a.png/") }
+    }
+
+    @Test fun refusesToReplaceAFolder() {
+        assertThrows(NotAFile::class.java) {
+            runBlocking { Uploads.destination("~", "notes", home) { server[it] ?: ServerEntry.Missing } }
+        }
     }
 }

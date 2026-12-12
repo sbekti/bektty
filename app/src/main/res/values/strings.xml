@@ -328,7 +328,7 @@
     <string name="upload_failed">Couldn\'t paste the file. %1$s</string>
     <string name="upload_too_large">The file is larger than 20 MB.</string>
     <string name="download_file">Download file</string>
-    <string name="download_path">Path on %1$s</string>
+    <string name="server_path">Path on %1$s</string>
     <string name="download_from">A relative path starts in %1$s.</string>
     <string name="download_from_home">A relative path starts in your home folder.</string>
     <string name="download">Download</string>
@@ -340,6 +340,17 @@
     <string name="download_failed">Couldn\'t download %1$s. %2$s</string>
     <string name="download_no_app">No app on this device opens %1$s.</string>
     <string name="open">Open</string>
+    <string name="upload_title">Upload %1$s</string>
+    <string name="upload_hint">A folder keeps the name %1$s.</string>
+    <string name="upload">Upload</string>
+    <string name="replace">Replace</string>
+    <string name="upload_exists">%1$s already exists.</string>
+    <string name="upload_no_folder">There\'s no folder at %1$s.</string>
+    <string name="upload_not_file">%1$s is a folder.</string>
+    <string name="upload_progress_named">Uploading %1$s</string>
+    <string name="upload_done">Uploaded %1$s</string>
+    <string name="upload_failed_named">Couldn\'t upload %1$s. %2$s</string>
+    <string name="type_path">Type path</string>
     <string name="find_count">%1$d of %2$d</string>
     <string name="find_none">No results</string>
     <string name="find_older">Previous match</string>

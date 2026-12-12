@@ -115,13 +115,16 @@ and sign in in your browser.
 ## Files and ports
 
 - Paste a copied file, such as an image or a PDF, and BekTTY uploads it over
-  SFTP and types its path, which Claude Code and Codex can read. Upload file in
-  the menu does the same with a file you pick, and images from the keyboard
-  work too. Images agents can't read, such as HEIC, become PNG. The limit is
-  20 MB.
-- Uploads go to the host's upload folder, `/tmp` unless you set another, and
-  only you can read them. BekTTY never deletes uploads: the system cleans
+  SFTP and types its path, which Claude Code and Codex can read. Images from
+  the keyboard work too. Images agents can't read, such as HEIC, become PNG.
+  The limit is 20 MB.
+- Pasted files go to the host's upload folder, `/tmp` unless you set another,
+  and only you can read them. BekTTY never deletes uploads: the system cleans
   `/tmp`, and any other folder is yours to manage.
+- Upload file in the menu sends a file you pick to a path on the server, as
+  `scp` does: into a folder under its own name, or as the file the path names.
+  The path starts as your home folder, `~`. BekTTY asks before it replaces a
+  file. When it's done, Type path types the file's path in the terminal.
 - Download file in the menu saves a file from the server on this device. Type
   its path, or select it in the terminal first, as agents print the paths of
   files they make. A relative path starts in the folder of the pane you're in

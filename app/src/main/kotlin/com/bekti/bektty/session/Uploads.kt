@@ -1,7 +1,14 @@
 package com.bekti.bektty.session
 
+import java.io.IOException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+
+/** What is at a path on the server. */
+enum class ServerEntry { Missing, Folder, File, Other }
+
+/** There's no folder at [path] to upload into. */
+class NoFolder(val path: String) : IOException("No folder at $path")
 
 /**
  * Pasted files go to the host's upload folder on the server, /tmp unless set, named with the time they
@@ -31,6 +38,32 @@ internal object Uploads {
             else -> "${from.trimEnd('/')}/$folder"
         }
         return path.trimEnd('/').ifEmpty { "/" }
+    }
+
+    /**
+     * The full path that a file named [fileName] uploads to for [typed], as scp decides: into an existing
+     * folder under its own name, or else as the file [typed] names, in a folder that must exist. A path
+     * ending in / must be a folder. [entry] says what is at a path on the server.
+     */
+    suspend fun destination(
+        typed: String,
+        fileName: String,
+        home: String,
+        entry: suspend (String) -> ServerEntry
+    ): String {
+        val path = resolve(typed.trim().ifEmpty { "~" }, home)
+        val target = when {
+            entry(path) == ServerEntry.Folder -> path.trimEnd('/') + "/" + fileName
+
+            typed.trim().endsWith('/') -> throw NoFolder(path)
+
+            else -> path.also {
+                val folder = path.substringBeforeLast('/').ifEmpty { "/" }
+                if (entry(folder) != ServerEntry.Folder) throw NoFolder(folder)
+            }
+        }
+        if (entry(target).let { it == ServerEntry.Folder || it == ServerEntry.Other }) throw NotAFile(target)
+        return target
     }
 
     /** [path] as a shell word: plain, or in single quotes when it has other characters. */

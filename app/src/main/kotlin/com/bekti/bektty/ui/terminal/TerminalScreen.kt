@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -68,6 +69,7 @@ import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.session.RemoteFile
 import com.bekti.bektty.session.Status
 import com.bekti.bektty.session.Tab
 import com.bekti.bektty.session.Uploads
@@ -157,6 +159,7 @@ private fun TerminalContent(
     val moveHint = stringResource(R.string.move_pane_hint)
     val cancelLabel = stringResource(R.string.cancel)
     val openLabel = stringResource(R.string.open)
+    val typePathLabel = stringResource(R.string.type_path)
     DarkSystemBars(LocalTerminalScheme.current.dark)
 
     // Moving ends when another tab shows or no other pane is left, and the hint goes with it.
@@ -177,19 +180,22 @@ private fun TerminalContent(
 
     /**
      * Runs [work] on the server while [progress] shows, then shows [failed] with the reason if it fails.
-     * When [cancelable], the progress message has Cancel, which stops [work].
+     * A [transfer] shows as a progress bar, with Cancel, which stops [work].
      */
     fun withProgress(
         progress: String,
         failed: (reason: String) -> String,
-        cancelable: Boolean = false,
+        transfer: TransferProgress? = null,
         work: suspend () -> Unit
     ) {
         scope.launch {
             val running = coroutineContext.job
             val showing = launch {
-                val action = cancelLabel.takeIf { cancelable }
-                val result = snackbar.showSnackbar(progress, action, duration = SnackbarDuration.Indefinite)
+                val result = if (transfer == null) {
+                    snackbar.showSnackbar(progress, duration = SnackbarDuration.Indefinite)
+                } else {
+                    snackbar.showSnackbar(TransferVisuals(progress, cancelLabel, transfer))
+                }
                 if (result == SnackbarResult.ActionPerformed) running.cancel()
             }
             val failure = try {
@@ -219,29 +225,51 @@ private fun TerminalContent(
         }
     }
 
-    // Android's file picker, where Photos, Downloads, and Drive are all sources.
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { pasteFile(it) }
+    // Says that a transfer finished, with [actionLabel] doing [action]. A message with an action stays until
+    // dismissed unless it has a duration, and would hold back the next one.
+    fun finished(message: String, actionLabel: String, action: () -> Unit) {
+        scope.launch {
+            if (snackbar.showSnackbar(message, actionLabel, duration = SnackbarDuration.Long) ==
+                SnackbarResult.ActionPerformed
+            ) {
+                action()
+            }
+        }
     }
 
     // Saves the server file at [path] where the user chose, then offers to open it, as browsers do.
-    fun download(path: String, uri: Uri) {
-        val name = path.substringAfterLast('/')
+    fun download(file: RemoteFile, uri: Uri) {
+        val name = file.path.substringAfterLast('/')
         val progress = resources.getString(R.string.download_progress, name)
-        withProgress(progress, { resources.getString(R.string.download_failed, name, it) }, cancelable = true) {
-            context.saveDownload(workspace.tools, path, uri)
-            scope.launch {
-                val saved = resources.getString(R.string.download_saved, name)
-                // A message with an action stays until dismissed unless it has a duration, and would hold
-                // back the next one.
-                val result = snackbar.showSnackbar(saved, openLabel, duration = SnackbarDuration.Long)
-                if (result == SnackbarResult.ActionPerformed &&
-                    !context.openDocument(uri)
-                ) {
-                    snackbar.showSnackbar(resources.getString(R.string.download_no_app, name))
+        val transfer = TransferProgress(file.size)
+        withProgress(progress, { resources.getString(R.string.download_failed, name, it) }, transfer) {
+            context.saveDownload(workspace.tools, file.path, uri) { transfer.done = it }
+            finished(resources.getString(R.string.download_saved, name), openLabel) {
+                if (!context.openDocument(uri)) {
+                    scope.launch { snackbar.showSnackbar(resources.getString(R.string.download_no_app, name)) }
                 }
             }
         }
+    }
+
+    // Sends the picked file to [path] on the server, then offers to type that path for a program to use.
+    fun upload(file: PickedFile, path: String, replace: Boolean) {
+        val progress = resources.getString(R.string.upload_progress_named, file.name)
+        val transfer = TransferProgress(file.size)
+        withProgress(progress, { resources.getString(R.string.upload_failed_named, file.name, it) }, transfer) {
+            context.sendUpload(workspace.tools, file.uri.toUri(), path, replace) { transfer.done = it }
+            finished(resources.getString(R.string.upload_done, file.name), typePathLabel) {
+                workspace.selected?.focused?.paste(Uploads.quote(path) + " ")
+            }
+        }
+    }
+
+    // The file picked to upload, while the upload dialog shows.
+    var uploading by rememberSaveable { mutableStateOf<PickedFile?>(null) }
+
+    // Android's file picker, where Photos, Downloads, and Drive are all sources.
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { uploading = context.pickedFile(uri) }
     }
 
     // Agents print the paths of files they make, so a path selected in the terminal is the likely one.
@@ -250,11 +278,11 @@ private fun TerminalContent(
     // The download dialog's starting text while it shows, and then the server file being saved, while
     // Android's save picker shows.
     var downloadDialog by rememberSaveable { mutableStateOf<String?>(null) }
-    var saving by rememberSaveable { mutableStateOf<String?>(null) }
+    var saving by rememberSaveable { mutableStateOf<RemoteFile?>(null) }
     val saveFile = rememberLauncherForActivityResult(SaveDocument()) { uri ->
-        val path = saving
+        val file = saving
         saving = null
-        if (uri != null && path != null) download(path, uri)
+        if (uri != null && file != null) download(file, uri)
     }
 
     fun paste() {
@@ -434,7 +462,7 @@ private fun TerminalContent(
                     }
                 }
                 if (!workspace.started) StartingUp(workspace, status)
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)) { TransferSnackbar(it) }
             }
             if (workspace.started && showExtraKeys) {
                 // tmux's own keys aren't needed when its windows are tabs here.
@@ -473,12 +501,23 @@ private fun TerminalContent(
         DownloadDialog(
             workspace = workspace,
             initial = initial,
-            onFound = { path ->
+            onFound = { file ->
                 downloadDialog = null
-                saving = path
-                saveFile.launch(path.substringAfterLast('/'))
+                saving = file
+                saveFile.launch(file.path.substringAfterLast('/'))
             },
             onDismiss = { downloadDialog = null }
+        )
+    }
+    uploading?.let { file ->
+        UploadDialog(
+            workspace = workspace,
+            fileName = file.name,
+            onUpload = { path, replace ->
+                uploading = null
+                upload(file, path, replace)
+            },
+            onDismiss = { uploading = null }
         )
     }
 
