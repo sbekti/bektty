@@ -11,7 +11,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -142,7 +141,8 @@ private fun TrustDialog(prompt: Prompt.TrustHost, host: String) {
 
 @Composable
 private fun PasswordDialog(prompt: Prompt.Password, host: String) {
-    val password = rememberTextFieldState()
+    // Not saveable, so the secret stays out of the state Android keeps for the screen.
+    val password = remember { TextFieldState() }
     var save by rememberSaveable { mutableStateOf(true) }
     val submit = { prompt.reply(PasswordAnswer(password.text.toString(), save)) }
     AlertDialog(

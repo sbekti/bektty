@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.DropdownMenuItem
@@ -84,7 +85,8 @@ fun HostFormDialog(
     val address = rememberTextFieldState(initial.address)
     val port = rememberTextFieldState(initial.port.toString())
     val username = rememberTextFieldState(initial.username)
-    val password = rememberTextFieldState(initialPassword)
+    // Not saveable, so the secret stays out of the state Android keeps for the screen.
+    val password = remember { TextFieldState(initialPassword) }
     val etPort = rememberTextFieldState(initial.eternalTerminalPort.toString())
     val tmuxSession = rememberTextFieldState(initial.tmuxSession)
     val uploadFolder = rememberTextFieldState(initial.uploadFolder)

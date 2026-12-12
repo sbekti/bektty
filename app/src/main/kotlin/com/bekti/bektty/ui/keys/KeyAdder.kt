@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -190,7 +190,8 @@ fun AddKeyMenuItems(adder: KeyAdder, close: () -> Unit) {
 @Composable
 fun KeyAdderDialog(adder: KeyAdder) {
     val key = adder.locked ?: return
-    val passphrase = rememberTextFieldState()
+    // Not saveable, so the secret stays out of the state Android keeps for the screen.
+    val passphrase = remember { TextFieldState() }
     AlertDialog(
         onDismissRequest = { adder.locked = null },
         title = { Text(stringResource(R.string.passphrase_title, key.name)) },

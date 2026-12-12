@@ -1,10 +1,12 @@
 package com.bekti.bektty.ui.terminal
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import android.view.KeyEvent
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -298,7 +300,12 @@ private fun TerminalContent(
 
     fun copy(text: String, remote: Boolean) {
         if (remote && !settings.remoteCopy) return
-        clipboard.setPrimaryClip(ClipData.newPlainText(hostName, text))
+        val clip = ClipData.newPlainText(hostName, text)
+        // Programs on the server may copy secrets, such as tokens, which Android would show in its preview.
+        if (remote && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        }
+        clipboard.setPrimaryClip(clip)
         // Android 13 and later show their own confirmation.
         if (remote && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             scope.launch { snackbar.showSnackbar(copiedMessage) }
