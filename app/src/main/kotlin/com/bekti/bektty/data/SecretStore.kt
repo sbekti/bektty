@@ -3,7 +3,11 @@ package com.bekti.bektty.data
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import com.bekti.bektty.diag.Logger
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -17,6 +21,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class SecretStore(context: Context) {
     private val directory = File(context.noBackupFilesDir, "secrets").apply { mkdirs() }
+    private val log = Logger("secrets")
 
     @Synchronized
     fun put(name: String, value: ByteArray) {
@@ -24,19 +29,39 @@ class SecretStore(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, key())
         cipher.updateAAD(name.toByteArray())
         val sealed = cipher.iv + cipher.doFinal(value)
-        val target = file(name)
-        val temporary = File(directory, "${target.name}.tmp")
-        temporary.writeBytes(sealed)
-        check(temporary.renameTo(target)) { "Could not save secret $name" }
+        // Written to the disk before it replaces the old file, so losing power can't leave half a secret.
+        val file = file(name)
+        val output = file.startWrite()
+        try {
+            output.write(sealed)
+            file.finishWrite(output)
+        } catch (failure: IOException) {
+            file.failWrite(output)
+            throw failure
+        }
     }
 
+    /**
+     * Returns the secret, or null if there is none or it can't be decrypted, as after a damaged file or
+     * a lost Keystore key. Callers then treat it as missing and ask for it again. The file stays, so a
+     * passing Keystore failure doesn't lose it.
+     */
     @Synchronized
     fun get(name: String): ByteArray? {
-        val sealed = file(name).takeIf { it.exists() }?.readBytes() ?: return null
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
-        cipher.updateAAD(name.toByteArray())
-        return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
+        val sealed = try {
+            file(name).readFully()
+        } catch (_: FileNotFoundException) {
+            return null
+        }
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
+            cipher.updateAAD(name.toByteArray())
+            cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
+        } catch (failure: Exception) {
+            log.warn("secret $name unreadable", failure)
+            null
+        }
     }
 
     @Synchronized
@@ -44,9 +69,9 @@ class SecretStore(context: Context) {
         file(name).delete()
     }
 
-    private fun file(name: String): File {
+    private fun file(name: String): AtomicFile {
         require(name.matches(SAFE_NAME)) { "Invalid secret name: $name" }
-        return File(directory, name)
+        return AtomicFile(File(directory, name))
     }
 
     private fun key(): SecretKey {
