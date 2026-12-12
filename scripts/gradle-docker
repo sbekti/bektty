@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Runs Gradle in the pinned build image with the BekTTY signing key mounted.
-# Creates the key on first use. Keep it to publish updates over an installed app.
+# The key lives in ~/.local/share/bektty; restore it from its backup when it is missing.
+# CREATE_SIGNING_KEY=1 creates a new key instead, as CI does; that key cannot update an
+# installed app signed with the real one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 image=bektty-build:4
 signing="${XDG_DATA_HOME:-$HOME/.local/share}/bektty"
 docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" .
 if [[ ! -f "$signing/signing.p12" ]]; then
+    if [[ "${CREATE_SIGNING_KEY:-}" != 1 ]]; then
+        echo "No signing key in $signing. Restore it from its backup, or set CREATE_SIGNING_KEY=1." >&2
+        exit 1
+    fi
     (umask 077; mkdir -p "$signing"
-        [[ -f "$signing/signing-password" ]] ||
-            python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$signing/signing-password")
+        python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$signing/signing-password")
     docker run --rm --user "$(id -u):$(id -g)" -v "$signing:/signing" "$image" \
         keytool -genkeypair -keystore /signing/signing.p12 -storetype PKCS12 \
         -storepass:file /signing/signing-password -alias bektty -keyalg RSA -keysize 3072 \

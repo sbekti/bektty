@@ -38,6 +38,8 @@ jobs:
       # unit tests, and lint. CI signs with a throwaway key, not the release key.
       - name: Build
         run: scripts/build-apk release
+        env:
+          CREATE_SIGNING_KEY: 1
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
