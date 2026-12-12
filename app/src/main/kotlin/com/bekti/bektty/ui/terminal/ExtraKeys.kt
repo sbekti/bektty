@@ -146,8 +146,6 @@ private fun Key(
         Modifier
             .width(width)
             .fillMaxHeight()
-            .padding(2.dp)
-            .background(if (on) TerminalForeground else TerminalBackground, RoundedCornerShape(8.dp))
             .semantics {
                 contentDescription = description
                 role = Role.Button
@@ -181,7 +179,10 @@ private fun Key(
                         if (up != null && !held) fire()
                     }
                 }
-            },
+            }
+            // After the pointer input, so the gap between keys still counts toward the 48 dp touch target.
+            .padding(2.dp)
+            .background(if (on) TerminalForeground else TerminalBackground, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center
     ) {
         content(if (on) TerminalBackground else TerminalForeground)

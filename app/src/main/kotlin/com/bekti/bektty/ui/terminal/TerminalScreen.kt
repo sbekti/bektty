@@ -136,11 +136,11 @@ private fun TerminalContent(
     val keyboard = LocalConfiguration.current.hasHardwareKeyboard()
     val showExtraKeys = !keyboard || settings.extraKeysWithKeyboard
     var confirm by remember { mutableStateOf<Confirm?>(null) }
-    var finding by remember { mutableStateOf(false) }
+    var finding by rememberSaveable { mutableStateOf(false) }
     var fullScreen by rememberSaveable { mutableStateOf(false) }
     var view by remember { mutableStateOf<TerminalView?>(null) }
     val modifiers = remember { StickyModifiers() }
-    var panelOpen by remember { mutableStateOf(false) }
+    var panelOpen by rememberSaveable { mutableStateOf(false) }
     var panelTab by rememberSaveable { mutableStateOf(ShortcutTab.ClaudeCode) }
     val extraKeys = remember(settings.extraKeys, settings.customKeys) {
         ExtraKey.resolve(settings.extraKeys, settings.customKeys)
@@ -153,7 +153,7 @@ private fun TerminalContent(
     val hostName = workspace.host.displayName
     val copiedMessage = stringResource(R.string.remote_copied, hostName)
     val uploadingMessage = stringResource(R.string.upload_progress)
-    var forwarding by remember { mutableStateOf(false) }
+    var forwarding by rememberSaveable { mutableStateOf(false) }
     // The tab whose focused pane the next touch moves, after Move pane in the menu.
     var movingIn by remember { mutableStateOf<Tab?>(null) }
     val selected = workspace.selected
