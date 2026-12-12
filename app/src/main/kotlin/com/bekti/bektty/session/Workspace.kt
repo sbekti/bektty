@@ -247,6 +247,12 @@ abstract class Workspace internal constructor(
         tab.activity = Activity.None
     }
 
+    /** Selects the tab [step] places from the selected one, wrapping around at either end. */
+    fun selectRelative(step: Int) {
+        if (tabs.size < 2) return
+        select(tabs[(tabs.indexOf(selected) + step).mod(tabs.size)])
+    }
+
     /** Names [tab], or gives it back its automatic name when [name] is blank. */
     open fun rename(tab: Tab, name: String) {
         tab.name = name.trim().ifEmpty { null }

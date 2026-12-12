@@ -245,7 +245,6 @@ private fun TerminalContent(
 
     fun run(shortcut: Shortcut) {
         val tab = workspace.selected
-        val index = workspace.tabs.indexOf(tab)
         when (shortcut) {
             Shortcut.NewTab -> workspace.newTab()
 
@@ -253,11 +252,9 @@ private fun TerminalContent(
                 confirm = if (it.panes.size > 1 || it.zoomed) Confirm.ClosePane else Confirm.CloseTab(it)
             }
 
-            Shortcut.NextTab -> workspace.tabs.getOrNull((index + 1) % workspace.tabs.size)?.let(workspace::select)
+            Shortcut.NextTab -> workspace.selectRelative(1)
 
-            Shortcut.PreviousTab -> workspace.tabs.getOrNull(
-                (index - 1 + workspace.tabs.size) % workspace.tabs.size
-            )?.let(workspace::select)
+            Shortcut.PreviousTab -> workspace.selectRelative(-1)
 
             is Shortcut.GoToTab -> workspace.tabs.getOrNull(shortcut.index)?.let(workspace::select)
 
@@ -544,11 +541,7 @@ private fun TerminalArea(
             view.doubleTapPaste = settings.doubleTapPaste
             view.pinchToZoom = settings.pinchToZoom
             view.scrollHidesKeyboard = settings.scrollHidesKeyboard
-            view.onSwipeTab = { next ->
-                val tabs = workspace.tabs
-                val index = tabs.indexOf(workspace.selected)
-                if (tabs.size > 1) workspace.select(tabs[(index + if (next) 1 else tabs.size - 1) % tabs.size])
-            }
+            view.onSwipeTab = { next -> workspace.selectRelative(if (next) 1 else -1) }
             view.onShortcut = onShortcut
             view.onPaste = onPaste
             view.input.onImage = onImage
