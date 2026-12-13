@@ -595,6 +595,7 @@ class TerminalView(context: Context) : View(context) {
     private fun dividerAt(x: Float, y: Float, slop: Float): Drag.Divider? {
         for (group in tree?.groups().orEmpty()) {
             for (index in 0 until group.children.lastIndex) {
+                if (splitSpace(group, index) < 2 * MIN_PANE) continue
                 val size = group.children[index].size(group)
                 val (x0, y0, x1, y1) = dividerLine(group, index, size)
                 val near = if (group.horizontal) {
@@ -608,6 +609,10 @@ class TerminalView(context: Context) : View(context) {
         }
         return null
     }
+
+    /** The cells the panes on either side of divider [index] share. */
+    private fun splitSpace(group: SplitTree.Group, index: Int): Int =
+        group.children[index].size(group) + group.children[index + 1].size(group)
 
     /** The selection handle within reach of a touch, as the drag that moves it. */
     private fun handleAt(x: Float, y: Float): Drag.Handle? {
@@ -677,8 +682,7 @@ class TerminalView(context: Context) : View(context) {
 
             is Drag.Divider -> {
                 val child = current.group.children[current.index]
-                val next = current.group.children[current.index + 1]
-                val total = child.size(current.group) + next.size(current.group)
+                val total = splitSpace(current.group, current.index)
                 val position = if (current.group.horizontal) {
                     ((x - inset) / cellWidth).toInt() - child.rect.x
                 } else {
@@ -707,7 +711,9 @@ class TerminalView(context: Context) : View(context) {
             }
 
             is Drag.Divider -> {
-                if (current.size != current.group.children[current.index].size(current.group)) {
+                if (action == MotionEvent.ACTION_UP &&
+                    current.size != current.group.children[current.index].size(current.group)
+                ) {
                     onResizeSplit(current.group, current.index, current.size)
                 }
                 invalidate()
