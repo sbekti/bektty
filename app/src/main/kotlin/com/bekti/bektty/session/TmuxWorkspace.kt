@@ -256,9 +256,8 @@ internal class TmuxWorkspace(
         tmux?.split(pane, horizontal)
     }
 
-    override fun closePane() {
-        val pane = selected?.focusedId ?: return
-        tmux?.killPane(pane)
+    override fun closePane(tab: Tab, paneId: String) {
+        if (tabs.any { paneId in it.panes }) tmux?.killPane(paneId)
     }
 
     override fun zoom() {

@@ -224,7 +224,8 @@ abstract class Workspace internal constructor(
 
     abstract fun split(horizontal: Boolean)
 
-    abstract fun closePane()
+    /** Closes pane [paneId] of [tab], if it is still there. */
+    abstract fun closePane(tab: Tab, paneId: String)
 
     /** Zooms the focused pane of the selected tab, or ends the zoom. */
     abstract fun zoom()

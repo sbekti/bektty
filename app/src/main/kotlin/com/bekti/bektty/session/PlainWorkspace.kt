@@ -246,9 +246,8 @@ internal class PlainWorkspace(
         }
     }
 
-    override fun closePane() {
-        val tab = selected ?: return
-        val paneId = tab.focusedId
+    override fun closePane(tab: Tab, paneId: String) {
+        if (tab !in tabs || paneId !in tab.panes) return
         scope.launch {
             stop(paneId)
             removePane(tab, paneId)

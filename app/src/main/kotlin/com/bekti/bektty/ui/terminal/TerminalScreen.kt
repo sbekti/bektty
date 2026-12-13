@@ -98,7 +98,7 @@ import kotlinx.coroutines.launch
 private sealed interface Confirm {
     data class CloseTab(val tab: Tab) : Confirm
 
-    data object ClosePane : Confirm
+    data class ClosePane(val tab: Tab, val paneId: String) : Confirm
 
     data object Disconnect : Confirm
 
@@ -332,7 +332,8 @@ private fun TerminalContent(
             Shortcut.NewTab -> workspace.newTab()
 
             Shortcut.Close -> tab?.let {
-                confirm = if (it.panes.size > 1 || it.zoomed) Confirm.ClosePane else Confirm.CloseTab(it)
+                confirm =
+                    if (it.panes.size > 1 || it.zoomed) Confirm.ClosePane(it, it.focusedId) else Confirm.CloseTab(it)
             }
 
             Shortcut.NextTab -> workspace.selectRelative(1)
@@ -398,7 +399,7 @@ private fun TerminalContent(
                 onBack = onBack,
                 onCloseTab = { confirm = Confirm.CloseTab(it) },
                 menu = TerminalMenuActions(
-                    closePane = { confirm = Confirm.ClosePane },
+                    closePane = { workspace.selected?.let { confirm = Confirm.ClosePane(it, it.focusedId) } },
                     movePane = { movingIn = workspace.selected },
                     find = { finding = true },
                     uploadFile = {
@@ -539,11 +540,11 @@ private fun TerminalContent(
             onDismiss = { confirm = null }
         )
 
-        Confirm.ClosePane -> ConfirmDialog(
+        is Confirm.ClosePane -> ConfirmDialog(
             title = stringResource(R.string.close_pane_title),
             text = stringResource(R.string.programs_stop),
             confirmLabel = stringResource(R.string.close),
-            onConfirm = workspace::closePane,
+            onConfirm = { workspace.closePane(pending.tab, pending.paneId) },
             onDismiss = { confirm = null }
         )
 
