@@ -482,7 +482,7 @@
     <string name="agent_all_keys">All keys</string>
     <string name="agent_approval">Ask before signing</string>
     <string name="agent_auto">Never</string>
-    <string name="agent_session">Once per session</string>
+    <string name="agent_session">Once per key per session</string>
     <string name="agent_ask">Every time</string>
     <string name="failure_tailscale_sign_in">%1$s is on your tailnet. Sign in to Tailscale in Settings to reach it.</string>
     <string name="failure_other">Couldn\'t connect to %1$s.</string>

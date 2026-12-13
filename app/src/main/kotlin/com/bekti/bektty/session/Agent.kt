@@ -7,6 +7,8 @@ import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.connectbot.sshlib.AgentIdentity
 import org.connectbot.sshlib.AgentProvider
@@ -18,10 +20,13 @@ import org.connectbot.sshlib.SshSigning
 /**
  * Signs for programs on the server with this device's keys, as `ssh -A` forwards an agent, so git
  * and ssh there can use them. Which keys it offers and when it asks follow the host's settings.
- * One agent serves one workspace, so approving once covers that session.
+ * One agent serves one workspace, so approving a key once covers that key for the session.
  */
 internal class Agent(private val host: Host, private val vault: Vault, private val prompts: Asker) : AgentProvider {
-    private var approved = false
+    private val approved = mutableSetOf<String>()
+
+    // One question at a time, so requests for the same key wait for its answer instead of asking again.
+    private val asking = Mutex()
 
     override suspend fun getIdentities(): AgentResult<List<AgentIdentity>> =
         AgentResult.Success(keys().map { AgentIdentity(blob(it), it.name) })
@@ -55,7 +60,11 @@ internal class Agent(private val host: Host, private val vault: Vault, private v
         val ask = suspend { prompts.ask(Prompt.UseKey(host.displayName, key.name)) != null }
         return when (host.agentApproval) {
             Host.AgentApproval.Auto -> true
-            Host.AgentApproval.Session -> approved || ask().also { approved = it }
+
+            Host.AgentApproval.Session -> asking.withLock {
+                key.id in approved || ask().also { if (it) approved += key.id }
+            }
+
             Host.AgentApproval.Ask -> ask()
         }
     }
