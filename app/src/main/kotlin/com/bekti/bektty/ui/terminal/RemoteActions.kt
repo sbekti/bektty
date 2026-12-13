@@ -319,6 +319,8 @@ internal fun DownloadDialog(
                     )
                 },
                 isError = failure != null,
+                // A path edited during the check would get the answer for the old one.
+                readOnly = checking,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     autoCorrectEnabled = false,
@@ -432,13 +434,16 @@ internal fun UploadDialog(
                     )
                 },
                 isError = failure != null,
+                // A path edited during the check would get the answer for the old one.
+                readOnly = checking,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     autoCorrectEnabled = false,
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Done
                 ),
-                keyboardActions = KeyboardActions(onDone = { upload() }),
+                // Replacing a file takes the button, not a second Enter.
+                keyboardActions = KeyboardActions(onDone = { if (replacing == null) upload() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus)
             )
         },
