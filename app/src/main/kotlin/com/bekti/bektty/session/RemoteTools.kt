@@ -10,6 +10,7 @@ import java.io.Serializable
 import java.net.InetSocketAddress
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -145,7 +146,7 @@ class RemoteTools internal constructor(private val connector: Connector, private
             val directory = Uploads.resolve(folder, files.realpath(".").getOrThrow())
             files.makeDirectories(directory)
             val path = "$directory/${Uploads.name(LocalDateTime.now(ZoneId.systemDefault()), fileName)}"
-            files.write(path, bytes.inputStream(), NEW_FILE, SftpAttributes(permissions = PRIVATE_FILE))
+            files.write(path, bytes.inputStream(), SftpAttributes(permissions = PRIVATE_FILE))
             path
         }
     }
@@ -159,8 +160,37 @@ class RemoteTools internal constructor(private val connector: Connector, private
         val client = withClient { it }
         withContext(Dispatchers.IO) {
             client.openSftp().getOrThrow().use { files ->
-                files.write(path, input, if (replace) REPLACE else NEW_FILE, SftpAttributes(), onProgress)
+                if (replace) {
+                    files.replace(client, path, input, onProgress)
+                } else {
+                    files.write(path, input, SftpAttributes(), onProgress)
+                }
             }
+        }
+    }
+
+    /**
+     * Uploads [input] beside the file at [path], then moves it over that file, so the file is whole, old or
+     * new, even if the upload fails or is canceled. SFTP's own rename won't replace a file, so mv does.
+     */
+    private suspend fun SftpClient.replace(
+        client: SshClient,
+        path: String,
+        input: InputStream,
+        onProgress: (Long) -> Unit
+    ) {
+        // Through a symbolic link to the file it names, so the link stays.
+        val target = realpath(path).getOrThrow()
+        val permissions = stat(target).getOrThrow().permissions?.and(PERMISSION_BITS)
+        val upload = Uploads.temporary(target, Random.nextInt(0x1000000))
+        write(upload, input, SftpAttributes(permissions = PRIVATE_FILE), onProgress)
+        try {
+            if (permissions != null) setstat(upload, SftpAttributes(permissions = permissions)).getOrThrow()
+            client.exec("mv -f -- ${shellQuote(upload)} ${shellQuote(target)}")
+                ?: throw IOException("Couldn't move the upload over $target")
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) { remove(upload) }
+            throw failure
         }
     }
 
@@ -264,18 +294,16 @@ class RemoteTools internal constructor(private val connector: Connector, private
     }
 
     /**
-     * Writes [input] to the file at [path], opened with [flags], with up to [MAX_REQUESTS] writes on their
-     * way at once. Calls [onProgress] with the bytes written so far. A write that fails or is canceled
-     * removes the file, which [flags] made or emptied.
+     * Writes [input] to a new file at [path], with up to [MAX_REQUESTS] writes on their way at once. Calls
+     * [onProgress] with the bytes written so far. A write that fails or is canceled removes the file.
      */
     private suspend fun SftpClient.write(
         path: String,
         input: InputStream,
-        flags: Set<SftpOpenFlag>,
         attributes: SftpAttributes,
         onProgress: (Long) -> Unit = {}
     ) {
-        val handle = open(path, flags, attributes).getOrThrow()
+        val handle = open(path, NEW_FILE, attributes).getOrThrow()
         try {
             coroutineScope {
                 val writes = Semaphore(MAX_REQUESTS)
@@ -399,6 +427,7 @@ class RemoteTools internal constructor(private val connector: Connector, private
         const val FIRST_UNPRIVILEGED_PORT = 1024
         const val PRIVATE_DIRECTORY = 0x1C0 // 0700
         const val PRIVATE_FILE = 0x180 // 0600
+        const val PERMISSION_BITS = 0x1FF // 0777
 
         // Below the 32 KiB that every SFTP server accepts in one read or write, with room for the header.
         const val CHUNK_BYTES = 32_000
@@ -412,7 +441,6 @@ class RemoteTools internal constructor(private val connector: Connector, private
         const val REGULAR_FILE = 0x8000 // 0100000
 
         val NEW_FILE = setOf(SftpOpenFlag.WRITE, SftpOpenFlag.CREATE, SftpOpenFlag.EXCLUDE)
-        val REPLACE = setOf(SftpOpenFlag.WRITE, SftpOpenFlag.CREATE, SftpOpenFlag.TRUNCATE)
 
         val RESTORE_DELAYS_MS = listOf(1_000L, 5_000L, 15_000L)
     }
