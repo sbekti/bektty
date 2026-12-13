@@ -194,9 +194,11 @@ yourself, also set `set -g allow-passthrough on`.
 
 BekTTY keeps a local log of connection and tmux events. These include connects,
 drops, reconnects, tmux commands and notifications, pane loads, and a snapshot
-of the tmux client's state when it stops getting answers. The log never holds
-keystrokes, pasted text, terminal output, passwords, or keys. It does hold host
-names and tmux window names. It stays on the device, under 2 MB.
+of the tmux client's state when it stops getting answers. Typed keys and pasted
+text are left out, but the log holds host names, tmux window and session names,
+and error text from the server, which can include a line the shell printed when
+tmux failed to start. Review it before sharing. It stays on the device, under
+2 MB.
 
 To send it, open Settings > About > Share log. Over adb, it is in
 `/sdcard/Android/data/com.bekti.bektty/files/logs/`.
