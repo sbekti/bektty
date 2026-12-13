@@ -107,7 +107,7 @@ fun HostsScreen(viewModel: HostsViewModel, onConnect: (Host) -> Unit, onSettings
                 keys = state.keys,
                 keyActions = viewModel,
                 onSave = { host, newPassword ->
-                    viewModel.save(host, newPassword)
+                    viewModel.save(host, newPassword.takeIf { it != saved })
                     editing = null
                 },
                 onDismiss = { editing = null }

@@ -48,17 +48,15 @@ class Vault(context: Context) {
         store.updateData { it.copy(settings = change(it.settings)) }
     }
 
-    /** Saves [host]. An empty [password] removes the saved one. */
-    suspend fun saveHost(host: Host, password: String) {
-        val keep = host.auth == Host.Auth.Password && password.isNotEmpty()
+    /**
+     * Saves [host]. An empty [password] removes the saved one, and null leaves it as it is, so a password
+     * that can't be read just now isn't lost. A host that doesn't sign in with a password keeps none.
+     */
+    suspend fun saveHost(host: Host, password: String?) {
         withContext(Dispatchers.IO) {
-            if (keep) {
-                secrets.put(
-                    passwordName(host.id),
-                    password.toByteArray()
-                )
-            } else {
-                secrets.delete(passwordName(host.id))
+            when {
+                host.auth != Host.Auth.Password || password?.isEmpty() == true -> secrets.delete(passwordName(host.id))
+                password != null -> secrets.put(passwordName(host.id), password.toByteArray())
             }
         }
         store.updateData { data ->

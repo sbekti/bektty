@@ -38,7 +38,8 @@ class HostsViewModel(private val vault: Vault, private val sessions: Sessions) :
 
     suspend fun password(hostId: String): String = vault.password(hostId).orEmpty()
 
-    fun save(host: Host, password: String) {
+    /** Saves [host], with [password] when it changed, or null to keep the saved one. */
+    fun save(host: Host, password: String?) {
         viewModelScope.launch { vault.saveHost(host, password) }
     }
 
