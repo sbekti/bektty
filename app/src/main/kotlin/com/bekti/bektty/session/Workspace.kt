@@ -204,6 +204,7 @@ abstract class Workspace internal constructor(
         private set
 
     private val prompts = Mutex()
+    private val saving = Mutex()
     private var connecting: Job? = null
     private var sleeping: Job? = null
     private var ended = false
@@ -280,10 +281,11 @@ abstract class Workspace internal constructor(
     /** What to save so the workspace reopens after the app restarts, with keys by Eternal Terminal session id. */
     protected abstract fun snapshot(): Pair<SavedWorkspace, Map<String, String>>?
 
-    /** Saves the workspace, if it can reopen after the app restarts. */
+    /** Saves the workspace, if it can reopen after the app restarts. Saves finish in the order made. */
     protected fun save() {
+        if (ended) return
         val (saved, passkeys) = snapshot() ?: return
-        scope.launch { vault.saveWorkspace(saved, passkeys) }
+        scope.launch { saving.withLock { vault.saveWorkspace(saved, passkeys) } }
     }
 
     /** Stops programs on the server that would otherwise keep running, such as Eternal Terminal shells. */
@@ -431,7 +433,7 @@ abstract class Workspace internal constructor(
                 tools.close()
                 if (stopRemote) stopRemote()
                 connector.release()
-                vault.forgetWorkspaces(host.id)
+                saving.withLock { vault.forgetWorkspaces(host.id) }
             }
             onEnd(this@Workspace)
             scope.cancel()

@@ -51,8 +51,9 @@ internal class PlainWorkspace(
     // Each pane's Eternal Terminal session, which its shell resumes from.
     private val eternal = mutableMapOf<String, EternalSession>()
 
-    // Saved Eternal Terminal session ids by pane, to resume after the app restarts. Used once.
-    private var restoring = saved?.eternal.orEmpty()
+    // Saved Eternal Terminal session ids by pane, to resume after the app restarts. Each stays saved until
+    // its pane resumes or closes, so a restart while others are still connecting doesn't lose them.
+    private val restoring = saved?.eternal.orEmpty().toMutableMap()
 
     // Panes whose connection dropped. Their new shell starts on a fresh line below the old screen.
     private val droppedPanes = mutableSetOf<String>()
@@ -77,7 +78,6 @@ internal class PlainWorkspace(
         for (tab in tabs.toList()) {
             for (pane in tab.panes.values) if (pane.id !in links) attach(pane)
         }
-        restoring = emptyMap()
     }
 
     private fun addTab(layout: LocalLayout): Tab {
@@ -125,6 +125,7 @@ internal class PlainWorkspace(
                 log
             ).also {
                 eternal[pane.id] = it.session
+                restoring -= pane.id
                 save()
             }
         } else {
@@ -290,10 +291,11 @@ internal class PlainWorkspace(
 
     override fun snapshot(): Pair<SavedWorkspace, Map<String, String>>? {
         if (!host.eternalTerminal) return null
+        val panes = layouts.values.flatMap { it.panes() }.toSet()
         val saved = SavedWorkspace(
             hostId = host.id,
             tabs = tabs.mapNotNull { layouts[it.id] },
-            eternal = eternal.mapValues { it.value.id }
+            eternal = restoring.filterKeys { it in panes } + eternal.mapValues { it.value.id }
         )
         return saved to eternal.values.associate { it.id to it.passkey }
     }
