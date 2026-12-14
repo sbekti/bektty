@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # The signing key is a secret of this environment, which only v* tags can use.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Check the tag matches the app version
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "Tag $GITHUB_REF_NAME does not match versionName $version" >&2
+              exit 1
+          fi
+
+      - name: Restore the signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          umask 077
+          mkdir -p ~/.local/share/bektty
+          base64 -d <<<"$SIGNING_KEY" > ~/.local/share/bektty/signing.p12
+          printf '%s\n' "$SIGNING_PASSWORD" > ~/.local/share/bektty/signing-password
+
+      # No caches, so the release is built only from the tagged sources.
+      - name: Build
+        run: scripts/build-apk release
+
+      - name: Check the signing certificate matches README.md
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          published=$(sed -n 's/^SHA-256: .\([0-9a-f:]*\).$/\1/p' README.md)
+          actual=$("$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk |
+              sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)
+          if [[ -z "$published" || "$actual" != "${published//:/}" ]]; then
+              echo "APK certificate $actual does not match README.md ($published)" >&2
+              exit 1
+          fi
+          echo "FINGERPRINT=$published" >> "$GITHUB_ENV"
+
+      - name: Name the APK
+        run: |
+          apk="bektty-${GITHUB_REF_NAME#v}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          echo "APK=$apk" >> "$GITHUB_ENV"
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.APK }}
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$APK" --title "BekTTY ${GITHUB_REF_NAME#v}" --generate-notes \
+              --notes "Signing certificate SHA-256: \`$FINGERPRINT\`"

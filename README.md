@@ -5,8 +5,22 @@ coding agents such as Claude Code and Codex on remote machines from a tablet,
 so it keeps sessions alive through network changes and app restarts, and shows
 tmux windows and panes as native tabs and splits.
 
-It is under active development. There are no releases yet, so you build it
-from source (see [Build](#build)).
+It is under active development. Download the APK from
+[Releases](https://github.com/sbekti/bektty/releases), or build it from source
+(see [Build](#build)).
+
+Releases are signed with the BekTTY key. Before installing one, check that its
+signing certificate has this SHA-256 fingerprint, and do not install it if the
+fingerprint differs:
+
+```sh
+apksigner verify --print-certs bektty-0.29.0.apk
+```
+
+SHA-256: `d2:dc:3c:cd:17:8a:5c:68:76:3f:c8:f9:83:c9:c6:51:78:c4:62:2a:5a:30:1a:e8:b5:6f:02:16:4d:66:70:63`
+
+To check that an APK was built from this repository by its release workflow,
+run `gh attestation verify bektty-0.29.0.apk -R sbekti/bektty`.
 
 ## What it does
 
@@ -216,11 +230,20 @@ scripts/build-apk debug        # debug APK and unit tests
 scripts/deploy                 # release build, install on a device, and open
 ```
 
-The first build creates a signing key in
-`${XDG_DATA_HOME:-~/.local/share}/bektty` and signs every build with it. Debug
-and release builds share one application ID (`com.bekti.bektty`), so a device
-only ever has one BekTTY. Keep the key: Android only installs an update signed
-with the same key.
+Builds are signed with a key in `${XDG_DATA_HOME:-~/.local/share}/bektty`.
+`CREATE_SIGNING_KEY=1` creates one on the first build. Debug and release builds
+share one application ID (`com.bekti.bektty`), so a device only ever has one
+BekTTY. Keep the key: Android only installs an update signed with the same
+key.
+
+CI builds the release APK with a throwaway key on every push to `main` and
+every pull request, and keeps it as a build artifact. Pushing a tag such as
+`v0.29.0` that matches `versionName` publishes a release signed with the BekTTY
+key. CI reads the key from the `SIGNING_KEY` (the base64 `signing.p12`) and
+`SIGNING_PASSWORD` secrets of the `release` environment, which only `v*` tags
+can use. It checks the APK's certificate against the fingerprint above and
+attests where the APK was built. Releases are immutable: raise `versionName`
+and `versionCode` to fix one.
 
 ## Tests
 
