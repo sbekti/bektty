@@ -66,10 +66,6 @@ internal object Uploads {
         return target
     }
 
-    /** A hidden file beside [path] to upload to before replacing it, named with a random [tag]. */
-    fun temporary(path: String, tag: Int): String =
-        path.substringBeforeLast('/') + "/." + path.substringAfterLast('/') + ".bektty-" + "%06x".format(tag)
-
     /** [path] as a shell word: plain, or in single quotes when it has other characters. */
     fun quote(path: String): String = if (PLAIN.matches(path)) path else "'" + path.replace("'", "'\\''") + "'"
 }

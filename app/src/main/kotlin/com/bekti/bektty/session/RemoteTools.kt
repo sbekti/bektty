@@ -10,7 +10,7 @@ import java.io.Serializable
 import java.net.InetSocketAddress
 import java.time.LocalDateTime
 import java.time.ZoneId
-import kotlin.random.Random
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -182,7 +182,7 @@ class RemoteTools internal constructor(private val connector: Connector, private
         // Through a symbolic link to the file it names, so the link stays.
         val target = realpath(path).getOrThrow()
         val permissions = stat(target).getOrThrow().permissions?.and(PERMISSION_BITS)
-        val upload = Uploads.temporary(target, Random.nextInt(0x1000000))
+        val upload = "${target.substringBeforeLast('/')}/.${target.substringAfterLast('/')}.bektty-${UUID.randomUUID()}"
         write(upload, input, SftpAttributes(permissions = PRIVATE_FILE), onProgress)
         try {
             if (permissions != null) setstat(upload, SftpAttributes(permissions = permissions)).getOrThrow()

@@ -29,11 +29,6 @@ class UploadsTest {
         assertEquals("/tmp/a.png", Uploads.resolve("/tmp/a.png", "/home/me", "/srv/app"))
     }
 
-    @Test fun uploadsAReplacementToAHiddenFileBesideTheOriginal() {
-        assertEquals("/srv/app/.config.json.bektty-00beef", Uploads.temporary("/srv/app/config.json", 0xbeef))
-        assertEquals("/.a.bektty-000001", Uploads.temporary("/a", 1))
-    }
-
     @Test fun quotesPathsThatAShellWouldSplit() {
         assertEquals("/tmp/a.png", Uploads.quote("/tmp/a.png"))
         assertEquals("'/home/my files/a.png'", Uploads.quote("/home/my files/a.png"))
