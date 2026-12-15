@@ -113,7 +113,7 @@ internal class RexSocket private constructor(private val session: WebSocketSessi
         ): RexSocket {
             try {
                 withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { handshake(pipe, host, path, protocol) }
-                    ?: throw ConnectFailure(Reason.Rex, "Rex didn't answer")
+                    ?: throw ConnectFailure(Reason.Lost, "Rex didn't answer")
             } catch (failure: Exception) {
                 pipe.close()
                 throw failure

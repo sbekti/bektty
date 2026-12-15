@@ -64,6 +64,9 @@ class Sessions(private val context: Context, private val vault: Vault) {
     // The workspace whose terminal is on screen, if any.
     private var showing: Workspace? = null
 
+    // BekTTY's version, which Rex shows for each client.
+    private val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+
     init {
         scope.launch { reopen() }
         watchScreen()
@@ -148,13 +151,13 @@ class Sessions(private val context: Context, private val vault: Vault) {
         if (!data.settings.reconnectOnLaunch) return
         for (saved in data.savedWorkspaces) {
             val host = data.hosts.firstOrNull { it.id == saved.hostId } ?: continue
-            if (host.tmux || host.eternalTerminal) open(host, saved)
+            if (host.multiplexer != Host.Multiplexer.None || host.eternalTerminal) open(host, saved)
         }
     }
 
     /**
      * Returns the host's workspace, connecting a new one if it has none. A new one resumes what the
-     * host's saved workspace kept running: its tmux session, or its Eternal Terminal shells.
+     * host's saved workspace kept running: its tmux or Rex session, or its Eternal Terminal shells.
      */
     fun open(
         host: Host,
@@ -163,10 +166,10 @@ class Sessions(private val context: Context, private val vault: Vault) {
         workspace(host.id)?.let { return it }
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
         val onEnd = { ended: Workspace -> open.update { it - ended } }
-        val workspace = if (host.tmux) {
-            TmuxWorkspace(host, vault, child, network, ::settings, saved, onEnd)
-        } else {
-            PlainWorkspace(host, vault, child, network, ::settings, saved, onEnd)
+        val workspace = when (host.multiplexer) {
+            Host.Multiplexer.None -> PlainWorkspace(host, vault, child, network, ::settings, saved, onEnd)
+            Host.Multiplexer.Tmux -> TmuxWorkspace(host, vault, child, network, ::settings, saved, onEnd)
+            Host.Multiplexer.Rex -> RexWorkspace(host, vault, child, network, ::settings, saved, version, onEnd)
         }
         workspace.onAlert = ::alert
         open.update { it + workspace }

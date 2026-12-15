@@ -19,7 +19,6 @@ internal data class RexWindow(
     val label: String,
     val layout: LocalLayout,
     val focused: String?,
-    val zoomed: String?,
     val owners: Map<String, String?>
 )
 
@@ -34,7 +33,6 @@ internal fun parseView(view: JsonObject): RexView = RexView(
             label = window.string("label").orEmpty(),
             layout = layout,
             focused = window.string("focused_block_id"),
-            zoomed = window.string("tiled_zoomed_block_id"),
             owners = tiled.objects("blocks").mapNotNull { block ->
                 block.string("block_id")?.let { it to block.string("owner") }
             }.toMap()

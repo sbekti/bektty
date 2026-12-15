@@ -139,7 +139,7 @@ internal class PlainWorkspace(
             try {
                 while (true) {
                     if (holding.value) holding.first { !it }
-                    pane.receive(link.read() ?: break)
+                    pane.receive(stream.read() ?: break)
                 }
                 exited(pane.id)
             } catch (cancel: CancellationException) {

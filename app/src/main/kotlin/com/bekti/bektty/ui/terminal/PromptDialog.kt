@@ -50,7 +50,7 @@ internal fun PromptDialog(prompt: Prompt<*>) {
         is Prompt.Password -> PasswordDialog(prompt, prompt.host)
         is Prompt.Questions -> QuestionsDialog(prompt, prompt.host)
         is Prompt.UseKey -> UseKeyDialog(prompt)
-        is Prompt.ChooseTmuxSession -> TmuxSessionDialog(prompt)
+        is Prompt.ChooseSession -> SessionDialog(prompt)
     }
 }
 
@@ -66,25 +66,27 @@ private fun UseKeyDialog(prompt: Prompt.UseKey) {
     )
 }
 
-/** Picks one of the host's tmux sessions, or a new one. */
+/** Picks one of the host's tmux or Rex sessions, or a new one. */
 @Composable
-private fun TmuxSessionDialog(prompt: Prompt.ChooseTmuxSession) {
-    // The name of the chosen session, or empty for a new one.
-    var chosen by rememberSaveable { mutableStateOf(prompt.sessions.first().name) }
+private fun SessionDialog(prompt: Prompt.ChooseSession) {
+    // The id of the chosen session, or empty for a new one.
+    var chosen by rememberSaveable { mutableStateOf(prompt.sessions.first().id) }
     AlertDialog(
         onDismissRequest = { prompt.reply(null) },
-        title = { Text(stringResource(R.string.choose_tmux_title, prompt.host)) },
+        title = { Text(stringResource(R.string.choose_session_title, prompt.host)) },
         text = {
             Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
                 prompt.sessions.forEach { session ->
-                    val windows = pluralStringResource(R.plurals.tmux_windows, session.windows, session.windows)
+                    val windows = session.windows?.let { pluralStringResource(R.plurals.session_windows, it, it) }
                     ChoiceRow(
                         label = session.name,
-                        detail = if (session.attached) stringResource(R.string.tmux_attached, windows) else windows,
-                        selected = chosen == session.name
-                    ) { chosen = session.name }
+                        detail = windows?.let {
+                            if (session.attached) stringResource(R.string.session_attached, it) else it
+                        },
+                        selected = chosen == session.id
+                    ) { chosen = session.id }
                 }
-                ChoiceRow(stringResource(R.string.tmux_new_session), null, chosen.isEmpty()) { chosen = "" }
+                ChoiceRow(stringResource(R.string.new_session), null, chosen.isEmpty()) { chosen = "" }
             }
         },
         confirmButton = { TextButton(onClick = { prompt.reply(chosen) }) { Text(stringResource(R.string.attach)) } },

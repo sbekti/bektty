@@ -9,20 +9,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.connectbot.sshlib.SshClient
 import org.connectbot.sshlib.SshSession
 
+/** Where a remote terminal's input goes: what is typed and pasted, and its size. */
+internal interface TerminalInput {
+    suspend fun write(bytes: ByteArray)
+
+    suspend fun resize(columns: Int, rows: Int)
+
+    /** Closes the terminal. Safe to call more than once. */
+    suspend fun close()
+}
+
 /** The byte stream of one remote terminal. */
-internal interface TerminalStream {
+internal interface TerminalStream : TerminalInput {
     /**
      * Returns the next output, or null when the remote program ended.
      * Throws [ConnectFailure] with [ConnectFailure.Reason.Lost] when the connection dropped.
      */
     suspend fun read(): ByteArray?
-
-    suspend fun write(bytes: ByteArray)
-
-    suspend fun resize(columns: Int, rows: Int)
-
-    /** Closes the stream. Safe to call more than once. */
-    suspend fun close()
 }
 
 /** A terminal on an SSH session channel. Several can share one [SshClient]. */

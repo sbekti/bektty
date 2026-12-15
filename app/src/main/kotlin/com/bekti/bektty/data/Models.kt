@@ -15,14 +15,14 @@ data class AppData(
 )
 
 /**
- * A workspace to reopen when the app starts, because its programs kept running on the server: a tmux
- * session to attach to again, or Eternal Terminal sessions to resume. Plain SSH shells end with the app.
+ * A workspace to reopen when the app starts, because its programs kept running on the server: a tmux or
+ * Rex session to attach to again, or Eternal Terminal sessions to resume. Plain SSH shells end with the app.
  */
 @Serializable
 data class SavedWorkspace(
     val hostId: String,
-    /** The tmux session it was attached to. */
-    val tmuxSession: String? = null,
+    /** The session it was attached to: a tmux session's name, or a Rex session's ID. */
+    val session: String? = null,
     /** Each tab's split layout, for workspaces without tmux. */
     val tabs: List<LocalLayout> = emptyList(),
     /** Eternal Terminal session ids by pane id, or by [TMUX] with tmux. Their keys are stored as secrets. */
@@ -134,9 +134,14 @@ data class Host(
     val keyId: String? = null,
     val eternalTerminal: Boolean = false,
     val eternalTerminalPort: Int = DEFAULT_ET_PORT,
-    val tmux: Boolean = false,
-    /** The tmux session to attach to. Empty asks each time, listing the host's sessions. */
-    val tmuxSession: String = DEFAULT_TMUX_SESSION,
+    /** The terminal multiplexer whose windows and panes become tabs and panes. */
+    val multiplexer: Multiplexer = Multiplexer.None,
+    /** The tmux or Rex session to attach to, made if missing. Empty asks each time, listing the host's sessions. */
+    val session: String = DEFAULT_SESSION,
+    /** How BekTTY reaches Rex: through the host's SSH server, or straight to Rex's tailnet listener. */
+    val rexTransport: RexTransport = RexTransport.Ssh,
+    /** The port of Rex's tailnet listener, as `rex server start --extra-listen tailnet://:PORT` sets. */
+    val rexPort: Int = DEFAULT_REX_PORT,
     /** A saved host to connect through, as OpenSSH's ProxyJump does. */
     val jumpHostId: String? = null,
     /** Lets programs on the host sign with this device's keys, as `ssh -A` does. */
@@ -158,6 +163,10 @@ data class Host(
 
     enum class Auth { Password, Key }
 
+    enum class Multiplexer { None, Tmux, Rex }
+
+    enum class RexTransport { Ssh, Tailscale }
+
     /** The keys agent forwarding offers: this host's key, or every key on the device. */
     enum class AgentKeys { ThisKey, AllKeys }
 
@@ -167,7 +176,8 @@ data class Host(
     companion object {
         const val DEFAULT_SSH_PORT = 22
         const val DEFAULT_ET_PORT = 2022
-        const val DEFAULT_TMUX_SESSION = "main"
+        const val DEFAULT_SESSION = "main"
+        const val DEFAULT_REX_PORT = 7297
 
         // The standard place for short-lived files, which the system cleans.
         const val DEFAULT_UPLOAD_FOLDER = "/tmp"

@@ -384,8 +384,8 @@ abstract class Workspace internal constructor(
                     log.info(
                         "connecting, attempt ${attempt + 1}" + (if (attempts < Int.MAX_VALUE) " of $attempts" else "") +
                             ": " +
-                            (if (host.eternalTerminal) "Eternal Terminal" else "SSH") +
-                            (if (host.tmux) ", tmux" else "")
+                            transport() +
+                            (if (host.multiplexer != Host.Multiplexer.None) ", ${host.multiplexer}" else "")
                     )
                     open()
                     started = true
@@ -407,6 +407,12 @@ abstract class Workspace internal constructor(
             }
             status = Status.Failed(failure ?: ConnectFailure(Reason.Other))
         }
+    }
+
+    private fun transport() = when {
+        host.eternalTerminal -> "Eternal Terminal"
+        host.multiplexer == Host.Multiplexer.Rex && host.rexTransport == Host.RexTransport.Tailscale -> "Tailscale"
+        else -> "SSH"
     }
 
     /** Waits [backoffSeconds], or less if the device joins a network. Without a network, waits for one. */
@@ -467,17 +473,18 @@ abstract class Workspace internal constructor(
             Reason.Canceled,
             Reason.Tmux,
             Reason.TmuxTooOld,
+            Reason.Rex,
             Reason.TailscaleSignIn
         )
     }
 }
 
 /**
- * A stream with writes kept in order and resizes coalesced. Writes go out on [writeContext], off the
- * main thread, and those that queue up while one goes out, as behind a slow link, go out together.
+ * A terminal's input with writes kept in order and resizes coalesced. Writes go out on [writeContext], off
+ * the main thread, and those that queue up while one goes out, as behind a slow link, go out together.
  */
 internal class Link(
-    private val stream: TerminalStream,
+    private val stream: TerminalInput,
     private val scope: CoroutineScope,
     writeContext: CoroutineContext = Dispatchers.IO
 ) {
@@ -509,8 +516,6 @@ internal class Link(
             bestEffort { stream.resize(columns, rows) }
         }
     }
-
-    suspend fun read(): ByteArray? = stream.read()
 
     suspend fun close() {
         writes.close()

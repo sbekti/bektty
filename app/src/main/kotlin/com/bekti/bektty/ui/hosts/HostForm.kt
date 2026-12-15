@@ -88,19 +88,22 @@ fun HostFormDialog(
     // Not saveable, so the secret stays out of the state Android keeps for the screen.
     val password = remember { TextFieldState(initialPassword) }
     val etPort = rememberTextFieldState(initial.eternalTerminalPort.toString())
-    val tmuxSession = rememberTextFieldState(initial.tmuxSession)
+    val session = rememberTextFieldState(initial.session)
+    val rexPort = rememberTextFieldState(initial.rexPort.toString())
     val uploadFolder = rememberTextFieldState(initial.uploadFolder)
     var auth by rememberSaveable { mutableStateOf(initial.auth) }
     var keyId by rememberSaveable { mutableStateOf(initial.keyId) }
     var eternalTerminal by rememberSaveable { mutableStateOf(initial.eternalTerminal) }
-    var tmux by rememberSaveable { mutableStateOf(initial.tmux) }
+    var multiplexer by rememberSaveable { mutableStateOf(initial.multiplexer) }
+    var rexTransport by rememberSaveable { mutableStateOf(initial.rexTransport) }
     var jumpHostId by rememberSaveable { mutableStateOf(initial.jumpHostId) }
     var agentForwarding by rememberSaveable { mutableStateOf(initial.agentForwarding) }
     var agentKeys by rememberSaveable { mutableStateOf(initial.agentKeys) }
     var agentApproval by rememberSaveable { mutableStateOf(initial.agentApproval) }
     var advanced by rememberSaveable {
         mutableStateOf(
-            initial.eternalTerminal || initial.tmux || initial.jumpHostId != null || initial.agentForwarding ||
+            initial.eternalTerminal || initial.multiplexer != Host.Multiplexer.None || initial.jumpHostId != null ||
+                initial.agentForwarding ||
                 initial.uploadFolder != Host.DEFAULT_UPLOAD_FOLDER
         )
     }
@@ -128,8 +131,11 @@ fun HostFormDialog(
     val usernameProblem = if (username.text.isBlank()) required else null
     val keyMissing = auth == Host.Auth.Key && keys.none { it.id == keyId }
     val keyProblem = if (keyMissing) stringResource(R.string.error_choose_key) else null
-    val etPortProblem = if (eternalTerminal) checkPort(etPort.text) else null
-    val advancedValid = etPortProblem == null
+    // Rex runs the shells itself, so Eternal Terminal and agent forwarding don't reach them.
+    val rex = multiplexer == Host.Multiplexer.Rex
+    val etPortProblem = if (eternalTerminal && !rex) checkPort(etPort.text) else null
+    val rexPortProblem = if (rex && rexTransport == Host.RexTransport.Tailscale) checkPort(rexPort.text) else null
+    val advancedValid = etPortProblem == null && rexPortProblem == null
     val valid = advancedValid && listOf(addressProblem, portProblem, usernameProblem, keyProblem).all { it == null }
     fun shown(problem: String?) = problem.takeIf { submitted }
 
@@ -146,12 +152,14 @@ fun HostFormDialog(
             username = username.text.toString().trim(),
             auth = auth,
             keyId = keyId.takeIf { auth == Host.Auth.Key },
-            eternalTerminal = eternalTerminal,
+            eternalTerminal = eternalTerminal && !rex,
             eternalTerminalPort = etPort.text.toString().toIntOrNull() ?: Host.DEFAULT_ET_PORT,
-            tmux = tmux,
-            tmuxSession = tmuxSession.text.toString().trim(),
+            multiplexer = multiplexer,
+            session = session.text.toString().trim(),
+            rexTransport = rexTransport,
+            rexPort = rexPort.text.toString().toIntOrNull() ?: Host.DEFAULT_REX_PORT,
             jumpHostId = jumpHostId,
-            agentForwarding = agentForwarding,
+            agentForwarding = agentForwarding && !rex,
             // Only key sign-in has a key of its own to offer.
             agentKeys = if (auth == Host.Auth.Key) agentKeys else Host.AgentKeys.AllKeys,
             agentApproval = agentApproval,
@@ -243,25 +251,69 @@ fun HostFormDialog(
             AdvancedHeader(expanded = advanced, onToggle = { advanced = !advanced })
             AnimatedVisibility(advanced) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SwitchRow(R.string.eternal_terminal, R.string.eternal_terminal_hint, eternalTerminal) {
-                        eternalTerminal = it
-                    }
-                    if (eternalTerminal) {
+                    Choices(
+                        label = R.string.multiplexer,
+                        choices = Host.Multiplexer.entries,
+                        selected = multiplexer,
+                        text = {
+                            when (it) {
+                                Host.Multiplexer.None -> R.string.multiplexer_none
+                                Host.Multiplexer.Tmux -> R.string.multiplexer_tmux
+                                Host.Multiplexer.Rex -> R.string.multiplexer_rex
+                            }
+                        },
+                        hint = when (multiplexer) {
+                            Host.Multiplexer.None -> null
+                            Host.Multiplexer.Tmux -> R.string.multiplexer_tmux_hint
+                            Host.Multiplexer.Rex -> R.string.multiplexer_rex_hint
+                        },
+                        onSelect = { multiplexer = it }
+                    )
+                    if (multiplexer != Host.Multiplexer.None) {
                         FormField(
-                            state = etPort,
-                            label = R.string.field_et_port,
-                            error = shown(etPortProblem),
-                            keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
-                        )
-                    }
-                    SwitchRow(R.string.tmux_integration, R.string.tmux_hint, tmux) { tmux = it }
-                    if (tmux) {
-                        FormField(
-                            state = tmuxSession,
-                            label = R.string.field_tmux_session,
-                            hint = stringResource(R.string.field_tmux_session_hint),
+                            state = session,
+                            label = R.string.field_session,
+                            hint = stringResource(R.string.field_session_hint),
                             keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)
                         )
+                    }
+                    if (rex) {
+                        Choices(
+                            label = R.string.rex_transport,
+                            choices = Host.RexTransport.entries,
+                            selected = rexTransport,
+                            text = {
+                                when (it) {
+                                    Host.RexTransport.Ssh -> R.string.rex_transport_ssh
+                                    Host.RexTransport.Tailscale -> R.string.rex_transport_tailscale
+                                }
+                            },
+                            hint = when (rexTransport) {
+                                Host.RexTransport.Ssh -> R.string.rex_transport_ssh_hint
+                                Host.RexTransport.Tailscale -> R.string.rex_transport_tailscale_hint
+                            },
+                            onSelect = { rexTransport = it }
+                        )
+                        if (rexTransport == Host.RexTransport.Tailscale) {
+                            FormField(
+                                state = rexPort,
+                                label = R.string.field_rex_port,
+                                error = shown(rexPortProblem),
+                                keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            )
+                        }
+                    } else {
+                        SwitchRow(R.string.eternal_terminal, R.string.eternal_terminal_hint, eternalTerminal) {
+                            eternalTerminal = it
+                        }
+                        if (eternalTerminal) {
+                            FormField(
+                                state = etPort,
+                                label = R.string.field_et_port,
+                                error = shown(etPortProblem),
+                                keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            )
+                        }
                     }
                     JumpHostPicker(
                         // A host can't jump through itself.
@@ -269,10 +321,12 @@ fun HostFormDialog(
                         selectedId = jumpHostId,
                         onSelect = { jumpHostId = it }
                     )
-                    SwitchRow(R.string.agent_forwarding, R.string.agent_forwarding_hint, agentForwarding) {
-                        agentForwarding = it
+                    if (!rex) {
+                        SwitchRow(R.string.agent_forwarding, R.string.agent_forwarding_hint, agentForwarding) {
+                            agentForwarding = it
+                        }
                     }
-                    if (agentForwarding) {
+                    if (agentForwarding && !rex) {
                         if (auth == Host.Auth.Key) {
                             Choices(
                                 label = R.string.agent_keys,
@@ -354,9 +408,16 @@ private fun JumpHostPicker(hosts: List<Host>, selectedId: String?, onSelect: (St
     }
 }
 
-/** A labeled row of segmented buttons for one of a few [choices]. */
+/** A labeled row of segmented buttons for one of a few [choices], with a [hint] about the selected one. */
 @Composable
-private fun <T> Choices(label: Int, choices: List<T>, selected: T, text: (T) -> Int, onSelect: (T) -> Unit) {
+private fun <T> Choices(
+    label: Int,
+    choices: List<T>,
+    selected: T,
+    text: (T) -> Int,
+    onSelect: (T) -> Unit,
+    hint: Int? = null
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -369,6 +430,13 @@ private fun <T> Choices(label: Int, choices: List<T>, selected: T, text: (T) -> 
                     Text(stringResource(text(choice)))
                 }
             }
+        }
+        hint?.let {
+            Text(
+                stringResource(it),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

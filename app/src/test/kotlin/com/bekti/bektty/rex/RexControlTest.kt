@@ -84,7 +84,7 @@ class RexControlTest {
             """{"type":"welcome","protocol":"rex.control.v1","client":{"id":"c","reconnect_token":"new","resumed":true}}"""
         )
         val control = opening.await()
-        assertEquals(Welcome("new", resumed = true, maxMessageBytes = 65_536), control.welcome)
+        assertEquals(Welcome("c", "new", resumed = true, maxMessageBytes = 65_536), control.welcome)
 
         val calling = async { control.call("session.view", buildJsonObject { put("session_id", "s") }) }
         val call = readJson()

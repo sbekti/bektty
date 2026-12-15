@@ -255,7 +255,11 @@ private fun HostRow(
     val features = listOfNotNull(
         status?.let { stringResource(it) },
         stringResource(R.string.tag_eternal_terminal).takeIf { host.eternalTerminal },
-        stringResource(R.string.tag_tmux).takeIf { host.tmux }
+        when (host.multiplexer) {
+            Host.Multiplexer.None -> null
+            Host.Multiplexer.Tmux -> stringResource(R.string.tag_tmux)
+            Host.Multiplexer.Rex -> stringResource(R.string.tag_rex)
+        }
     )
     ListItem(
         onClick = onClick,
@@ -348,9 +352,19 @@ private fun HostsPreview() {
         HostsContent(
             state = HostsState(
                 hosts = listOf(
-                    Host(name = "devvm", address = "devvm.example.com", username = "dev", tmux = true),
+                    Host(
+                        name = "devvm",
+                        address = "devvm.example.com",
+                        username = "dev",
+                        multiplexer = Host.Multiplexer.Rex
+                    ),
                     Host(name = "nas", address = "nas.example.com", username = "root", port = 2222),
-                    Host(address = "build.example.com", username = "ci", eternalTerminal = true, tmux = true)
+                    Host(
+                        address = "build.example.com",
+                        username = "ci",
+                        eternalTerminal = true,
+                        multiplexer = Host.Multiplexer.Tmux
+                    )
                 ),
                 loaded = true
             ),

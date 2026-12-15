@@ -22,6 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
+import com.bekti.bektty.data.Host
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.session.Status
@@ -86,17 +87,20 @@ internal fun StatusBanner(workspace: Workspace, status: Status) {
         }
 
         Status.Connected -> workspace.limitedTo?.let { (columns, rows) ->
+            val rex = workspace.host.multiplexer == Host.Multiplexer.Rex
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    stringResource(R.string.size_limited, columns, rows),
+                    stringResource(if (rex) R.string.rex_size_limited else R.string.size_limited, columns, rows),
                     color = TerminalForeground,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = workspace::takeOver) { Text(stringResource(R.string.detach_others_short)) }
+                TextButton(onClick = workspace::takeOver) {
+                    Text(stringResource(if (rex) R.string.take_over else R.string.detach_others_short))
+                }
             }
         }
 

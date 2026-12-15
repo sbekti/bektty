@@ -24,6 +24,7 @@
     <string name="delete_host_body">Its saved password is removed from this device too.</string>
     <string name="tag_eternal_terminal">Eternal Terminal</string>
     <string name="tag_tmux">tmux</string>
+    <string name="tag_rex">Rex</string>
 
     <!-- Host form -->
     <string name="field_name">Name</string>
@@ -45,9 +46,19 @@
     <string name="eternal_terminal">Eternal Terminal</string>
     <string name="eternal_terminal_hint">Keeps the session through network changes. The server needs etserver.</string>
     <string name="field_et_port">Eternal Terminal port</string>
-    <string name="tmux_integration">tmux</string>
-    <string name="tmux_hint">Shows tmux windows as tabs. Work keeps running when you disconnect.</string>
-    <string name="field_tmux_session">Session name</string>
+    <string name="multiplexer">Multiplexer</string>
+    <string name="multiplexer_none">None</string>
+    <string name="multiplexer_tmux">tmux</string>
+    <string name="multiplexer_rex">Rex</string>
+    <string name="multiplexer_tmux_hint">Shows tmux windows as tabs. Work keeps running when you disconnect.</string>
+    <string name="multiplexer_rex_hint">Shows Rex windows as tabs. Work keeps running when you disconnect. The host needs Rex.</string>
+    <string name="field_session">Session name</string>
+    <string name="rex_transport">Connect over</string>
+    <string name="rex_transport_ssh">SSH</string>
+    <string name="rex_transport_tailscale">Tailscale</string>
+    <string name="rex_transport_ssh_hint">Through the host\'s SSH server. Works with any Rex install.</string>
+    <string name="rex_transport_tailscale_hint">Straight to Rex over the tailnet, which connects faster. Rex must listen with --extra-listen tailnet://:PORT.</string>
+    <string name="field_rex_port">Rex port</string>
     <string name="error_required">Required</string>
     <string name="error_port">Use a port from 1 to 65535</string>
     <string name="error_no_spaces">Can\'t contain spaces</string>
@@ -132,6 +143,8 @@
     <string name="connecting_to">Connecting to %1$s</string>
     <string name="size_limited">Another tmux client keeps this window at %1$d by %2$d. Detach the other clients to use this screen\'s size.</string>
     <string name="detach_others_short">Detach others</string>
+    <string name="rex_size_limited">Another Rex client sizes a pane here at %1$d by %2$d. Take it over to use this screen\'s size.</string>
+    <string name="take_over">Take over</string>
     <string name="reconnecting">Connection lost. Reconnecting.</string>
     <string name="try_again">Try again</string>
     <string name="connected">Connected</string>
@@ -448,13 +461,13 @@
     <string name="use_key_body">A program on %1$s, such as git or ssh, wants to sign in with this key through agent forwarding.</string>
     <string name="allow">Allow</string>
     <string name="deny">Deny</string>
-    <string name="choose_tmux_title">tmux sessions on %1$s</string>
-    <plurals name="tmux_windows">
+    <string name="choose_session_title">Sessions on %1$s</string>
+    <plurals name="session_windows">
         <item quantity="one">%1$d window</item>
         <item quantity="other">%1$d windows</item>
     </plurals>
-    <string name="tmux_attached">%1$s, attached elsewhere</string>
-    <string name="tmux_new_session">New session</string>
+    <string name="session_attached">%1$s, attached elsewhere</string>
+    <string name="new_session">New session</string>
     <string name="attach">Attach</string>
 
     <!-- Connection failures -->
@@ -472,7 +485,7 @@
     <string name="failure_lost">The connection to %1$s dropped.</string>
     <string name="field_upload_folder">Upload folder</string>
     <string name="field_upload_folder_hint">Pasted files go here on the server. ~ is your home folder.</string>
-    <string name="field_tmux_session_hint">Leave empty to choose from the host\'s sessions each time.</string>
+    <string name="field_session_hint">Leave empty to choose from the host\'s sessions each time.</string>
     <string name="field_jump_host">Jump host</string>
     <string name="field_jump_host_hint">Connect through another saved host, as ProxyJump does.</string>
     <string name="jump_host_none">None</string>

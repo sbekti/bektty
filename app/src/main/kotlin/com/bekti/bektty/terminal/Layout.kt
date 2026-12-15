@@ -27,6 +27,12 @@ fun SplitTree.groups(): List<SplitTree.Group> = when (this) {
     is SplitTree.Group -> listOf(this) + children.flatMap { it.groups() }
 }
 
+/** The ratio that gives the first side of a split of [rect] [size] cells, keeping one cell for the divider. */
+fun splitRatio(rect: CellRect, horizontal: Boolean, size: Int): Float {
+    val space = (if (horizontal) rect.columns else rect.rows) - 1
+    return size.coerceIn(1, space - 1).toFloat() / space
+}
+
 enum class Direction { Left, Right, Up, Down }
 
 /** Whether a split toward this side puts panes side by side, rather than stacked. */
@@ -171,8 +177,7 @@ sealed interface LocalLayout {
         is Pane -> this
 
         is Split -> if (rect == target) {
-            val space = (if (horizontal) rect.columns else rect.rows) - 1
-            copy(ratio = size.coerceIn(1, space - 1).toFloat() / space)
+            copy(ratio = splitRatio(rect, horizontal, size))
         } else {
             val (a, b) = halves(rect)
             copy(first = first.resize(a, target, size), second = second.resize(b, target, size))

@@ -19,6 +19,18 @@ class AppDataSerializerTest {
         assertEquals("example.com", data.hosts.single().address)
     }
 
+    @Test fun movesTmuxHostsAndSavedSessionsToTheMultiplexerChoice() = runTest {
+        val data = read(
+            """{"hosts":[{"id":"t","tmux":true,"tmuxSession":"work"},{"id":"p","tmux":false}],""" +
+                """"savedWorkspaces":[{"hostId":"t","tmuxSession":"work"}]}"""
+        )
+        assertEquals(Host.Multiplexer.Tmux, data.hosts[0].multiplexer)
+        assertEquals("work", data.hosts[0].session)
+        assertEquals(Host.Multiplexer.None, data.hosts[1].multiplexer)
+        assertEquals(Host.DEFAULT_SESSION, data.hosts[1].session)
+        assertEquals("work", data.savedWorkspaces.single().session)
+    }
+
     @Test(expected = CorruptionException::class)
     fun reportsATruncatedFileAsCorrupt() = runTest {
         read("""{"settings":{"theme":""")

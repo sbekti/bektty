@@ -23,8 +23,8 @@ sealed class Prompt<T> {
     /** A program on [host] wants to sign with the key named [key], through agent forwarding. */
     class UseKey(override val host: String, val key: String) : Prompt<Unit>()
 
-    /** Which tmux session to attach to. The answer is a session's name, or empty for a new session. */
-    class ChooseTmuxSession(override val host: String, val sessions: List<TmuxSession>) : Prompt<String>()
+    /** Which tmux or Rex session to attach to. The answer is a session's [RemoteSession.id], or empty for a new one. */
+    class ChooseSession(override val host: String, val sessions: List<RemoteSession>) : Prompt<String>()
 
     /** The account password. [retry] is true after a wrong one. */
     class Password(override val host: String, val destination: String, val retry: Boolean) :
@@ -44,5 +44,8 @@ class PasswordAnswer(val password: String, val save: Boolean)
 /** A server question. [echo] is false for secrets. */
 class Question(val text: String, val echo: Boolean)
 
-/** A tmux session on the server: its name, how many windows it has, and whether a client is attached. */
-data class TmuxSession(val name: String, val windows: Int, val attached: Boolean)
+/**
+ * A tmux or Rex session on the server: what identifies it, its name, and, when the server says, how many
+ * windows it has and whether a client is attached.
+ */
+data class RemoteSession(val id: String, val name: String, val windows: Int? = null, val attached: Boolean = false)

@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.bekti.bektty.R
+import com.bekti.bektty.data.Host
 import com.bekti.bektty.session.Activity
 import com.bekti.bektty.session.Tab
 import com.bekti.bektty.session.Workspace
@@ -596,7 +597,12 @@ private fun TerminalMenu(workspace: Workspace, actions: TerminalMenuActions) {
             }
             MenuItem(R.string.settings, R.drawable.ic_settings, close, onClick = actions.settings)
             actions.detachOthers?.let {
-                MenuItem(R.string.detach_others, R.drawable.ic_person_remove, close, onClick = it)
+                // Rex sizes each pane to the client that took it. tmux sizes windows to its clients.
+                if (workspace.host.multiplexer == Host.Multiplexer.Rex) {
+                    MenuItem(R.string.take_over, R.drawable.ic_open_in_full, close, onClick = it)
+                } else {
+                    MenuItem(R.string.detach_others, R.drawable.ic_person_remove, close, onClick = it)
+                }
             }
             MenuItem(
                 if (workspace.keepsRunning) R.string.detach else R.string.disconnect,

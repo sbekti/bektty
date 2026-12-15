@@ -31,7 +31,6 @@ class RexViewTest {
         assertEquals("window:1", window.id)
         assertEquals("build", window.label)
         assertEquals("block:b", window.focused)
-        assertEquals(null, window.zoomed)
         assertEquals(
             LocalLayout.Split(
                 horizontal = true,

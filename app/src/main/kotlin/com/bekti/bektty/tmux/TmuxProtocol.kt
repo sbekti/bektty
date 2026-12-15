@@ -1,6 +1,6 @@
 package com.bekti.bektty.tmux
 
-import com.bekti.bektty.session.TmuxSession
+import com.bekti.bektty.session.RemoteSession
 import com.bekti.bektty.terminal.CellRect
 import com.bekti.bektty.terminal.SplitTree
 import java.io.ByteArrayOutputStream
@@ -251,10 +251,10 @@ internal fun quoteTmuxBuffer(text: String): String = buildString {
 }
 
 /** Parses `tmux list-sessions` output in the format name, windows, attached clients, separated by tabs. */
-internal fun parseTmuxSessions(output: String): List<TmuxSession> = output.lines().mapNotNull { line ->
+internal fun parseTmuxSessions(output: String): List<RemoteSession> = output.lines().mapNotNull { line ->
     val fields = line.split('\t')
     if (fields.size < SESSION_FIELDS || fields[0].isEmpty()) return@mapNotNull null
-    TmuxSession(fields[0], fields[1].toIntOrNull() ?: 0, (fields[2].toIntOrNull() ?: 0) > 0)
+    RemoteSession(fields[0], fields[0], fields[1].toIntOrNull() ?: 0, (fields[2].toIntOrNull() ?: 0) > 0)
 }
 
 private const val SESSION_FIELDS = 3

@@ -20,6 +20,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import org.connectbot.sshlib.SshException
 
 /** Hosts, keys, and known hosts, with their secrets. The single source of truth for saved data. */
@@ -235,10 +239,31 @@ internal object AppDataSerializer : Serializer<AppData> {
     override val defaultValue = AppData()
 
     override suspend fun readFrom(input: InputStream): AppData = try {
-        json.decodeFromString(AppData.serializer(), input.readBytes().decodeToString())
+        val data = json.parseToJsonElement(input.readBytes().decodeToString()) as? JsonObject
+            ?: throw CorruptionException("App data isn't a JSON object")
+        json.decodeFromJsonElement(AppData.serializer(), migrate(data))
     } catch (failure: SerializationException) {
         throw CorruptionException("Unreadable app data", failure)
     }
+
+    /**
+     * Updates data saved before hosts chose a multiplexer: `"tmux": true` becomes `"multiplexer": "Tmux"`,
+     * and the `tmuxSession` of hosts and saved workspaces becomes `session`.
+     */
+    private fun migrate(data: JsonObject): JsonObject {
+        val hosts = data.objects("hosts").map { host ->
+            val tmux = (host["tmux"] as? JsonPrimitive)?.booleanOrNull == true && "multiplexer" !in host
+            val chosen = if (tmux) JsonObject(host + ("multiplexer" to JsonPrimitive("Tmux"))) else host
+            chosen.renamed("tmuxSession", "session")
+        }
+        val saved = data.objects("savedWorkspaces").map { it.renamed("tmuxSession", "session") }
+        return JsonObject(data + mapOf("hosts" to JsonArray(hosts), "savedWorkspaces" to JsonArray(saved)))
+    }
+
+    private fun JsonObject.objects(key: String) = (get(key) as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+
+    private fun JsonObject.renamed(from: String, to: String) =
+        if (from in this && to !in this) JsonObject(this - from + (to to getValue(from))) else this
 
     override suspend fun writeTo(t: AppData, output: OutputStream) {
         output.write(json.encodeToString(AppData.serializer(), t).encodeToByteArray())

@@ -57,7 +57,7 @@ internal class TmuxWorkspace(
     private val tmuxLog = Logger("${host.displayName} tmux")
 
     // The session to attach to, once known: the host's, the one chosen, or the name tmux gave a new one.
-    private var session: String? = saved?.tmuxSession ?: host.tmuxSession.ifBlank { null }
+    private var session: String? = saved?.session ?: host.session.ifBlank { null }
 
     // The Eternal Terminal session tmux runs in, which reconnecting resumes. Saved one first, if any.
     private var eternal: EternalSession? = null
@@ -136,7 +136,7 @@ internal class TmuxWorkspace(
         }
         reader = scope.launch {
             try {
-                while (true) framing.receive(link.read() ?: break)
+                while (true) framing.receive(stream.read() ?: break)
                 if (attached) {
                     end()
                 } else {
@@ -212,7 +212,7 @@ internal class TmuxWorkspace(
         // With ET, the listing connection isn't needed again.
         if (host.eternalTerminal) closeSshClient()
         if (sessions.isEmpty()) return null
-        val answer = ask(Prompt.ChooseTmuxSession(host.displayName, sessions)) ?: throw ConnectFailure(Reason.Canceled)
+        val answer = ask(Prompt.ChooseSession(host.displayName, sessions)) ?: throw ConnectFailure(Reason.Canceled)
         return answer.ifEmpty { null }
     }
 
@@ -227,7 +227,7 @@ internal class TmuxWorkspace(
         val eternal = eternal
         val saved = SavedWorkspace(
             hostId = host.id,
-            tmuxSession = session,
+            session = session,
             eternal = eternal?.let { mapOf(SavedWorkspace.TMUX to it.id) }.orEmpty()
         )
         return saved to eternal?.let { mapOf(it.id to it.passkey) }.orEmpty()

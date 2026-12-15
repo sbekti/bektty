@@ -26,6 +26,8 @@ internal class RexError(val code: String, message: String) : Exception(message)
 
 /** What Rex said when the control connection opened. */
 internal data class Welcome(
+    /** Who Rex knows this connection as, such as the owner it names for blocks this client owns. */
+    val clientId: String?,
     /** Continues this client on the next connection, as the same client with the same panes. Never logged. */
     val reconnectToken: String?,
     /** Whether this connection continued the client of the token it sent. */
@@ -123,13 +125,14 @@ internal class RexControl private constructor(
             val socket = RexSocket.open(pipe, host, "/api/control", "rex.control.v1", scope)
             try {
                 socket.send(hello(version, reconnectToken).toString())
-                val welcome = parse(socket.receive() ?: throw ConnectFailure(Reason.Rex, socket.closeReason?.message))
+                val welcome = parse(socket.receive() ?: throw closed(socket))
                     ?.takeIf { it.string("type") == "welcome" }
                     ?: throw ConnectFailure(Reason.Rex, "Rex didn't welcome BekTTY")
                 val client = welcome["client"]?.jsonObject
                 return RexControl(
                     socket,
                     Welcome(
+                        clientId = client?.string("id"),
                         reconnectToken = client?.string("reconnect_token"),
                         resumed = client?.get("resumed")?.jsonPrimitive?.booleanOrNull == true,
                         maxMessageBytes =
@@ -143,6 +146,10 @@ internal class RexControl private constructor(
                 throw failure
             }
         }
+
+        /** Why the socket ended before the welcome: Rex closed it, as for an API revision it lacks, or it dropped. */
+        private fun closed(socket: RexSocket) =
+            socket.closeReason?.let { ConnectFailure(Reason.Rex, it.message) } ?: ConnectFailure(Reason.Lost)
 
         private fun hello(version: String, reconnectToken: String?) = buildJsonObject {
             put("type", "hello")
