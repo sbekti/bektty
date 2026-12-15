@@ -194,7 +194,8 @@ internal class RexWorkspace(
             reconnectToken = null
         } else {
             val drained = streams.mapValues { (_, stream) -> async { stream.drain() } }
-            drained.forEach { (paneId, outputs) -> panes[paneId]?.let { apply(it, outputs.await()) } }
+            // A repaint waits for the next connection: this one is going away.
+            drained.forEach { (paneId, outputs) -> panes[paneId]?.let { apply(it, outputs.await(), repaint = false) } }
             streams.values.forEach { it.drop() }
             control?.abandon()
         }
@@ -363,7 +364,10 @@ internal class RexWorkspace(
             // Its third drop redoes the whole connection, which also starts it afresh.
             for (attempt in 1..STREAM_ATTEMPTS) {
                 try {
-                    log.info("stream $name " + if (stream.open()) "resumed" else "started")
+                    val resumed = stream.open()
+                    log.info("stream $name " + if (resumed) "resumed" else "started")
+                    // A stream that started just before the last drop still needs its first paint.
+                    if (resumed && repainting.remove(pane.id)) pane.restore(screen(pane.id))
                     show(pane, stream)
                     return@launch
                 } catch (cancel: CancellationException) {
@@ -390,7 +394,7 @@ internal class RexWorkspace(
         while (true) apply(pane, stream.read() ?: return)
     }
 
-    private suspend fun apply(pane: TerminalPane, outputs: List<RexOutput>) {
+    private suspend fun apply(pane: TerminalPane, outputs: List<RexOutput>, repaint: Boolean = true) {
         for (output in outputs) {
             when (output) {
                 is RexOutput.Bytes -> pane.receive(output.bytes)
@@ -400,7 +404,7 @@ internal class RexWorkspace(
                 // The size comes right after a new stream's snapshot, so the screen is painted at that size.
                 is RexOutput.Size -> {
                     pane.resize(output.columns, output.rows)
-                    if (repainting.remove(pane.id)) pane.restore(screen(pane.id))
+                    if (repaint && repainting.remove(pane.id)) pane.restore(screen(pane.id))
                     limit()
                 }
 
