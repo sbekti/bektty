@@ -46,7 +46,6 @@ class RexStreamTest {
             out.take(2)
         )
         assertEquals("a" + printed.decodeToString(), out.text())
-        assertEquals(RexOutput.Exited, out.last())
     }
 
     @Test fun waitsForTheRestOfAMessageSplitAcrossChunks() {

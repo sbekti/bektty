@@ -407,8 +407,6 @@ internal class RexWorkspace(
                     if (repaint && repainting.remove(pane.id)) pane.restore(screen(pane.id))
                     limit()
                 }
-
-                RexOutput.Exited -> Unit
             }
         }
     }

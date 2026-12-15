@@ -25,9 +25,6 @@ internal sealed interface RexOutput {
 
     /** The terminal's size, and the client it follows. Sent after the snapshot and on every change. */
     data class Size(val columns: Int, val rows: Int, val owner: String?) : RexOutput
-
-    /** The terminal's program exited. The stream stays open, but nothing more is printed. */
-    data object Exited : RexOutput
 }
 
 /**
@@ -250,7 +247,7 @@ internal class RexStreamDecoder(nonce: ULong) {
         return NOT_FOUND
     }
 
-    // A message type BekTTY doesn't use, such as the theme, is skipped.
+    // A message type BekTTY doesn't use, such as the theme or the program's exit, is skipped.
     private fun message(json: String): RexOutput? {
         val fields = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
         return when (fields.string("type")) {
@@ -259,8 +256,6 @@ internal class RexStreamDecoder(nonce: ULong) {
                 fields.int("rows") ?: return null,
                 fields.string("owner")
             )
-
-            "child_exited" -> RexOutput.Exited
 
             else -> null
         }
