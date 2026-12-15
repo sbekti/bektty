@@ -25,6 +25,11 @@
     <string name="tag_eternal_terminal">Eternal Terminal</string>
     <string name="tag_tmux">tmux</string>
     <string name="tag_rex">Rex</string>
+    <!-- How a session connects, by the names of the commands. -->
+    <string name="connection_ssh">ssh</string>
+    <string name="connection_et">et</string>
+    <string name="connection_tmux">tmux</string>
+    <string name="connection_rex">rex</string>
 
     <!-- Host form -->
     <string name="field_name">Name</string>

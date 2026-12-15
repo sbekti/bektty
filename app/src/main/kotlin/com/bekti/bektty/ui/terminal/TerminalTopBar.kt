@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -99,6 +100,7 @@ internal fun TerminalTopBar(
 ) {
     val compact = isCompactWidth()
     val hostName = workspace.host.displayName
+    val connection = connection(workspace.host)
     TopAppBar(
         navigationIcon = {
             TooltipIconButton(
@@ -109,26 +111,36 @@ internal fun TerminalTopBar(
                 focusable = false
             )
         },
-        // The host is always named: as the title with the tab's title under it on phones,
-        // and before the tab strip elsewhere.
+        // The host is always named, with how it connects under it: as the title with the tab's title
+        // beside the connection on phones, and before the tab strip elsewhere.
         title = {
-            // A tab row with no tabs crashes, and tmux reports its windows just after connecting.
-            if (compact || !workspace.started || workspace.tabs.isEmpty()) {
+            if (compact) {
                 Text(hostName, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(hostName, maxLines = 1, modifier = Modifier.padding(end = 8.dp).widthIn(max = 200.dp))
-                    TabStrip(workspace, onCloseTab)
+                    Column(Modifier.padding(end = 8.dp).widthIn(max = 200.dp)) {
+                        Text(hostName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            connection,
+                            color = TerminalForeground.copy(alpha = UNSELECTED_ALPHA),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                    }
+                    // A tab row with no tabs crashes, and tmux reports its windows just after connecting.
+                    if (workspace.started && workspace.tabs.isNotEmpty()) TabStrip(workspace, onCloseTab)
                 }
             }
         },
         subtitle = {
-            val tab = workspace.selected
-            val tabTitle = tab?.title
-            if (compact && tabTitle != null) {
+            if (compact) {
+                val tab = workspace.selected
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ZoomMark(tab)
-                    Text(tabTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(connection, maxLines = 1, modifier = Modifier.padding(end = 12.dp))
+                    tab?.title?.let { tabTitle ->
+                        ZoomMark(tab)
+                        Text(tabTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         },
@@ -358,6 +370,17 @@ private fun TabItem(workspace: Workspace, tab: Tab, drag: TabDrag, onCloseTab: (
         }
     }
 }
+
+/** How [host] connects, as in "et, tmux" or "ssh". */
+@Composable
+private fun connection(host: Host): String = listOfNotNull(
+    stringResource(if (host.eternalTerminal) R.string.connection_et else R.string.connection_ssh),
+    when (host.multiplexer) {
+        Host.Multiplexer.None -> null
+        Host.Multiplexer.Tmux -> stringResource(R.string.connection_tmux)
+        Host.Multiplexer.Rex -> stringResource(R.string.connection_rex)
+    }
+).joinToString(", ")
 
 /** A dot before a tab's title: faint for new output, amber when a program wants attention. */
 @Composable
