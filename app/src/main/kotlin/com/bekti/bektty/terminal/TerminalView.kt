@@ -422,6 +422,17 @@ class TerminalView(context: Context) : View(context) {
         }
     }
 
+    /**
+     * Shades the part of a pane's space that its terminal doesn't fill. With Rex, another client can keep
+     * a pane smaller than its space here.
+     */
+    private fun drawUnfilled(canvas: Canvas, pane: TerminalPane, width: Float, height: Float) {
+        val right = pane.emulator.mColumns * cellWidth
+        val bottom = (pane.emulator.mRows * cellHeight).toFloat()
+        if (right < width) canvas.drawRect(right, 0f, width, minOf(bottom, height), outsidePaint)
+        if (bottom < height) canvas.drawRect(0f, bottom, width, height, outsidePaint)
+    }
+
     // Drawing
 
     override fun onDraw(canvas: Canvas) {
@@ -454,6 +465,7 @@ class TerminalView(context: Context) : View(context) {
                         false, focused
                     )
                 }
+                drawUnfilled(this, pane, width, height)
                 if (hovered?.first === pane) drawUnderline(this, pane, hovered.second.cells, rect.rows)
                 if (!focused && leaves.size > 1) drawRect(0f, 0f, width, height, dimPaint)
             }

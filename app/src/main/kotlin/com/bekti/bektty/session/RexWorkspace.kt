@@ -485,11 +485,16 @@ internal class RexWorkspace(
         }
     }
 
-    /** Says when another client sizes a pane of the shown tab, with that pane's size. */
+    /** Says when another client keeps a pane of the shown tab smaller than its space, as tmux mode does. */
     private fun limit() {
         val me = control?.welcome?.clientId
-        val other = selected?.panes?.values?.firstOrNull { owners[it.id].let { owner -> owner != null && owner != me } }
-        limitedTo = other?.let { it.emulator.mColumns to it.emulator.mRows }
+        val smaller = selected?.tree?.leaves()?.firstNotNullOfOrNull { leaf ->
+            val owner = owners[leaf.id]
+            panes[leaf.id]?.emulator?.takeIf {
+                owner != null && owner != me && (it.mColumns < leaf.rect.columns || it.mRows < leaf.rect.rows)
+            }
+        }
+        limitedTo = smaller?.let { it.mColumns to it.mRows }
     }
 
     /** Calls [method] on the session with [args], and logs a refusal. The view shows what changed. */
