@@ -3,7 +3,7 @@
 BekTTY is an SSH terminal for Android tablets and phones. I built it to run
 coding agents such as Claude Code and Codex on remote machines from a tablet,
 so it keeps sessions alive through network changes and app restarts, and shows
-tmux windows and panes as native tabs and splits.
+tmux and Rex windows and panes as native tabs and splits.
 
 It is under active development. Download the APK from
 [Releases](https://github.com/sbekti/bektty/releases), or build it from source
@@ -32,7 +32,9 @@ run `gh attestation verify bektty-0.29.0.apk -R sbekti/bektty`.
   switching networks or sleeping the device.
 - Drives tmux in control mode (`tmux -CC`), like iTerm2: each tmux window is a
   tab and each pane a split, with local scrollback and text selection.
-- Reopens tmux and Eternal Terminal workspaces after the app restarts.
+- Shows [Rex](https://www.superlogical.com/rex) sessions the same way, over SSH,
+  and resumes them after a drop without redrawing.
+- Reopens tmux, Rex, and Eternal Terminal workspaces after the app restarts.
 - Uploads pasted files and images for agents to read, downloads the files they
   make, and forwards server ports to the device.
 - Turns agent notifications and the terminal bell into Android notifications.
@@ -41,6 +43,8 @@ run `gh attestation verify bektty-0.29.0.apk -R sbekti/bektty`.
 
 - An SSH server.
 - tmux 3.2 or later, for tmux mode.
+- Rex, for Rex mode. BekTTY runs `rex __internal dial-stdio` over SSH, so no
+  Rex port has to be open.
 - Eternal Terminal's `etserver`, if you turn Eternal Terminal on for a host.
 
 BekTTY changes nothing on the server. Everything it needs, such as Eternal
@@ -100,7 +104,14 @@ Claude Code command.
   says so, and its Detach others button detaches the other clients so the
   window takes your size. Detach other clients in the menu does the same at
   any time.
-- tmux and Eternal Terminal workspaces reopen when BekTTY restarts. Eternal
+- In Rex mode, BekTTY takes the panes of the tab it shows, so they take your
+  screen's size. When another Rex client takes one back, a
+  banner says so, and Take over takes it again. BekTTY never moves the active
+  tab or focus that other Rex clients see.
+- After a drop, Rex continues the same client for a minute, and each pane picks
+  up from the last byte shown. After longer, BekTTY redraws the panes from
+  Rex's copy of the screen.
+- tmux, Rex, and Eternal Terminal workspaces reopen when BekTTY restarts. Eternal
   Terminal shells pick up where they were. BekTTY asks each server to end a
   session that stays disconnected longer than a set time, 24 hours by default.
 
@@ -248,9 +259,9 @@ and `versionCode` to fix one.
 ## Tests
 
 Unit tests run with every build. They cover SSH keys, the tmux control-mode
-client, pane layout, the changes to the terminal emulator, and which hosts go
-through Tailscale. Connections are tested by hand on a device against SSH,
-tmux, and Eternal Terminal hosts.
+client, the Rex protocol, pane layout, the changes to the terminal emulator,
+and which hosts go through Tailscale. Connections are tested by hand on a
+device against SSH, tmux, Rex, and Eternal Terminal hosts.
 
 ## Layout
 

@@ -53,12 +53,6 @@
     <string name="multiplexer_tmux_hint">Shows tmux windows as tabs. Work keeps running when you disconnect.</string>
     <string name="multiplexer_rex_hint">Shows Rex windows as tabs. Work keeps running when you disconnect. The host needs Rex.</string>
     <string name="field_session">Session name</string>
-    <string name="rex_transport">Connect over</string>
-    <string name="rex_transport_ssh">SSH</string>
-    <string name="rex_transport_tailscale">Tailscale</string>
-    <string name="rex_transport_ssh_hint">Through the host\'s SSH server. Works with any Rex install.</string>
-    <string name="rex_transport_tailscale_hint">Straight to Rex over the tailnet, which connects faster. Rex must listen with --extra-listen tailnet://:PORT.</string>
-    <string name="field_rex_port">Rex port</string>
     <string name="error_required">Required</string>
     <string name="error_port">Use a port from 1 to 65535</string>
     <string name="error_no_spaces">Can\'t contain spaces</string>

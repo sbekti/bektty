@@ -3,10 +3,6 @@ package com.bekti.bektty.rex
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.session.shellQuote
-import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
-import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readAvailable
@@ -18,13 +14,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.connectbot.sshlib.SshClient
 
 /**
- * A byte stream to a Rex server's HTTP endpoint: a TCP connection to one of its listeners, or Rex's own
- * `rex __internal dial-stdio` on an SSH connection, which reaches the server's local socket. [problem]
- * says what the server printed when it couldn't start Rex.
+ * A byte stream to a Rex server's HTTP endpoint: Rex's own `rex __internal dial-stdio` on an SSH
+ * connection, which reaches the server's local socket. [problem] says what the server printed when it
+ * couldn't start Rex.
  */
 internal class RexPipe(
     val input: ByteReadChannel,
@@ -36,7 +31,6 @@ internal class RexPipe(
     suspend fun close() = withContext(NonCancellable) { onClose() }
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 10_000L
         private const val STDERR_CHARS = 4_096
         private const val READ_BUFFER_BYTES = 16_384
 
@@ -51,21 +45,6 @@ internal class RexPipe(
             exit 127
             """.trimIndent()
         )
-
-        /** Connects to a Rex listener at [host] and [port]. */
-        suspend fun tcp(host: String, port: Int): RexPipe {
-            val selector = SelectorManager(Dispatchers.IO)
-            val socket = try {
-                withTimeout(CONNECT_TIMEOUT_MS) { aSocket(selector).tcp().connect(host, port) { noDelay = true } }
-            } catch (failure: Exception) {
-                selector.close()
-                throw ConnectFailure.from(failure)
-            }
-            return RexPipe(socket.openReadChannel(), socket.openWriteChannel(autoFlush = true)) {
-                socket.close()
-                selector.close()
-            }
-        }
 
         /** Runs `rex __internal dial-stdio` on [client]. The pipe's work runs in [scope]. */
         suspend fun ssh(client: SshClient, scope: CoroutineScope): RexPipe {

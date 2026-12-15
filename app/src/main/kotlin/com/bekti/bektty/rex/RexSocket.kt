@@ -103,16 +103,10 @@ internal class RexSocket private constructor(private val session: WebSocketSessi
         // RFC 6455, section 1.3.
         private const val ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-        /** Opens a WebSocket at [path] on [pipe] with [protocol], as [host] names the server. */
-        suspend fun open(
-            pipe: RexPipe,
-            host: String,
-            path: String,
-            protocol: String,
-            scope: CoroutineScope
-        ): RexSocket {
+        /** Opens a WebSocket at [path] on [pipe] with [protocol]. */
+        suspend fun open(pipe: RexPipe, path: String, protocol: String, scope: CoroutineScope): RexSocket {
             try {
-                withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { handshake(pipe, host, path, protocol) }
+                withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { handshake(pipe, path, protocol) }
                     ?: throw ConnectFailure(Reason.Lost, "Rex didn't answer")
             } catch (failure: Exception) {
                 pipe.close()
@@ -123,11 +117,12 @@ internal class RexSocket private constructor(private val session: WebSocketSessi
             return RexSocket(session, pipe)
         }
 
-        private suspend fun handshake(pipe: RexPipe, host: String, path: String, protocol: String) {
+        private suspend fun handshake(pipe: RexPipe, path: String, protocol: String) {
             val key = Base64.getEncoder().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
             pipe.output.writeStringUtf8(
                 "GET $path HTTP/1.1\r\n" +
-                    "Host: $host\r\n" +
+                    // Rex's local socket takes any host name.
+                    "Host: localhost\r\n" +
                     "Upgrade: websocket\r\n" +
                     "Connection: Upgrade\r\n" +
                     "Sec-WebSocket-Key: $key\r\n" +

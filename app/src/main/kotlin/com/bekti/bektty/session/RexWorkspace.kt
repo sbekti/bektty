@@ -109,7 +109,7 @@ internal class RexWorkspace(
 
     override suspend fun open() {
         close()
-        val control = RexControl.open(pipe(), server(), version, reconnectToken, scope)
+        val control = RexControl.open(pipe(), version, reconnectToken, scope)
         this.control = control
         reconnectToken = control.welcome.reconnectToken
         if (control.welcome.resumed) {
@@ -203,19 +203,8 @@ internal class RexWorkspace(
         client = null
     }
 
-    private suspend fun pipe(): RexPipe = when (host.rexTransport) {
-        Host.RexTransport.Ssh -> RexPipe.ssh(client ?: connector.connect().also { client = it }, scope)
-
-        Host.RexTransport.Tailscale -> connector.endpoint(host.rexPort).let { (address, port) ->
-            RexPipe.tcp(address, port)
-        }
-    }
-
-    // How HTTP requests name the server. Over SSH, Rex's own socket takes any name.
-    private fun server() = when (host.rexTransport) {
-        Host.RexTransport.Ssh -> "localhost"
-        Host.RexTransport.Tailscale -> "${host.address}:${host.rexPort}"
-    }
+    // Each connection to Rex is a channel of one SSH connection.
+    private suspend fun pipe(): RexPipe = RexPipe.ssh(client ?: connector.connect().also { client = it }, scope)
 
     private fun control() = control ?: throw ConnectFailure(Reason.Lost)
 
@@ -364,7 +353,7 @@ internal class RexWorkspace(
     private fun start(pane: TerminalPane) {
         val stream = streams.getOrPut(pane.id) {
             RexStream(
-                connect = { RexSocket.open(pipe(), server(), "/api/data", RexStream.PROTOCOL, scope) },
+                connect = { RexSocket.open(pipe(), "/api/data", RexStream.PROTOCOL, scope) },
                 ticket = { ticket(pane.id) }
             )
         }

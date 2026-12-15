@@ -74,7 +74,7 @@ class RexControlTest {
     }
 
     @Test fun saysHelloCallsMethodsAndPassesOnEvents() = runTest {
-        val opening = async { RexControl.open(pipe, "rex", "1.0", reconnectToken = "old", scope = backgroundScope) }
+        val opening = async { RexControl.open(pipe, "1.0", reconnectToken = "old", scope = backgroundScope) }
         val request = answerHandshake()
         assertEquals("GET /api/control HTTP/1.1", request.first())
         val hello = readJson()
@@ -105,7 +105,7 @@ class RexControlTest {
 
     @Test fun saysWhyRexRefusedTheConnection() = runTest {
         val opening =
-            async { runCatching { RexControl.open(pipe, "rex", "1.0", null, backgroundScope) }.exceptionOrNull() }
+            async { runCatching { RexControl.open(pipe, "1.0", null, backgroundScope) }.exceptionOrNull() }
         answerHandshake(status = "403 Forbidden", body = """{"error":"not allowed"}""")
         val failure = opening.await() as ConnectFailure
         assertEquals(ConnectFailure.Reason.Rex, failure.reason)
@@ -113,7 +113,7 @@ class RexControlTest {
     }
 
     @Test fun answersPings() = runTest {
-        val opening = async { RexControl.open(pipe, "rex", "1.0", null, backgroundScope) }
+        val opening = async { RexControl.open(pipe, "1.0", null, backgroundScope) }
         answerHandshake()
         readJson()
         sendJson("""{"type":"welcome","protocol":"rex.control.v1"}""")

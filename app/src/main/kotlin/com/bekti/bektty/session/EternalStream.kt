@@ -138,7 +138,7 @@ internal class EternalStream private constructor(
             log: Logger
         ): EternalStream {
             if (!library) throw ConnectFailure(Reason.EternalTerminal, "This build has no Eternal Terminal client")
-            val (address, etPort) = connector.endpoint(port)
+            val (address, etPort) = connector.eternalEndpoint(port)
             saved?.let {
                 start(address, etPort, it, "", columns, rows, timeoutMinutes, resume = true)
             }?.let {
@@ -159,7 +159,7 @@ internal class EternalStream private constructor(
             if (!library) return
             withContext(Dispatchers.IO + NonCancellable) {
                 bestEffort {
-                    val (address, etPort) = connector.endpoint(port)
+                    val (address, etPort) = connector.eternalEndpoint(port)
                     EternalBridge.kill(address, etPort, session.id, session.passkey)
                 }
             }

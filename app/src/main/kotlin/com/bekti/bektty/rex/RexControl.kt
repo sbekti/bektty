@@ -115,14 +115,8 @@ internal class RexControl private constructor(
          * Opens the control connection on [pipe] and says hello. A [reconnectToken] from an earlier
          * [Welcome] continues that client.
          */
-        suspend fun open(
-            pipe: RexPipe,
-            host: String,
-            version: String,
-            reconnectToken: String?,
-            scope: CoroutineScope
-        ): RexControl {
-            val socket = RexSocket.open(pipe, host, "/api/control", "rex.control.v1", scope)
+        suspend fun open(pipe: RexPipe, version: String, reconnectToken: String?, scope: CoroutineScope): RexControl {
+            val socket = RexSocket.open(pipe, "/api/control", "rex.control.v1", scope)
             try {
                 socket.send(hello(version, reconnectToken).toString())
                 val welcome = parse(socket.receive() ?: throw closed(socket))

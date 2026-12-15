@@ -89,13 +89,11 @@ fun HostFormDialog(
     val password = remember { TextFieldState(initialPassword) }
     val etPort = rememberTextFieldState(initial.eternalTerminalPort.toString())
     val session = rememberTextFieldState(initial.session)
-    val rexPort = rememberTextFieldState(initial.rexPort.toString())
     val uploadFolder = rememberTextFieldState(initial.uploadFolder)
     var auth by rememberSaveable { mutableStateOf(initial.auth) }
     var keyId by rememberSaveable { mutableStateOf(initial.keyId) }
     var eternalTerminal by rememberSaveable { mutableStateOf(initial.eternalTerminal) }
     var multiplexer by rememberSaveable { mutableStateOf(initial.multiplexer) }
-    var rexTransport by rememberSaveable { mutableStateOf(initial.rexTransport) }
     var jumpHostId by rememberSaveable { mutableStateOf(initial.jumpHostId) }
     var agentForwarding by rememberSaveable { mutableStateOf(initial.agentForwarding) }
     var agentKeys by rememberSaveable { mutableStateOf(initial.agentKeys) }
@@ -134,8 +132,7 @@ fun HostFormDialog(
     // Rex runs the shells itself, so Eternal Terminal and agent forwarding don't reach them.
     val rex = multiplexer == Host.Multiplexer.Rex
     val etPortProblem = if (eternalTerminal && !rex) checkPort(etPort.text) else null
-    val rexPortProblem = if (rex && rexTransport == Host.RexTransport.Tailscale) checkPort(rexPort.text) else null
-    val advancedValid = etPortProblem == null && rexPortProblem == null
+    val advancedValid = etPortProblem == null
     val valid = advancedValid && listOf(addressProblem, portProblem, usernameProblem, keyProblem).all { it == null }
     fun shown(problem: String?) = problem.takeIf { submitted }
 
@@ -156,8 +153,6 @@ fun HostFormDialog(
             eternalTerminalPort = etPort.text.toString().toIntOrNull() ?: Host.DEFAULT_ET_PORT,
             multiplexer = multiplexer,
             session = session.text.toString().trim(),
-            rexTransport = rexTransport,
-            rexPort = rexPort.text.toString().toIntOrNull() ?: Host.DEFAULT_REX_PORT,
             jumpHostId = jumpHostId,
             agentForwarding = agentForwarding && !rex,
             // Only key sign-in has a key of its own to offer.
@@ -277,32 +272,7 @@ fun HostFormDialog(
                             keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)
                         )
                     }
-                    if (rex) {
-                        Choices(
-                            label = R.string.rex_transport,
-                            choices = Host.RexTransport.entries,
-                            selected = rexTransport,
-                            text = {
-                                when (it) {
-                                    Host.RexTransport.Ssh -> R.string.rex_transport_ssh
-                                    Host.RexTransport.Tailscale -> R.string.rex_transport_tailscale
-                                }
-                            },
-                            hint = when (rexTransport) {
-                                Host.RexTransport.Ssh -> R.string.rex_transport_ssh_hint
-                                Host.RexTransport.Tailscale -> R.string.rex_transport_tailscale_hint
-                            },
-                            onSelect = { rexTransport = it }
-                        )
-                        if (rexTransport == Host.RexTransport.Tailscale) {
-                            FormField(
-                                state = rexPort,
-                                label = R.string.field_rex_port,
-                                error = shown(rexPortProblem),
-                                keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
-                            )
-                        }
-                    } else {
+                    if (!rex) {
                         SwitchRow(R.string.eternal_terminal, R.string.eternal_terminal_hint, eternalTerminal) {
                             eternalTerminal = it
                         }

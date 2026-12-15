@@ -138,10 +138,6 @@ data class Host(
     val multiplexer: Multiplexer = Multiplexer.None,
     /** The tmux or Rex session to attach to, made if missing. Empty asks each time, listing the host's sessions. */
     val session: String = DEFAULT_SESSION,
-    /** How BekTTY reaches Rex: through the host's SSH server, or straight to Rex's tailnet listener. */
-    val rexTransport: RexTransport = RexTransport.Ssh,
-    /** The port of Rex's tailnet listener, as `rex server start --extra-listen tailnet://:PORT` sets. */
-    val rexPort: Int = DEFAULT_REX_PORT,
     /** A saved host to connect through, as OpenSSH's ProxyJump does. */
     val jumpHostId: String? = null,
     /** Lets programs on the host sign with this device's keys, as `ssh -A` does. */
@@ -165,8 +161,6 @@ data class Host(
 
     enum class Multiplexer { None, Tmux, Rex }
 
-    enum class RexTransport { Ssh, Tailscale }
-
     /** The keys agent forwarding offers: this host's key, or every key on the device. */
     enum class AgentKeys { ThisKey, AllKeys }
 
@@ -177,7 +171,6 @@ data class Host(
         const val DEFAULT_SSH_PORT = 22
         const val DEFAULT_ET_PORT = 2022
         const val DEFAULT_SESSION = "main"
-        const val DEFAULT_REX_PORT = 7297
 
         // The standard place for short-lived files, which the system cleans.
         const val DEFAULT_UPLOAD_FOLDER = "/tmp"

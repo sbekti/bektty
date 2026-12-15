@@ -384,7 +384,7 @@ abstract class Workspace internal constructor(
                     log.info(
                         "connecting, attempt ${attempt + 1}" + (if (attempts < Int.MAX_VALUE) " of $attempts" else "") +
                             ": " +
-                            transport() +
+                            (if (host.eternalTerminal) "Eternal Terminal" else "SSH") +
                             (if (host.multiplexer != Host.Multiplexer.None) ", ${host.multiplexer}" else "")
                     )
                     open()
@@ -407,12 +407,6 @@ abstract class Workspace internal constructor(
             }
             status = Status.Failed(failure ?: ConnectFailure(Reason.Other))
         }
-    }
-
-    private fun transport() = when {
-        host.eternalTerminal -> "Eternal Terminal"
-        host.multiplexer == Host.Multiplexer.Rex && host.rexTransport == Host.RexTransport.Tailscale -> "Tailscale"
-        else -> "SSH"
     }
 
     /** Waits [backoffSeconds], or less if the device joins a network. Without a network, waits for one. */

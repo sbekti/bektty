@@ -40,9 +40,8 @@ internal class Connector(
     private var jump: Connector? = null
     private val jumps = mutableMapOf<SshClient, SshClient>()
 
-    // A tunnel through the jump host to the port of [endpoint], and the connection it runs on. A workspace
-    // connects straight to one port only: Eternal Terminal's or Rex's.
-    private var tunnel: Pair<SshClient, PortForwarder>? = null
+    // A tunnel through the jump host to the Eternal Terminal port, and the connection it runs on.
+    private var eternalTunnel: Pair<SshClient, PortForwarder>? = null
 
     // Loopback ports that reach the host's ports over Tailscale, by host port.
     private val tailnetPorts = mutableMapOf<Int, Int>()
@@ -74,13 +73,13 @@ internal class Connector(
     }
 
     /**
-     * Where to connect for the host's [port], as Eternal Terminal and Rex's tailnet listener need: the host
-     * itself, a loopback port that reaches it over Tailscale, or a local tunnel through the jump host, which
-     * stays open for reconnecting until the jump connection drops.
+     * Where Eternal Terminal connects for [port]: the host itself, a loopback port that reaches it over
+     * Tailscale, or a local tunnel through the jump host, which stays open for reconnecting until the
+     * jump connection drops.
      */
-    suspend fun endpoint(port: Int): Pair<String, Int> {
+    suspend fun eternalEndpoint(port: Int): Pair<String, Int> {
         val jumpHost = jumpHost() ?: return tailnetPort(port)?.let { LOOPBACK to it } ?: (host.address to port)
-        this.tunnel?.let { (client, tunnel) ->
+        eternalTunnel?.let { (client, tunnel) ->
             if (client.isAuthenticated && tunnel.isActive) return tunnel.boundHost to tunnel.boundPort
             jump?.disconnect(client)
         }
@@ -90,7 +89,7 @@ internal class Connector(
             jump?.disconnect(via)
             throw ConnectFailure(Reason.Lost)
         }
-        this.tunnel = via to tunnel
+        eternalTunnel = via to tunnel
         return tunnel.boundHost to tunnel.boundPort
     }
 
@@ -99,8 +98,8 @@ internal class Connector(
         synchronized(tailnetPorts) { tailnetPorts.values.toList().also { tailnetPorts.clear() } }
             .forEach(Tailnet::closeForward)
         jump?.release()
-        val (client, _) = tunnel ?: return
-        tunnel = null
+        val (client, _) = eternalTunnel ?: return
+        eternalTunnel = null
         jump?.disconnect(client)
     }
 
