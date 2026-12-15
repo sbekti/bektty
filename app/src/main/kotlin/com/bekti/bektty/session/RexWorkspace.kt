@@ -357,21 +357,29 @@ internal class RexWorkspace(
                 ticket = { ticket(pane.id) }
             )
         }
+        val name = pane.id.takeLast(SHORT_ID_CHARS)
         readers[pane.id] = scope.launch {
-            try {
-                log.info("stream ${pane.id.takeLast(SHORT_ID_CHARS)} " + if (stream.open()) "resumed" else "started")
-                show(pane, stream)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                // Rex refuses the stream of a block that has just closed. The view then takes the pane away.
-                val refused = failure is RexError || (failure as? ConnectFailure)?.reason == Reason.Rex
-                if (refused) {
-                    log.warn(
-                        "pane stream refused: ${failure.message}"
-                    )
-                } else {
-                    dropped(ConnectFailure.from(failure))
+            // A stream that drops while the rest of the connection works opens again on its own, up to twice.
+            // Its third drop redoes the whole connection, which also starts it afresh.
+            for (attempt in 1..STREAM_ATTEMPTS) {
+                try {
+                    log.info("stream $name " + if (stream.open()) "resumed" else "started")
+                    show(pane, stream)
+                    return@launch
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    // Rex refuses a ticket for a block that has just closed. The view then takes the pane away.
+                    if (failure is RexError) {
+                        log.warn("pane stream refused: ${failure.message}")
+                        return@launch
+                    }
+                    if (attempt == STREAM_ATTEMPTS) {
+                        dropped(ConnectFailure.from(failure))
+                    } else {
+                        log.warn("stream $name dropped: ${failure.message}")
+                        delay(STREAM_RETRY_MS shl (attempt - 1))
+                    }
                 }
             }
         }
@@ -637,6 +645,10 @@ internal class RexWorkspace(
         // streams resume.
         const val KEEPALIVE_MS = 30_000L
         const val KEEPALIVE_TIMEOUT_MS = 10_000L
+
+        // How many times a pane stream opens before a drop redoes the connection, and the first wait between.
+        const val STREAM_ATTEMPTS = 3
+        const val STREAM_RETRY_MS = 500L
 
         // Under Rex's limit on one reply, which is at least 64 KiB.
         const val MAX_REPLY_BYTES = 49_152
