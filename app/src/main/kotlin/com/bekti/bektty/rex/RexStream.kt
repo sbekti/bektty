@@ -5,6 +5,7 @@ import com.bekti.bektty.session.ConnectFailure.Reason
 import io.ktor.websocket.CloseReason
 import java.io.ByteArrayOutputStream
 import java.util.Base64
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
@@ -43,16 +44,20 @@ internal class RexStream(private val connect: suspend () -> RexSocket, private v
     // Every stream byte read so far, across connections: what a resume tells Rex it doesn't need again.
     private var received = 0L
 
-    /** Connects, resuming the stream when Rex still holds it, and starting a new one otherwise. */
-    suspend fun open() {
+    /**
+     * Connects, resuming the stream when Rex still holds it, and starting a new one otherwise. Returns
+     * true when it resumed, with nothing lost or shown twice.
+     */
+    suspend fun open(): Boolean {
         drop()
         token?.let { held ->
-            if (handshake(resume(held, received)) is Welcome.Accepted) return
+            if (handshake(resume(held, received)) is Welcome.Accepted) return true
         }
         when (val answer = handshake(hello(Base64.getUrlDecoder().decode(ticket())))) {
             is Welcome.Accepted -> {
                 received = 0
                 decoder = RexStreamDecoder(answer.nonce)
+                return false
             }
 
             is Welcome.Rejected -> throw ConnectFailure(
@@ -78,6 +83,23 @@ internal class RexStream(private val connect: suspend () -> RexSocket, private v
         }
         received += bytes.size
         return checkNotNull(decoder).feed(bytes)
+    }
+
+    /**
+     * Reads what has already arrived, until nothing more comes for a moment, before a deliberate [drop].
+     * Rex refuses to resume a stream that counts fewer bytes than it sent, so every byte on the way must
+     * be read first. Stops early on a busy stream, which then starts over instead of resuming.
+     */
+    suspend fun drain(): List<RexOutput> {
+        val out = mutableListOf<RexOutput>()
+        try {
+            withTimeoutOrNull(DRAIN_LIMIT_MS) {
+                while (true) out += withTimeoutOrNull(DRAIN_QUIET_MS) { read() } ?: break
+            }
+        } catch (dropped: ConnectFailure) {
+            // Nothing more can arrive, and what did is in [out].
+        }
+        return out
     }
 
     /** Ends the stream. Rex stops holding its output. */
@@ -121,6 +143,9 @@ internal class RexStream(private val connect: suspend () -> RexSocket, private v
 
     companion object {
         const val PROTOCOL = "rex.data.terminal.v1"
+
+        private const val DRAIN_QUIET_MS = 250L
+        private const val DRAIN_LIMIT_MS = 1_000L
 
         /** Rex closes with this when the pane closed. Reconnecting can't help. */
         private const val CLOSE_BLOCK_CLOSED: Short = 4000

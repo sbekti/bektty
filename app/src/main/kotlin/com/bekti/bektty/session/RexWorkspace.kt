@@ -30,9 +30,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -70,6 +74,10 @@ internal class RexWorkspace(
 
     @Volatile private var control: RexControl? = null
     private var events: Job? = null
+    private var keepalive: Job? = null
+
+    // Continues this client when connecting again within Rex's minute, with the panes it owned. Never logged.
+    private var reconnectToken: String? = null
 
     // The session to attach to, once known: the saved one, then the one with the host's session name.
     @Volatile private var sessionId: String? = saved?.session
@@ -96,13 +104,33 @@ internal class RexWorkspace(
     // The pane each tab zooms, if any.
     private val zoomed = mutableMapOf<String, String>()
 
+    // Panes whose new stream skipped its snapshot, to paint once the size that follows it arrives.
+    private val repainting = mutableSetOf<String>()
+
     override suspend fun open() {
         close()
-        val control = RexControl.open(pipe(), server(), version, reconnectToken = null, scope = scope)
+        val control = RexControl.open(pipe(), server(), version, reconnectToken, scope)
         this.control = control
+        reconnectToken = control.welcome.reconnectToken
+        if (control.welcome.resumed) {
+            log.info("Rex continued this client")
+        } else {
+            // A new client owns nothing and has asked for no sizes, so it takes the shown tab again.
+            claimed.clear()
+            requested.clear()
+        }
         show(attach(control))
         if (tabs.isEmpty()) newTab()
         events = scope.launch { follow(control) }
+        keepalive = scope.launch {
+            while (true) {
+                delay(KEEPALIVE_MS)
+                if (withTimeoutOrNull(KEEPALIVE_TIMEOUT_MS) { probe() } != true) {
+                    dropped(ConnectFailure(Reason.Lost, "Rex stopped answering"))
+                    return@launch
+                }
+            }
+        }
     }
 
     override fun diagnose(): String = super.diagnose() + ", revision=$revision, streams=${readers.size}"
@@ -150,18 +178,27 @@ internal class RexWorkspace(
 
     /**
      * Stops showing the session. Ending closes the streams and the client for good. Otherwise Rex holds
-     * them for a resume, as after a dropped connection.
+     * them for a resume, as after a dropped connection, and each stream first shows what has arrived, so
+     * that its resume counts every byte.
      */
     private suspend fun stop(ending: Boolean) = withContext(NonCancellable) {
         events?.cancel()
         events = null
-        readers.values.forEach(Job::cancel)
+        keepalive?.cancel()
+        keepalive = null
+        readers.values.forEach { it.cancelAndJoin() }
         readers.clear()
-        streams.values.forEach { if (ending) it.close() else it.drop() }
-        control?.let { if (ending) it.close() else it.abandon() }
+        if (ending) {
+            streams.values.forEach { it.close() }
+            control?.close()
+            reconnectToken = null
+        } else {
+            val drained = streams.mapValues { (_, stream) -> async { stream.drain() } }
+            drained.forEach { (paneId, outputs) -> panes[paneId]?.let { apply(it, outputs.await()) } }
+            streams.values.forEach { it.drop() }
+            control?.abandon()
+        }
         control = null
-        claimed.clear()
-        requested.clear()
         connector.disconnect(client)
         client = null
     }
@@ -333,7 +370,7 @@ internal class RexWorkspace(
         }
         readers[pane.id] = scope.launch {
             try {
-                stream.open()
+                log.info("stream ${pane.id.takeLast(SHORT_ID_CHARS)} " + if (stream.open()) "resumed" else "started")
                 show(pane, stream)
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -353,24 +390,24 @@ internal class RexWorkspace(
 
     /** Shows the stream's output in [pane] until the pane closes. The view then takes it away. */
     private suspend fun show(pane: TerminalPane, stream: RexStream) {
-        var repaint = false
-        while (true) {
-            for (output in stream.read() ?: return) {
-                when (output) {
-                    is RexOutput.Bytes -> pane.receive(output.bytes)
+        while (true) apply(pane, stream.read() ?: return)
+    }
 
-                    RexOutput.SnapshotEnd -> repaint = true
+    private suspend fun apply(pane: TerminalPane, outputs: List<RexOutput>) {
+        for (output in outputs) {
+            when (output) {
+                is RexOutput.Bytes -> pane.receive(output.bytes)
 
-                    // The size comes right after a new stream's snapshot, so the screen is painted at that size.
-                    is RexOutput.Size -> {
-                        pane.resize(output.columns, output.rows)
-                        if (repaint) pane.restore(screen(pane.id))
-                        repaint = false
-                        limit()
-                    }
+                RexOutput.SnapshotEnd -> repainting += pane.id
 
-                    RexOutput.Exited -> Unit
+                // The size comes right after a new stream's snapshot, so the screen is painted at that size.
+                is RexOutput.Size -> {
+                    pane.resize(output.columns, output.rows)
+                    if (repainting.remove(pane.id)) pane.restore(screen(pane.id))
+                    limit()
                 }
+
+                RexOutput.Exited -> Unit
             }
         }
     }
@@ -444,6 +481,7 @@ internal class RexWorkspace(
         panes.remove(paneId)
         claimed -= paneId
         requested -= paneId
+        repainting -= paneId
         zoomed.values.remove(paneId)
     }
 
@@ -599,6 +637,12 @@ internal class RexWorkspace(
 
     private companion object {
         const val DEFAULT_LABEL_ID_CHARS = 8
+        const val SHORT_ID_CHARS = 6
+
+        // How often to check that Rex still answers, so a connection that died quietly is replaced and its
+        // streams resume.
+        const val KEEPALIVE_MS = 30_000L
+        const val KEEPALIVE_TIMEOUT_MS = 10_000L
 
         // Under Rex's limit on one reply, which is at least 64 KiB.
         const val MAX_REPLY_BYTES = 49_152
