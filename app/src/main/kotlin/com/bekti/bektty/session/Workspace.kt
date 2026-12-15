@@ -484,8 +484,9 @@ internal class Link(
 ) {
     private val writes = Channel<ByteArray>(Channel.UNLIMITED)
     private val writer = scope.launch(writeContext) {
-        // A failed write means the connection dropped, which the reader reports.
-        bestEffort { for (bytes in writes) stream.write(withQueued(bytes)) }
+        // A failed write means the connection dropped, which the reader reports. The writes after it still
+        // go out, as Rex input does over the control connection that replaces the dropped one.
+        for (bytes in writes) bestEffort { stream.write(withQueued(bytes)) }
     }
 
     private fun withQueued(first: ByteArray): ByteArray {
