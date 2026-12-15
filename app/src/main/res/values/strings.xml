@@ -468,6 +468,7 @@
     <string name="failure_eternal_terminal">Eternal Terminal didn\'t start on %1$s. Check that etserver is installed and running.</string>
     <string name="failure_tmux_too_old">%1$s has tmux %2$s. BekTTY needs tmux 3.2 or later.</string>
     <string name="failure_tmux">tmux didn\'t start on %1$s. Check that it\'s installed, or turn off tmux for this host.</string>
+    <string name="failure_rex">Rex didn\'t answer on %1$s. Check that it\'s installed and running, and that it lets you in.</string>
     <string name="failure_lost">The connection to %1$s dropped.</string>
     <string name="field_upload_folder">Upload folder</string>
     <string name="field_upload_folder_hint">Pasted files go here on the server. ~ is your home folder.</string>

@@ -24,6 +24,9 @@ class ConnectFailure(val reason: Reason, val detail: String? = null, cause: Thro
 
         /** tmux on the host is older than BekTTY needs. The detail is its version. */
         TmuxTooOld,
+
+        /** Rex isn't installed on the host, or its server refused BekTTY. The detail says what the server said. */
+        Rex,
         Lost,
         JumpHostMissing,
         JumpHostLoop,

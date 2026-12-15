@@ -19,6 +19,8 @@ datastore = "1.3.0"
 coroutines = "1.11.0"
 serialization = "1.13.0"
 sshlib = "0.6.11"
+# Ktor's sockets and WebSocket framing, at the version sshlib already uses.
+ktor = "3.6.2"
 junit = "4.13.2"
 spotless = "8.12.0"
 ktlint = "1.8.0"
@@ -43,6 +45,8 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 connectbot-sshlib = { module = "org.connectbot.sshlib:sshlib", version.ref = "sshlib" }
+ktor-network = { module = "io.ktor:ktor-network", version.ref = "ktor" }
+ktor-websockets = { module = "io.ktor:ktor-websockets", version.ref = "ktor" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

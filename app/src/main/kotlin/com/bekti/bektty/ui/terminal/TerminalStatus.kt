@@ -132,6 +132,7 @@ internal fun Resources.failureMessage(failure: ConnectFailure, host: String): St
     Reason.EternalTerminal -> getString(R.string.failure_eternal_terminal, host)
     Reason.Tmux -> getString(R.string.failure_tmux, host)
     Reason.TmuxTooOld -> getString(R.string.failure_tmux_too_old, host, failure.detail)
+    Reason.Rex -> getString(R.string.failure_rex, host)
     Reason.Lost -> getString(R.string.failure_lost, host)
     Reason.JumpHostMissing -> getString(R.string.failure_jump_host_missing)
     Reason.JumpHostLoop -> getString(R.string.failure_jump_host_loop)
