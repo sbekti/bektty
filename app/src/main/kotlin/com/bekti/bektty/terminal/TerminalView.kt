@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.graphics.Typeface
 import android.os.Build
 import android.util.TypedValue
@@ -31,6 +32,7 @@ import androidx.core.graphics.withTranslation
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -376,6 +378,8 @@ class TerminalView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         removeCallbacks(blink)
         removeCallbacks(drawLater)
+        recordings.values.forEach { it.node.discardDisplayList() }
+        recordings.clear()
         focused?.focus(false)
         panes.values.forEach(::release)
         toolbar?.finish()
@@ -440,7 +444,21 @@ class TerminalView(context: Context) : View(context) {
                 val focused = leaf.id == focusedId
                 // Only the focused pane's cursor blinks.
                 val cursorOn = blinkOn || !(cursorBlink && focused)
-                val cursorShown = painter.draw(this, pane, rect.rows, focused, cursorOn)
+                val cursorShown = if (isHardwareAccelerated) {
+                    val look = Look(
+                        pane,
+                        pane.version,
+                        rect.rows,
+                        width,
+                        focused,
+                        cursorOn,
+                        painter,
+                        pane.drawDelay() == 0L
+                    )
+                    drawRecorded(this, leaf.id, look, height) { painter.draw(it, pane, rect.rows, focused, cursorOn) }
+                } else {
+                    painter.draw(this, pane, rect.rows, focused, cursorOn)
+                }
                 if (focused) blinkingCursorShown = cursorShown
                 drawUnfilled(this, pane, width, height)
                 if (hovered?.first === pane) drawUnderline(this, pane, hovered.second.cells, rect.rows)
@@ -453,12 +471,61 @@ class TerminalView(context: Context) : View(context) {
             // Typing or pasting cleared the selection the toolbar was for.
             if (toolbarForSelection) toolbar?.finish()
         }
+        // Panes no longer shown let go of their drawings.
+        val shown = leaves.map { it.id }.toSet()
+        recordings.entries.removeAll { (id, recording) ->
+            (id !in shown).also { if (it) recording.node.discardDisplayList() }
+        }
         drawOutside(canvas, tree)
         drawDividers(canvas, tree)
         (drag as? Drag.Divider)?.let { drawDraggedDivider(canvas, it) }
         drawMove(canvas, leaves)
         toolbar?.invalidateContentRect()
         drawHeldFramesLater()
+    }
+
+    /** What a pane's drawing depends on: while it stays the same, the last drawing is shown again. */
+    private data class Look(
+        val pane: TerminalPane,
+        val version: Long,
+        val rows: Int,
+        val width: Float,
+        val focused: Boolean,
+        val cursorOn: Boolean,
+        val painter: TerminalPainter,
+        val live: Boolean
+    )
+
+    private class Recording(val node: RenderNode, var look: Look? = null, var cursorShown: Boolean = false)
+
+    // Each shown pane's last drawing, by pane id, so a pane that didn't change isn't drawn again.
+    private val recordings = mutableMapOf<String, Recording>()
+
+    /** Shows pane [id]'s drawing for [look], made with [draw] when it isn't the one recorded. */
+    private fun drawRecorded(
+        canvas: Canvas,
+        id: String,
+        look: Look,
+        height: Float,
+        draw: (Canvas) -> Boolean
+    ): Boolean {
+        val recording = recordings.getOrPut(id) {
+            // Drawn once into a layer of its own, which is shown again as is while the pane doesn't change.
+            Recording(RenderNode("pane").apply { setUseCompositingLayer(true, null) })
+        }
+        val node = recording.node
+        if (recording.look != look || !node.hasDisplayList()) {
+            node.setPosition(0, 0, ceil(look.width).toInt(), ceil(height).toInt())
+            val recorder = node.beginRecording()
+            try {
+                recording.cursorShown = draw(recorder)
+            } finally {
+                node.endRecording()
+            }
+            recording.look = look
+        }
+        canvas.drawRenderNode(node)
+        return recording.cursorShown
     }
 
     private val drawLater = Runnable(::invalidate)

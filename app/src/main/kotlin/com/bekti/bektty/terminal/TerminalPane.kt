@@ -64,7 +64,14 @@ class TerminalPane(
         viewers.lastOrNull()?.copy(text)
     }
 
-    private fun changed() = viewers.forEach(Viewer::changed)
+    /** Goes up whenever the pane looks different, as when output arrives or the selection moves. */
+    var version = 0L
+        private set
+
+    private fun changed() {
+        version++
+        viewers.forEach(Viewer::changed)
+    }
 
     /** Called when the remote program prints, for activity on tabs in the background. */
     var onOutput: (() -> Unit)? = null
