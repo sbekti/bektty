@@ -5,6 +5,8 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.icu.lang.UCharacter
+import android.icu.lang.UProperty
 import com.bekti.bektty.terminal.Ghostty.Style
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -20,6 +22,9 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
         isAntiAlias = true
         this.textSize = textSize.toFloat()
     }
+
+    // Emoji, in the system's fonts: the terminal font's fallbacks draw some of them as plain symbols.
+    private val emojiPaint = Paint(paint).apply { this.typeface = Typeface.DEFAULT }
     private val linePaint = Paint().apply {
         isAntiAlias = true
         style = Paint.Style.STROKE
@@ -148,7 +153,7 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
         var runAttributes = 0
         fun flush() {
             while (run.endsWith(' ')) run.setLength(run.length - 1)
-            if (run.isNotEmpty()) drawRun(canvas, start, run, colors[start], runAttributes, top, 1f)
+            if (run.isNotEmpty()) drawRun(canvas, paint, start, run, colors[start], runAttributes, top, 1f)
             start = -1
             run.setLength(0)
         }
@@ -179,9 +184,10 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
                 } else {
                     run.appendCodePoint(codepoint)
                     graphemes?.forEach { run.appendCodePoint(it) }
-                    val measured = paint.also { style(it, look) }.measureText(run, 0, run.length)
+                    val textPaint = if (emoji(codepoint, graphemes)) emojiPaint else paint
+                    val measured = textPaint.also { style(it, look) }.measureText(run, 0, run.length)
                     val scale = if (measured > 0 && !fits(measured, width)) width * cellWidth / measured else 1f
-                    drawRun(canvas, column, run, colors[column], look, top, scale)
+                    drawRun(canvas, textPaint, column, run, colors[column], look, top, scale)
                     run.setLength(0)
                 }
             }
@@ -192,6 +198,7 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
 
     private fun drawRun(
         canvas: Canvas,
+        textPaint: Paint,
         column: Int,
         text: CharSequence,
         color: Int,
@@ -199,15 +206,25 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
         top: Float,
         scale: Float
     ) {
-        style(paint, look)
-        paint.color = color
+        style(textPaint, look)
+        textPaint.color = color
         val left = column * cellWidth
         if (scale != 1f) {
             canvas.save()
             canvas.scale(scale, 1f, left, 0f)
         }
-        canvas.drawText(text, 0, text.length, left, top + baseline, paint)
+        canvas.drawText(text, 0, text.length, left, top + baseline, textPaint)
         if (scale != 1f) canvas.restore()
+    }
+
+    /**
+     * Whether a character shows as an emoji rather than a plain symbol, as Unicode's emoji presentation
+     * says, unless a variation selector in its cluster asks for the other.
+     */
+    private fun emoji(codepoint: Int, rest: IntArray?): Boolean = when {
+        rest != null && TEXT_STYLE in rest -> false
+        rest != null && EMOJI_STYLE in rest -> true
+        else -> UCharacter.hasBinaryProperty(codepoint, UProperty.EMOJI_PRESENTATION)
     }
 
     private fun style(paint: Paint, look: Int) {
@@ -313,6 +330,8 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
         const val HIGHLIGHT_BACKGROUND = 0xFFFFFF00.toInt()
         const val HIGHLIGHT_FOREGROUND = 0xFF000000.toInt()
         const val ITALIC_SKEW = -0.35f
+        const val TEXT_STYLE = 0xFE0E
+        const val EMOJI_STYLE = 0xFE0F
         const val WIDTH_SLACK = 0.01f
         const val CURSOR_THIN = 4
         const val HALF_PIXEL = 0.5f
