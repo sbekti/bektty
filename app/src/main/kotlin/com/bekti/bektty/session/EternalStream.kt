@@ -16,21 +16,32 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** The Eternal Terminal client in libterminal-et, which reads and writes the app end of a socket pair. */
-internal class EternalBridge(columns: Int, rows: Int) {
+/**
+ * The Eternal Terminal client in libterminal-et, which reads and writes the app end of a socket pair. The
+ * client waits for events, so a resize also writes to [waker], whose other end it watches.
+ */
+internal class EternalBridge(columns: Int, rows: Int, waker: ParcelFileDescriptor) : AutoCloseable {
     @Volatile
-    private var grid = 0L
+    private var grid = grid(columns, rows)
+
+    private var waker: ParcelFileDescriptor? = waker
 
     /** Completes when the client reaches the server. */
     val reached = CompletableDeferred<Unit>()
 
-    init {
-        resize(columns, rows)
+    @Synchronized
+    fun resize(columns: Int, rows: Int) {
+        grid = grid(columns, rows)
+        waker?.let { wake(it.fd) }
     }
 
-    fun resize(columns: Int, rows: Int) {
-        grid = (columns.toLong() shl 32) or rows.toLong()
+    @Synchronized
+    override fun close() {
+        waker?.close()
+        waker = null
     }
+
+    private fun grid(columns: Int, rows: Int) = (columns.toLong() shl 32) or rows.toLong()
 
     /** Called by the native client to read the window size: columns in the high 32 bits, rows in the low. */
     @Keep
@@ -42,6 +53,9 @@ internal class EternalBridge(columns: Int, rows: Int) {
         reached.complete(Unit)
     }
 
+    /** Writes a byte to socket [fd] without blocking. */
+    private external fun wake(fd: Int)
+
     /**
      * Runs the client until the session ends: a new session running [command], or with [resume], the
      * session [id] that an earlier run of the app started. The server closes the session after it is
@@ -50,6 +64,7 @@ internal class EternalBridge(columns: Int, rows: Int) {
      */
     external fun run(
         fd: Int,
+        wake: Int,
         address: String,
         port: Int,
         id: String,
@@ -110,6 +125,7 @@ internal class EternalStream private constructor(
         bestEffort { input.close() }
         bestEffort { output.close() }
         bestEffort { socket.close() }
+        bestEffort { bridge.close() }
     }
 
     companion object {
@@ -177,12 +193,14 @@ internal class EternalStream private constructor(
             resume: Boolean
         ): EternalStream? {
             val (app, native) = ParcelFileDescriptor.createSocketPair()
-            val bridge = EternalBridge(columns, rows)
+            val (waker, wakee) = ParcelFileDescriptor.createSocketPair()
+            val bridge = EternalBridge(columns, rows, waker)
             val exit = CompletableDeferred<Int>()
             val fd = native.detachFd()
+            val wake = wakee.detachFd()
             thread(name = "eternal-terminal", isDaemon = true) {
                 exit.complete(
-                    bridge.run(fd, address, port, session.id, session.passkey, command, resume, timeoutMinutes)
+                    bridge.run(fd, wake, address, port, session.id, session.passkey, command, resume, timeoutMinutes)
                 )
             }
             val code = select {
@@ -191,6 +209,7 @@ internal class EternalStream private constructor(
             }
             if (code == null) return EternalStream(app, bridge, exit, session, resume)
             bestEffort { app.close() }
+            bestEffort { bridge.close() }
             if (code == EternalBridge.INVALID_SESSION) return null
             throw ConnectFailure(Reason.Unreachable)
         }

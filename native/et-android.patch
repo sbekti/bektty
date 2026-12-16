@@ -5,6 +5,9 @@ Builds the Eternal Terminal 7.1.1 client as an Android JNI library.
 - Add the terminal-et library target around native/et-jni.cpp.
 - Use $TMPDIR for temporary files, since Android has no /tmp.
 - Skip the telemetry call that upstream leaves outside NO_TELEMETRY.
+- Wait for the next event for up to a second, not 10 ms, so an idle client doesn't wake the CPU 100
+  times a second. Keys, resizes, output and server data wake the loop at once, and server data
+  already buffered, as after a reconnect, is read without waiting.
 
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
@@ -67,3 +70,13 @@ Builds the Eternal Terminal 7.1.1 client as an Android JNI library.
      break;
    }
    // The client id is half of the reconnect credential.
+@@ -553,7 +555,8 @@
+     for (int fd : pfFds) {
+       pollSet.watch(fd, true, false);
+     }
+-    const set<int> readyFds = pollSet.waitReadable(10);
++    const set<int> readyFds =
++        pollSet.waitReadable(watchClient && connection->hasData() ? 0 : 1000);
+ 
+     try {
+       bool skipServerRead = false;

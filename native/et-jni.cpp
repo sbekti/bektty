@@ -13,12 +13,15 @@ INITIALIZE_EASYLOGGINGPP
 namespace {
 class AndroidConsole final : public et::Console {
  public:
-  AndroidConsole(int fd, JNIEnv* env, jobject bridge)
-      : fd_(fd), env_(env), bridge_(bridge) {
+  AndroidConsole(int fd, int wake, JNIEnv* env, jobject bridge)
+      : fd_(fd), wake_(wake), env_(env), bridge_(bridge) {
     grid_ = env->GetMethodID(env->GetObjectClass(bridge), "windowGrid", "()J");
   }
 
-  ~AndroidConsole() override { close(fd_); }
+  ~AndroidConsole() override {
+    close(fd_);
+    close(wake_);
+  }
 
   std::optional<et::TerminalInfo> getTerminalInfo() override {
     const auto value = static_cast<uint64_t>(env_->CallLongMethod(bridge_, grid_));
@@ -32,8 +35,12 @@ class AndroidConsole final : public et::Console {
   void teardown() override {}
   int getFd() override { return fd_; }
 
-  et::ConsoleInputStatus readInput(const std::set<int>&, std::string* output) override {
+  // The app writes to wake_ after a resize, so the client reads the new size at once.
+  std::vector<int> getInputPollFds() override { return {fd_, wake_}; }
+
+  et::ConsoleInputStatus readInput(const std::set<int>& ready, std::string* output) override {
     char bytes[8192];
+    if (ready.count(wake_) != 0) recv(wake_, bytes, sizeof(bytes), MSG_DONTWAIT);
     const auto count = recv(fd_, bytes, sizeof(bytes), MSG_DONTWAIT);
     if (count > 0) {
       output->append(bytes, static_cast<size_t>(count));
@@ -54,6 +61,7 @@ class AndroidConsole final : public et::Console {
 
  private:
   const int fd_;
+  const int wake_;
   JNIEnv* const env_;
   const jobject bridge_;
   jmethodID grid_;
@@ -87,14 +95,21 @@ static et::SocketEndpoint endpointOf(JNIEnv* env, jstring address, jint port) {
   return endpoint;
 }
 
+// Never blocks: a full socket already holds a wake the client hasn't read.
+extern "C" JNIEXPORT void JNICALL
+Java_com_bekti_bektty_session_EternalBridge_wake(JNIEnv*, jobject, jint fd) {
+  const char byte = 0;
+  send(fd, &byte, 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+
 // Returned when the server no longer has the session, so the app starts a new one.
 constexpr jint INVALID_SESSION = -2;
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_bekti_bektty_session_EternalBridge_run(JNIEnv* env, jobject bridge, jint fd, jstring address,
+Java_com_bekti_bektty_session_EternalBridge_run(JNIEnv* env, jobject bridge, jint fd, jint wake, jstring address,
     jint port, jstring identity, jstring credential, jstring initialCommand, jboolean resume,
     jint disconnectTimeoutMinutes) {
-  const auto console = std::make_shared<AndroidConsole>(fd, env, bridge);
+  const auto console = std::make_shared<AndroidConsole>(fd, wake, env, bridge);
   try {
     initialize();
     // Resuming a session started by an earlier run of the app, as `et --attach` does.
