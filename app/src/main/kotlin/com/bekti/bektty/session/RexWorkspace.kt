@@ -26,6 +26,9 @@ import com.bekti.bektty.terminal.leaves
 import com.bekti.bektty.terminal.splitRatio
 import java.io.ByteArrayOutputStream
 import java.net.URI
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlin.time.measureTimedValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +37,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -192,8 +196,9 @@ internal class RexWorkspace(
         events = null
         keepalive?.cancel()
         keepalive = null
-        readers.values.forEach { it.cancelAndJoin() }
+        val stopping = readers.values.toList()
         readers.clear()
+        stopping.forEach { it.cancelAndJoin() }
         if (ending) {
             streams.values.forEach { it.close() }
             control?.close()
@@ -364,33 +369,68 @@ internal class RexWorkspace(
             )
         }
         val name = pane.id.takeLast(SHORT_ID_CHARS)
-        readers[pane.id] = scope.launch {
-            // A stream that drops while the rest of the connection works opens again on its own, up to twice.
-            // Its third drop redoes the whole connection, which also starts it afresh.
-            for (attempt in 1..STREAM_ATTEMPTS) {
+        val reader = scope.launch {
+            // A stream that fails while the rest of the connection works opens again on its own, up to twice in
+            // a row. Its third failure redoes the whole connection, which also starts it afresh.
+            var failures = 0
+            while (true) {
+                var opened: TimeMark? = null
                 try {
                     val resumed = stream.open()
+                    opened = TimeSource.Monotonic.markNow()
                     log.info("stream $name " + if (resumed) "resumed" else "started")
                     // A stream that started just before the last drop still needs its first paint.
-                    if (resumed && repainting.remove(pane.id)) pane.restore(screen(pane.id))
+                    if (resumed && pane.id in repainting) repaint(pane)
                     show(pane, stream)
-                    return@launch
+                    // Rex ends a stream when its block closes. The view, read again, then takes the pane away,
+                    // and this reader with it. A block that is still there gets its stream again.
+                    refreshView()
+                    ensureActive()
+                    throw ConnectFailure(Reason.Lost, "Rex ended the stream")
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (failure: Exception) {
-                    // Rex refuses a ticket for a block that has just closed. The view then takes the pane away.
-                    if (failure is RexError) {
-                        log.warn("pane stream refused: ${failure.message}")
+                    // Rex refuses a ticket for a block that has just closed: the same.
+                    if (failure is RexError) refreshView()
+                    ensureActive()
+                    log.warn("stream $name failed: ${failure.message}")
+                    // A drop after a long while of output is a first failure again.
+                    if (opened != null && opened.elapsedNow() >= STREAM_HEALTHY) failures = 0
+                    if (++failures == STREAM_ATTEMPTS) {
+                        dropped(ConnectFailure.from(failure))
                         return@launch
                     }
-                    if (attempt == STREAM_ATTEMPTS) {
-                        dropped(ConnectFailure.from(failure))
-                    } else {
-                        log.warn("stream $name dropped: ${failure.message}")
-                        delay(STREAM_RETRY_MS shl (attempt - 1))
-                    }
+                    delay(STREAM_RETRY_MS shl (failures - 1))
                 }
             }
+        }
+        readers[pane.id] = reader
+        // A reader that ends takes only itself away, so the next view starts the pane's stream again.
+        reader.invokeOnCompletion { if (readers[pane.id] === reader) readers.remove(pane.id) }
+    }
+
+    /** Reads the view again, as when a pane's stream suggests that its block closed. */
+    private suspend fun refreshView() {
+        try {
+            control?.let { show(view(it)) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            // The next view event shows what changed.
+            log.warn("session.view failed: ${(failure as? RexError)?.code ?: failure.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Paints [pane] with Rex's copy of its screen, for a snapshot BekTTY couldn't read. When Rex refuses,
+     * the pane goes on with its output, and the next size or resume tries again.
+     */
+    private suspend fun repaint(pane: TerminalPane) {
+        try {
+            pane.restore(screen(pane.id))
+            repainting -= pane.id
+        } catch (refused: RexError) {
+            log.warn("stream ${pane.id.takeLast(SHORT_ID_CHARS)} repaint refused: ${refused.code}")
         }
     }
 
@@ -420,7 +460,7 @@ internal class RexWorkspace(
                 // The size comes right after a new stream's snapshot, so a repaint draws at that size.
                 is RexOutput.Size -> {
                     pane.resize(output.columns, output.rows)
-                    if (repaint && repainting.remove(pane.id)) pane.restore(screen(pane.id))
+                    if (repaint && pane.id in repainting) repaint(pane)
                     limit()
                 }
             }
@@ -575,7 +615,7 @@ internal class RexWorkspace(
                 put("layout", SHELL)
                 put("focus", false)
             }?.string("window_id") ?: return@launch
-            show(view(control()))
+            refreshView()
             tabs.firstOrNull { it.id == window }?.let(::select)
         }
     }
@@ -593,7 +633,7 @@ internal class RexWorkspace(
                 put("layout", SHELL)
             }?.get("block_ids") as? JsonArray ?: return@launch
             zoomed.remove(tab.id)
-            show(view(control()))
+            refreshView()
             created.firstOrNull()?.jsonPrimitive?.content?.let { focus(tab, it) }
         }
     }
@@ -670,9 +710,11 @@ internal class RexWorkspace(
         const val KEEPALIVE_MS = 30_000L
         const val KEEPALIVE_TIMEOUT_MS = 10_000L
 
-        // How many times a pane stream opens before a drop redoes the connection, and the first wait between.
+        // How many failures in a row of a pane stream redo the connection, the first wait between, and how long
+        // a stream runs before its next failure counts as a first one again.
         const val STREAM_ATTEMPTS = 3
         const val STREAM_RETRY_MS = 500L
+        val STREAM_HEALTHY = 1.minutes
         const val KB = 1024
 
         // Under Rex's limit on one reply, which is at least 64 KiB.
