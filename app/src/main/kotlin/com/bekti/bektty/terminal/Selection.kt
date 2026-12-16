@@ -46,22 +46,23 @@ fun Ghostty.linkAt(cell: Cell): Link? {
 
 /**
  * The columns where [query] appears in a row holding [codepoints], one per column as [Ghostty.Row] has
- * them, ignoring case. A match covers both columns of a wide character.
+ * them, ignoring case, in the first [width] columns. A match covers both columns of a wide character.
  */
-fun findInRow(query: String, codepoints: IntArray): List<IntRange> {
+fun findInRow(query: String, codepoints: IntArray, width: Int = codepoints.size): List<IntRange> {
     if (query.isEmpty()) return emptyList()
     // The row's text, and the column each of its chars is in.
     val text = StringBuilder()
     val columns = mutableListOf<Int>()
-    codepoints.forEachIndexed { column, codepoint ->
-        if (codepoint == Ghostty.WIDE_TAIL) return@forEachIndexed
+    for (column in 0 until width) {
+        val codepoint = codepoints[column]
+        if (codepoint == Ghostty.WIDE_TAIL) continue
         val chars = Character.toChars(codepoint.takeIf { it > 0 } ?: ' '.code)
         text.append(chars)
         repeat(chars.size) { columns += column }
     }
     fun lastColumn(index: Int): Int {
         val column = columns[index]
-        return if (column + 1 < codepoints.size && codepoints[column + 1] == Ghostty.WIDE_TAIL) column + 1 else column
+        return if (column + 1 < width && codepoints[column + 1] == Ghostty.WIDE_TAIL) column + 1 else column
     }
     val matches = mutableListOf<IntRange>()
     var index = text.indexOf(query, ignoreCase = true)

@@ -40,7 +40,8 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
     // Whether each ASCII character fills exactly one cell in this font, measured once.
     private val asciiFits = BooleanArray(ASCII) { fits(paint.measureText(Character.toString(it)), 1) }
 
-    // Per row, reused: each column's code point (for find), text color, and the text of a run.
+    // Per row, reused, and grown to the widest pane: each column's code point (for find), the text color,
+    // and the text of a run.
     private var codepoints = IntArray(0)
     private var colors = IntArray(0)
     private val run = StringBuilder()
@@ -53,23 +54,23 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
     fun draw(canvas: Canvas, pane: TerminalPane, rows: Int, focused: Boolean, cursorOn: Boolean) {
         val frame = pane.frame()
         val columns = frame.columns
-        if (codepoints.size != columns) {
+        if (colors.size < columns) {
             codepoints = IntArray(columns)
             colors = IntArray(columns)
         }
+        val query = pane.findQuery
         for (row in 0 until minOf(rows, frame.rows)) {
             val top = (row * cellHeight).toFloat()
-            for (column in 0 until columns) {
-                val wide = Style.width(frame.attributes(column, row)) == Style.WIDE_TAIL
-                codepoints[column] = if (wide) Ghostty.WIDE_TAIL else frame.codepoint(column, row)
-            }
-            val found = pane.findQuery?.let { findInRow(it, codepoints) }.orEmpty()
+            val found = if (query == null) emptyList() else findInRow(query, codepoints(frame, row), columns)
             // Selection rows count from the screen's top, so rows in view are that far back.
             val selected = selectedColumns(pane.selection, row - pane.scrollback, columns)
             val cursorAt = if (cursorOn && frame.cursorRow == row) frame.cursorColumn else -1
             val cursorColor = frame.cursorColor.orDefault(frame.foreground)
             val filledCursor = frame.cursor == Ghostty.Cursor.Block && focused
-            // Backgrounds, and the text color over each.
+            var decorated = false
+            // Backgrounds, a run of cells of one color at a time, and the text color over each.
+            var fillFrom = 0
+            var fillColor = frame.background
             for (column in 0 until columns) {
                 val attributes = frame.attributes(column, row)
                 var foreground = frame.foreground(column, row).orDefault(frame.foreground)
@@ -82,23 +83,28 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
                     background = HIGHLIGHT_BACKGROUND
                 }
                 // A cursor on a wide character covers both its columns.
-                val onCursor = column == cursorAt || (column == cursorAt + 1 && codepoints[column] == Ghostty.WIDE_TAIL)
+                val onCursor =
+                    column == cursorAt || (column == cursorAt + 1 && Style.width(attributes) == Style.WIDE_TAIL)
                 if (onCursor && cursorAt >= 0 && filledCursor) {
                     foreground = background
                     background = cursorColor
                 }
                 if (attributes and Style.FAINT != 0) foreground = faint(foreground)
                 colors[column] = foreground
-                if (background != frame.background) {
-                    paint.color = background
-                    val left = column * cellWidth
-                    canvas.drawRect(left, top, left + cellWidth, top + cellHeight, paint)
+                if (attributes and LINES != 0) decorated = true
+                if (background != fillColor) {
+                    fill(canvas, fillColor, frame.background, fillFrom, column, top)
+                    fillColor = background
+                    fillFrom = column
                 }
             }
+            fill(canvas, fillColor, frame.background, fillFrom, columns, top)
             drawText(canvas, frame, row, top)
-            for (column in 0 until columns) {
-                val attributes = frame.attributes(column, row)
-                if (attributes and LINES != 0) drawLines(canvas, frame, column, row, attributes, top)
+            if (decorated) {
+                for (column in 0 until columns) {
+                    val attributes = frame.attributes(column, row)
+                    if (attributes and LINES != 0) drawLines(canvas, frame, column, row, attributes, top)
+                }
             }
             if (cursorAt >= 0 && !filledCursor) {
                 val wide = Style.width(frame.attributes(cursorAt, row)) == Style.WIDE
@@ -107,7 +113,23 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
         }
     }
 
+    /** [row]'s code points, as find reads them, in the reused array. */
+    private fun codepoints(frame: Ghostty.Frame, row: Int): IntArray {
+        for (column in 0 until frame.columns) {
+            val wide = Style.width(frame.attributes(column, row)) == Style.WIDE_TAIL
+            codepoints[column] = if (wide) Ghostty.WIDE_TAIL else frame.codepoint(column, row)
+        }
+        return codepoints
+    }
+
     private fun Int.orDefault(default: Int) = if (this == 0) default else this
+
+    /** Fills the columns from [from] until [to] with [color], unless it's the [background] drawn already. */
+    private fun fill(canvas: Canvas, color: Int, background: Int, from: Int, to: Int, top: Float) {
+        if (color == background || from == to) return
+        paint.color = color
+        canvas.drawRect(from * cellWidth, top, to * cellWidth, top + cellHeight, paint)
+    }
 
     /** The columns of a screen row that [selection] covers, or none. */
     private fun selectedColumns(selection: Selection?, row: Int, columns: Int): IntRange {
@@ -117,14 +139,16 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
     }
 
     /**
-     * Draws a row's text in runs of cells with the same look. A character the font draws wider or
-     * narrower than its cells, as some symbols and emoji are, is drawn alone and scaled to fit them.
+     * Draws a row's text in runs of cells with the same look. Blanks show nothing, so they join the run
+     * they are in. A character the font draws wider or narrower than its cells, as some symbols and
+     * emoji are, is drawn alone and scaled to fit them.
      */
     private fun drawText(canvas: Canvas, frame: Ghostty.Frame, row: Int, top: Float) {
         var start = -1
         var runAttributes = 0
         fun flush() {
-            if (start >= 0) drawRun(canvas, start, run, colors[start], runAttributes, top, 1f)
+            while (run.endsWith(' ')) run.setLength(run.length - 1)
+            if (run.isNotEmpty()) drawRun(canvas, start, run, colors[start], runAttributes, top, 1f)
             start = -1
             run.setLength(0)
         }
@@ -134,11 +158,12 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
             val width = if (Style.width(attributes) == Style.WIDE) 2 else 1
             val codepoint = frame.codepoint(column, row)
             if (codepoint <= ' '.code || attributes and Style.INVISIBLE != 0) {
-                flush()
+                if (start >= 0 && start + run.length == column && asciiFits[' '.code]) run.append(' ') else flush()
                 column += width
                 continue
             }
-            val graphemes = frame.graphemes[row * frame.columns + column]
+            val graphemes =
+                if (attributes and Style.GRAPHEMES != 0) frame.graphemes[row * frame.columns + column] else null
             val plain = width == 1 && graphemes == null && codepoint < ASCII && asciiFits[codepoint]
             val look = attributes and TEXT_LOOK
             if (plain && start >= 0 && look == runAttributes && colors[column] == colors[start] &&
