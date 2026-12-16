@@ -104,6 +104,7 @@ class TerminalView(context: Context) : View(context) {
     /** The colors panes start from, and of the dividers and handles drawn here. */
     var scheme: TerminalScheme = TerminalScheme.DEFAULT
         set(value) {
+            if (value == field) return
             field = value
             dividerPaint.color = value.foreground
             dividerPaint.alpha = DIVIDER_ALPHA
@@ -122,6 +123,7 @@ class TerminalView(context: Context) : View(context) {
     /** How much inactive panes fade, from 0 to 1. */
     var dim: Float = Settings.DEFAULT_DIM
         set(value) {
+            if (value == field) return
             field = value
             dimPaint.alpha = (value * OPAQUE).roundToInt()
             invalidate()
@@ -136,6 +138,7 @@ class TerminalView(context: Context) : View(context) {
     /** The user's cursor shape. */
     var cursor = Ghostty.Cursor.Block
         set(value) {
+            if (value == field) return
             field = value
             invalidate()
         }
@@ -143,6 +146,7 @@ class TerminalView(context: Context) : View(context) {
     /** How many lines of history each terminal keeps. */
     var scrollbackLines = Settings.DEFAULT_SCROLLBACK_LINES
         set(value) {
+            if (value == field) return
             field = value
             invalidate()
         }
@@ -335,6 +339,10 @@ class TerminalView(context: Context) : View(context) {
 
     /** Shows [tree] with [panes], [focusedId] being the pane that gets input. */
     fun show(tree: SplitTree, panes: Map<String, TerminalPane>, focusedId: String) {
+        // The panes a zoom hides are in the background, like other tabs' panes.
+        val shown = tree.leaves().mapTo(HashSet()) { it.id }
+        val shownPanes = panes.filterKeys { it in shown }
+        if (tree == this.tree && shownPanes == this.panes && focusedId == this.focusedId) return
         // Programs that asked to know about focus learn when it moves between panes.
         val wasFocused = focused
         if (hasWindowFocus() && wasFocused !== panes[focusedId]) {
@@ -343,9 +351,7 @@ class TerminalView(context: Context) : View(context) {
         }
         this.panes.values.forEach(::release)
         this.tree = tree
-        // The panes a zoom hides are in the background, like other tabs' panes.
-        val shown = tree.leaves().mapTo(HashSet()) { it.id }
-        this.panes = panes.filterKeys { it in shown }
+        this.panes = shownPanes
         this.focusedId = focusedId
         if (isAttachedToWindow) this.panes.values.forEach(::watch)
         invalidate()
