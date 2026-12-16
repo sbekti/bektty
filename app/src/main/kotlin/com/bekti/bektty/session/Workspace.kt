@@ -509,7 +509,8 @@ internal class Link(
             } catch (failure: Exception) {
                 // Only this writer's own cancellation ends it, never a failure that looks like one.
                 currentCoroutineContext().ensureActive()
-                while (writes.tryReceive().isSuccess) Unit
+                var queued = writes.tryReceive()
+                while (queued.isSuccess) queued = writes.tryReceive()
                 scope.launch { onLost() }
             }
         }
