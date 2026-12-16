@@ -375,7 +375,7 @@
     <string name="paste_title">Paste text with line breaks?</string>
     <string name="paste_body">Each line might run as a command.</string>
     <string name="remote_copied">%1$s copied text to the clipboard</string>
-    <string name="input_lost">What you typed didn\'t reach %1$s. Type it again once connected.</string>
+    <string name="input_lost">What you typed may not have reached %1$s. Check the terminal before you type it again.</string>
     <string name="key_left">Left arrow</string>
     <string name="key_up">Up arrow</string>
     <string name="key_down">Down arrow</string>

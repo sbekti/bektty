@@ -14,12 +14,17 @@ class LinkTest {
     private var failure: Exception? = null
     private var holding: CompletableDeferred<Unit>? = null
     private var lost = 0
+    private var connection = "A"
     private val stream = object : TerminalStream {
         override suspend fun read(): ByteArray? = null
 
         override suspend fun write(bytes: ByteArray) {
             holding?.await()
-            failure?.let { throw it }
+            // Fails once, as the connection that drops fails its write.
+            failure?.let {
+                failure = null
+                throw it
+            }
             written += bytes.decodeToString()
         }
 
@@ -28,7 +33,8 @@ class LinkTest {
         override suspend fun close() = Unit
     }
 
-    private fun TestScope.link() = Link(stream, this, onLost = { lost++ }, StandardTestDispatcher(testScheduler))
+    private fun TestScope.link() =
+        Link(stream, this, onLost = { lost++ }, route = { connection }, StandardTestDispatcher(testScheduler))
 
     @Test fun sendsWritesThatQueuedUpTogetherInOrder() = runTest {
         val link = link()
@@ -57,6 +63,25 @@ class LinkTest {
         link.send("typed".toByteArray())
         advanceUntilIdle()
         assertEquals(listOf("typed"), written)
+        link.close()
+    }
+
+    @Test fun keepsWhatWasTypedForTheConnectionThatReplacedTheOneThatFailed() = runTest {
+        val link = link()
+        holding = CompletableDeferred()
+        link.send("ls".toByteArray())
+        advanceUntilIdle()
+        link.send("\r".toByteArray())
+        // A new connection is up while the old one's write still hangs, and the user types on.
+        connection = "B"
+        link.send("pwd".toByteArray())
+        failure = ConnectFailure(ConnectFailure.Reason.Lost)
+        holding!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, lost)
+        link.send("\r".toByteArray())
+        advanceUntilIdle()
+        assertEquals(listOf("pwd", "\r"), written)
         link.close()
     }
 

@@ -123,7 +123,8 @@ abstract class Workspace internal constructor(
     var inputLost by mutableStateOf(false)
 
     /** Input for a pane, which reports typing that didn't reach the server. */
-    internal fun link(stream: TerminalInput) = Link(stream, scope, onLost = { inputLost = true })
+    internal fun link(stream: TerminalInput, route: () -> Any? = { null }) =
+        Link(stream, scope, onLost = { inputLost = true }, route)
 
     /** The columns and rows another tmux client holds the window to, while smaller than this screen. */
     var limitedTo: Pair<Int, Int>? by mutableStateOf(null)
@@ -501,36 +502,42 @@ internal class Link(
     private val stream: TerminalInput,
     private val scope: CoroutineScope,
     private val onLost: () -> Unit,
+    /** The connection that input sent now goes over, when one stream outlives several. */
+    private val route: () -> Any? = { null },
     writeContext: CoroutineContext = Dispatchers.IO
 ) {
-    private val writes = Channel<ByteArray>(Channel.UNLIMITED)
+    private class Write(val bytes: ByteArray, val route: Any?)
+
+    private val writes = Channel<Write>(Channel.UNLIMITED)
     private val writer = scope.launch(writeContext) {
-        for (bytes in writes) {
+        val waiting = ArrayDeque<Write>()
+        while (true) {
+            val first = waiting.removeFirstOrNull() ?: writes.receiveCatching().getOrNull() ?: break
+            // What queued up meanwhile for the same connection goes as one write.
+            waiting.takeQueued()
+            val batch = ByteArrayOutputStream().apply { write(first.bytes) }
+            while (waiting.firstOrNull()?.route === first.route) batch.write(waiting.removeFirst().bytes)
             try {
-                stream.write(withQueued(bytes))
+                stream.write(batch.toByteArray())
             } catch (failure: Exception) {
                 // Only this writer's own cancellation ends it, never a failure that looks like one.
                 currentCoroutineContext().ensureActive()
-                var queued = writes.tryReceive()
-                while (queued.isSuccess) queued = writes.tryReceive()
+                // What was typed after it for the same connection goes too. What was typed for the
+                // connection that replaced it stays.
+                waiting.takeQueued()
+                waiting.removeAll { it.route === first.route }
                 scope.launch { onLost() }
             }
         }
     }
 
-    private fun withQueued(first: ByteArray): ByteArray {
-        var next = writes.tryReceive().getOrNull() ?: return first
-        val joined = ByteArrayOutputStream()
-        joined.write(first)
-        while (true) {
-            joined.write(next)
-            next = writes.tryReceive().getOrNull() ?: return joined.toByteArray()
-        }
+    private fun ArrayDeque<Write>.takeQueued() {
+        while (true) add(writes.tryReceive().getOrNull() ?: return)
     }
     private var resizing: Job? = null
 
     fun send(bytes: ByteArray) {
-        writes.trySend(bytes)
+        writes.trySend(Write(bytes, route()))
     }
 
     fun resize(columns: Int, rows: Int) {

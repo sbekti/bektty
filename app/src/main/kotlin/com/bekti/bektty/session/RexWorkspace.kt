@@ -99,7 +99,7 @@ internal class RexWorkspace(
         val id = leaf.id
         val name = id.takeLast(SHORT_ID_CHARS)
         val stream = RexStream()
-        val link = link(RexInput(id))
+        val link = link(RexInput(id)) { connection }
         val pane = TerminalPane(id, leaf.rect.columns, leaf.rect.rows, answersQueries = false) { bytes ->
             link.send(bytes)
         }.also(::alertsFrom)
