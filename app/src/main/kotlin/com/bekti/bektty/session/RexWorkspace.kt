@@ -36,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -262,30 +263,23 @@ internal class RexWorkspace(
         val readers = connection.readers.values.toList()
         connection.readers.clear()
         readers.forEach { it.cancel() }
-        // Streams whose read output isn't shown yet. Resuming one would skip that output.
-        val unshown = if (ending) mutableSetOf() else blocks.values.toMutableSet()
         try {
-            // One time limit for all of it, so the waits of many panes don't add up.
+            // One time limit for all of it, so the waits of many panes don't add up. A stream whose output
+            // doesn't reach its pane in time starts afresh with a snapshot instead of resuming.
             withTimeoutOrNull(STOP_TIMEOUT_MS) {
                 readers.joinAll()
                 if (ending) {
                     blocks.values.map { async { it.stream.close() } }.awaitAll()
                     connection.control.close()
                 } else {
-                    val drained = blocks.values.map { it to async { it.stream.drain() } }
-                    for ((block, outputs) in drained) {
-                        apply(block, outputs.await())
-                        unshown -= block
-                    }
+                    blocks.values.map { block -> async { apply(block, block.stream.drain()) } }.awaitAll()
                 }
             }
         } finally {
-            // A stream with output still unshown starts afresh with a snapshot instead.
-            unshown.forEach { it.stream.forgetResume() }
-            // Whatever didn't close is dropped, so the SSH connection always goes.
-            blocks.values.forEach { it.stream.drop() }
-            connection.control.abandon()
-            connector.disconnect(connection.client)
+            // Each step runs even when one before it fails, so the SSH connection always goes.
+            blocks.values.forEach { bestEffort { it.stream.drop() } }
+            bestEffort { connection.control.abandon() }
+            bestEffort { connector.disconnect(connection.client) }
         }
     }
 
@@ -499,42 +493,54 @@ internal class RexWorkspace(
     }
 
     /**
-     * Shows [block]'s output until its stream ends. What a read returns is shown in full, even when the
-     * reader is canceled meanwhile, as the stream counts it as read when it resumes. A pane whose snapshot
+     * Shows [block]'s output until its stream ends, or until the reader is canceled. A pane whose snapshot
      * BekTTY couldn't read is repainted once its size arrives, which the snapshot is drawn at.
      */
     private suspend fun show(connection: Connection, block: Block) {
         while (true) {
+            currentCoroutineContext().ensureActive()
             val outputs = block.stream.read() ?: return
-            withContext(NonCancellable) { apply(block, outputs) }
+            apply(block, outputs)
             if (block.repainting && outputs.any { it is RexOutput.Size }) repaint(connection.control, block)
         }
     }
 
-    /** Shows [outputs] in [block]'s pane. */
+    /**
+     * Shows [outputs] in [block]'s pane. A reader canceled meanwhile stops, as another has taken its place,
+     * and the stream then starts afresh instead of resuming past what wasn't shown.
+     */
     private suspend fun apply(block: Block, outputs: List<RexOutput>) {
-        val pane = block.pane
-        for (output in outputs) {
-            when (output) {
-                is RexOutput.Bytes -> pane.receive(output.bytes)
+        try {
+            outputs.forEach { output ->
+                currentCoroutineContext().ensureActive()
+                apply(block, output)
+            }
+        } catch (cancel: CancellationException) {
+            block.stream.forgetResume()
+            throw cancel
+        }
+    }
 
-                is RexOutput.Snapshot -> {
-                    val (loaded, time) = measureTimedValue { pane.load(output.bytes) }
-                    block.repainting = !loaded
-                    if (loaded) {
-                        log.info(
-                            "stream ${block.name} loaded ${output.bytes.size / KB} KB snapshot, " +
-                                "${time.inWholeMilliseconds} ms"
-                        )
-                    } else {
-                        log.warn("stream ${block.name} sent a snapshot BekTTY can't read, repainting")
-                    }
-                }
+    private suspend fun apply(block: Block, output: RexOutput) {
+        when (output) {
+            is RexOutput.Bytes -> block.pane.receive(output.bytes)
 
-                is RexOutput.Size -> {
-                    pane.resize(output.columns, output.rows)
-                    limit()
+            is RexOutput.Snapshot -> {
+                val (loaded, time) = measureTimedValue { block.pane.load(output.bytes) }
+                block.repainting = !loaded
+                if (loaded) {
+                    log.info(
+                        "stream ${block.name} loaded ${output.bytes.size / KB} KB snapshot, " +
+                            "${time.inWholeMilliseconds} ms"
+                    )
+                } else {
+                    log.warn("stream ${block.name} sent a snapshot BekTTY can't read, repainting")
                 }
+            }
+
+            is RexOutput.Size -> {
+                block.pane.resize(output.columns, output.rows)
+                limit()
             }
         }
     }

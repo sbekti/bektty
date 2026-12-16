@@ -36,12 +36,13 @@ class TerminalPaneTest {
         assertEquals(Ghostty.Cursor.Bar, pane.terminal.frame().cursor)
     }
 
-    @Test fun keepsASnapshotItLoadedWhenTheCallerGaveUpMeanwhile() = runTest {
+    @Test fun keepsTheNewerScreenWhenTheCallerOfALoadWasReplacedMeanwhile() = runTest {
         val loading = launch(start = CoroutineStart.UNDISPATCHED) { pane.load(RexStreamTest.rexSnapshot()) }
+        // The reader that asked for the load is canceled, and its replacement shows a newer screen.
         loading.cancel()
+        pane.receive("NEW".toByteArray())
         loading.join()
-        // The terminal it read is the pane's now, not lost along the way.
-        assertEquals(80 to 24, pane.terminal.columns to pane.terminal.rows)
+        assertEquals("NEW", row(0))
     }
 
     @Test fun keepsTheScreenWhenASnapshotCantBeRead() = runTest {

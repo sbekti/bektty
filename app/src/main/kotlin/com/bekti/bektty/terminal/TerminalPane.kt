@@ -8,6 +8,9 @@ import java.io.ByteArrayOutputStream
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 
 /**
@@ -344,21 +347,26 @@ class TerminalPane(
 
     /**
      * Starts over from a Ghostty [snapshot] of the screen, history, and modes, as a new Rex stream opens
-     * with. It is read off the main thread. Returns false when it can't be read.
+     * with. It is read off the main thread. Returns false when it can't be read. Throws when the caller was
+     * canceled meanwhile, without showing it, as a newer screen may have taken its place.
      */
-    suspend fun load(snapshot: ByteArray): Boolean = withContext(NonCancellable) {
-        // Not canceled midway, even when the caller gives up meanwhile, so the terminal it reads is always
-        // kept or freed.
-        val next = withContext(Dispatchers.Default) { Ghostty.decode(snapshot, snapshot.size, historyLimit, events) }
-            ?: return@withContext false
-        if (terminal.closed) {
-            next.close()
-        } else {
+    suspend fun load(snapshot: ByteArray): Boolean {
+        val caller = currentCoroutineContext().job
+        // Not canceled midway, so the terminal it reads is always kept or freed.
+        return withContext(NonCancellable) {
+            val next = withContext(Dispatchers.Default) {
+                Ghostty.decode(snapshot, snapshot.size, historyLimit, events)
+            } ?: return@withContext false
+            if (!caller.isActive || terminal.closed) {
+                next.close()
+                caller.ensureActive()
+                return@withContext true
+            }
             replace(next.configured())
             events.title(next.title)
             changed()
+            true
         }
-        true
     }
 
     private fun replace(next: Ghostty) {

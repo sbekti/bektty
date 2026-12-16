@@ -5,6 +5,7 @@ import com.bekti.bektty.session.ConnectFailure.Reason
 import io.ktor.websocket.CloseReason
 import java.io.ByteArrayOutputStream
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -65,6 +66,7 @@ internal class RexStream {
     /**
      * Returns what the stream carried next, or null when it ended for good, as when its pane closed.
      * Throws [ConnectFailure] with [Reason.Lost] when the connection dropped. [open] then resumes it.
+     * A caller that doesn't show all of what it read calls [forgetResume].
      */
     suspend fun read(): List<RexOutput>? {
         val socket = socket ?: throw ConnectFailure(Reason.Lost)
@@ -76,8 +78,20 @@ internal class RexStream {
             if (code == CloseReason.Codes.TRY_AGAIN_LATER.code) token = null
             throw ConnectFailure(Reason.Lost, socket.closeReason?.message)
         }
+        val outputs = try {
+            checkNotNull(decoder).feed(bytes)
+        } catch (failure: Exception) {
+            // The decoder lost its place, so only a new stream can follow.
+            token = null
+            throw failure
+        }
         received += bytes.size
-        return checkNotNull(decoder).feed(bytes)
+        return outputs
+    }
+
+    /** Makes the next [open] start a new stream, with a snapshot, as a resume would skip output read and not shown. */
+    fun forgetResume() {
+        token = null
     }
 
     /**
@@ -93,6 +107,9 @@ internal class RexStream {
             }
         } catch (dropped: ConnectFailure) {
             // Nothing more can arrive, and what did is in [out].
+        } catch (cancel: CancellationException) {
+            forgetResume()
+            throw cancel
         }
         return out
     }
@@ -101,11 +118,6 @@ internal class RexStream {
     suspend fun close() {
         socket?.close()
         socket = null
-        token = null
-    }
-
-    /** Makes the next [open] start a new stream, with a snapshot, instead of resuming this one. */
-    fun forgetResume() {
         token = null
     }
 
