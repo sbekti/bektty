@@ -45,20 +45,13 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
     private var colors = IntArray(0)
     private val run = StringBuilder()
 
-    /** What to draw over the screen: a [selection], [find] matches, and how the cursor looks. */
-    class Marks(
-        val selection: Selection?,
-        val find: String?,
-        /** How many rows the view is scrolled back, to place [selection], whose rows count from the screen's top. */
-        val scrollback: Int,
-        /** Whether the pane has focus. Other panes show a hollow block cursor. */
-        val focused: Boolean,
-        /** False while a blinking cursor is off. */
-        val cursorOn: Boolean
-    )
-
-    /** Draws [rows] rows of [frame] with their top left at the canvas origin. */
-    fun draw(canvas: Canvas, frame: Ghostty.Frame, rows: Int, marks: Marks) {
+    /**
+     * Draws [rows] rows of [pane]'s screen with their top left at the canvas origin, with its selection
+     * and find matches. Unless [focused], the cursor is a hollow block. [cursorOn] is false while a
+     * blinking cursor is off.
+     */
+    fun draw(canvas: Canvas, pane: TerminalPane, rows: Int, focused: Boolean, cursorOn: Boolean) {
+        val frame = pane.terminal.frame()
         val columns = frame.columns
         if (codepoints.size != columns) {
             codepoints = IntArray(columns)
@@ -70,11 +63,12 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
                 val wide = Style.width(frame.attributes(column, row)) == Style.WIDE_TAIL
                 codepoints[column] = if (wide) Ghostty.WIDE_TAIL else frame.codepoint(column, row)
             }
-            val found = marks.find?.let { findInRow(it, codepoints) }.orEmpty()
-            val selected = selectedColumns(marks.selection, row - marks.scrollback, columns)
-            val cursorAt = if (marks.cursorOn && frame.cursorRow == row) frame.cursorColumn else -1
+            val found = pane.findQuery?.let { findInRow(it, codepoints) }.orEmpty()
+            // Selection rows count from the screen's top, so rows in view are that far back.
+            val selected = selectedColumns(pane.selection, row - pane.scrollback, columns)
+            val cursorAt = if (cursorOn && frame.cursorRow == row) frame.cursorColumn else -1
             val cursorColor = frame.cursorColor.orDefault(frame.foreground)
-            val filledCursor = frame.cursor == Ghostty.Cursor.Block && marks.focused
+            val filledCursor = frame.cursor == Ghostty.Cursor.Block && focused
             // Backgrounds, and the text color over each.
             for (column in 0 until columns) {
                 val attributes = frame.attributes(column, row)
@@ -108,7 +102,7 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
             }
             if (cursorAt >= 0 && !filledCursor) {
                 val wide = Style.width(frame.attributes(cursorAt, row)) == Style.WIDE
-                drawCursor(canvas, frame.cursor, marks.focused, cursorColor, cursorAt, if (wide) 2 else 1, top)
+                drawCursor(canvas, frame.cursor, focused, cursorColor, cursorAt, if (wide) 2 else 1, top)
             }
         }
     }

@@ -609,7 +609,7 @@ internal class TmuxClient(
     ) {
         // With no history, tmux answers a history capture with the screen's first line instead. Blank lines at
         // the end of the history are left out, as iTerm2 does: tmux doesn't bring back lines like these, which
-        // rewrapping pushed up, when the pane grows, and the emulator would.
+        // rewrapping pushed up, when the pane grows, and the terminal would.
         private val historyLines =
             if (state.historySize > 0) history.orEmpty().dropLastWhile(::isBlankLine) else emptyList()
 

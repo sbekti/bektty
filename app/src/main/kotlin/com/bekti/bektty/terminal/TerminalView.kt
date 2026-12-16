@@ -461,8 +461,7 @@ class TerminalView(context: Context) : View(context) {
                 val focused = leaf.id == focusedId
                 // Only the focused pane's cursor blinks.
                 val cursorOn = blinkOn || !(cursorBlink && focused)
-                val marks = TerminalPainter.Marks(selection, pane.findQuery, pane.scrollback, focused, cursorOn)
-                painter.draw(this, pane.terminal.frame(), rect.rows, marks)
+                painter.draw(this, pane, rect.rows, focused, cursorOn)
                 drawUnfilled(this, pane, width, height)
                 if (hovered?.first === pane) drawUnderline(this, pane, hovered.second.cells, rect.rows)
                 if (!focused && leaves.size > 1) drawRect(0f, 0f, width, height, dimPaint)

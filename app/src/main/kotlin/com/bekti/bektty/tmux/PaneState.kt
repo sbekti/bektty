@@ -1,7 +1,7 @@
 package com.bekti.bektty.tmux
 
 /**
- * A pane's terminal state as tmux reports it in [FORMAT], and the escape sequences that put an emulator
+ * A pane's terminal state as tmux reports it in [FORMAT], and the escape sequences that put a terminal
  * into that state. The fields follow iTerm2's tmux integration, named so their order doesn't matter.
  */
 internal class PaneState(private val fields: Map<String, String>) {
