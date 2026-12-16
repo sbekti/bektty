@@ -95,7 +95,6 @@ internal class RexWorkspace(
 
         val current: Boolean get() = connection === this
 
-        /** Block [blockId]'s input on this connection. */
         fun input(blockId: String): Link = inputs.getOrPut(blockId) { link(RexInput(this, blockId)) }
 
         // Each socket to Rex is a channel of the one SSH connection.
@@ -192,7 +191,6 @@ internal class RexWorkspace(
 
     override suspend fun probe(): Boolean = connection?.let { answers(it.control) } ?: true
 
-    /** Whether Rex answers on [control]. */
     private suspend fun answers(control: RexControl): Boolean = try {
         control.call("server.version")
         true

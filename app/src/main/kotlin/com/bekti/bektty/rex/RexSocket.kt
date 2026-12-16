@@ -124,7 +124,6 @@ internal class RexSocket private constructor(private val session: WebSocketSessi
         // RFC 6455, section 1.3.
         private const val ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-        /** Opens a WebSocket at [path] on [pipe] with [protocol]. */
         suspend fun open(pipe: RexPipe, path: String, protocol: String, scope: CoroutineScope): RexSocket {
             try {
                 withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { handshake(pipe, path, protocol) }

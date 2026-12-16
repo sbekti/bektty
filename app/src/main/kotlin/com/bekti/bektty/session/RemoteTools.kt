@@ -94,7 +94,6 @@ class RemoteTools internal constructor(private val connector: Connector, private
         if (forwards.none { it.isTo(port, target) }) forwards += Forward(port, target, program = null, local = null)
     }
 
-    /** Stops forwarding [forward]. */
     suspend fun stopForwarding(forward: Forward) = lock.withLock {
         val key = forward.port to forward.target
         withContext(NonCancellable) { forwarders.remove(key)?.let { runCatching { it.stop() } } }

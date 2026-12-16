@@ -82,7 +82,6 @@ class TerminalView(context: Context) : View(context) {
     /** Called when pinching asks for a text size, in sp. */
     var onFontSize: (Int) -> Unit = {}
 
-    /** Called with a link to open. */
     var onOpenLink: (String) -> Unit = { context.openLink(it) }
 
     /** The font. */

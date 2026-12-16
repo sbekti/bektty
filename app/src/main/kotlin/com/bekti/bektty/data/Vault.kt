@@ -74,7 +74,6 @@ class Vault(context: Context) {
         }
     }
 
-    /** Changes the port forwards saved for host [hostId]. */
     suspend fun updatePortForwards(hostId: String, change: (List<PortForward>) -> List<PortForward>) {
         store.updateData { data ->
             data.copy(

@@ -52,7 +52,6 @@ internal fun parsePortForward(text: String): PortForward? {
 /** True when [target] is the server itself. Each loopback address reaches it, so they count as one. */
 internal fun isServer(target: String) = target in SERVER_NAMES
 
-/** True when targets [a] and [b] are the same host. */
 internal fun sameHost(a: String, b: String) = a == b || (isServer(a) && isServer(b))
 
 /** Server [port] at [target] as people write it: the port alone on the server itself, else host:port. */

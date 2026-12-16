@@ -117,7 +117,6 @@ private fun tmux(prefix: String) = listOf(
     AgentShortcut(key, description, "$prefix, $step")
 }
 
-/** The shortcuts on [tab]. */
 internal fun shortcuts(tab: ShortcutTab, tmuxPrefix: String, custom: List<CustomKey>): List<AgentShortcut> =
     when (tab) {
         ShortcutTab.ClaudeCode -> CLAUDE_CODE

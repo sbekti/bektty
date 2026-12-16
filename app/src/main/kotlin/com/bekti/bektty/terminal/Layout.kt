@@ -127,7 +127,6 @@ sealed interface LocalLayout {
         is Split -> first.firstPane()
     }
 
-    /** Replaces pane [id] with a split of it and [newId]. */
     fun split(id: String, newId: String, horizontal: Boolean): LocalLayout = when (this) {
         is Pane -> if (this.id == id) Split(horizontal, this, Pane(newId)) else this
         is Split -> copy(first = first.split(id, newId, horizontal), second = second.split(id, newId, horizontal))
