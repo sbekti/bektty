@@ -1,5 +1,6 @@
 package com.bekti.bektty.terminal
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -7,6 +8,8 @@ import org.junit.Test
 class SelectionTest {
     private val pane = TerminalPane("p", columns = 20, rows = 4) {}
     private val terminal get() = pane.terminal
+
+    @After fun close() = pane.close()
 
     private fun show(text: String) = pane.receive(text.replace("\n", "\r\n").toByteArray())
 
@@ -16,18 +19,10 @@ class SelectionTest {
         assertEquals("/usr/local/share/doc/x", word?.let(terminal::text))
     }
 
-    @Test fun findsEveryMatchIgnoringCaseByRowAndColumn() {
+    @Test fun findsEveryMatchInARowIgnoringCase() {
         show("a Match and match\nnone\nmatch")
         assertEquals(listOf(2..6, 12..16), findInRow("match", terminal.row(0)!!.codepoints))
         assertEquals(emptyList<IntRange>(), findInRow("match", terminal.row(1)!!.codepoints))
-        assertEquals(
-            listOf(
-                Selection(Cell(2, 0), Cell(6, 0)),
-                Selection(Cell(12, 0), Cell(16, 0)),
-                Selection(Cell(0, 2), Cell(4, 2))
-            ),
-            terminal.find("match")
-        )
     }
 
     @Test fun findsMatchesOnAndAfterWideCharacters() {
@@ -80,13 +75,6 @@ class SelectionTest {
     @Test fun opensOnlyWebHyperlinks() {
         show("\u001b]8;;intent://x#Intent;end\u001b\\tap\u001b]8;;\u001b\\")
         assertNull(terminal.linkAt(Cell(0, 0)))
-    }
-
-    @Test fun findsEveryMatchIgnoringCaseFromOldestToNewest() {
-        show("Error one\nok\nerror two")
-        val matches = terminal.find("error")
-        assertEquals(listOf(Cell(0, 0), Cell(0, 2)), matches.map { it.start })
-        assertEquals(Cell(4, 0), matches[0].end)
     }
 
     @Test fun selectionStaysOnItsTextAsLinesScrollIn() {

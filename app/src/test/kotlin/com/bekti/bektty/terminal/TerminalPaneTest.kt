@@ -3,6 +3,7 @@ package com.bekti.bektty.terminal
 import android.view.KeyEvent
 import com.bekti.bektty.rex.RexStreamTest
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,6 +13,8 @@ class TerminalPaneTest {
     private val sent = mutableListOf<String>()
     private var now = 0L
     private val pane = TerminalPane("p", columns = 20, rows = 3, clock = { now }) { sent += it.decodeToString() }
+
+    @After fun close() = pane.close()
 
     private fun row(index: Int, of: TerminalPane = pane) =
         of.terminal.text(Selection(Cell(0, index), Cell(of.terminal.columns - 1, index)))
@@ -82,6 +85,11 @@ class TerminalPaneTest {
         assertEquals("b", row(-pane.scrollback))
         pane.receive("\r\nf".toByteArray())
         assertEquals("b", row(-pane.scrollback))
+        // Back on the live screen, the view follows new output again.
+        pane.scrollBy(-pane.scrollback)
+        pane.receive("\r\ng".toByteArray())
+        assertEquals("g", row(2))
+        assertEquals(0, pane.scrollback)
     }
 
     @Test fun passesOnNotificationsAndTheBell() {
@@ -147,11 +155,13 @@ class TerminalPaneTest {
     @Test fun cropsTheAlternateScreenOnResizeAsTmuxDoes() {
         val wide = TerminalPane("w", columns = 10, rows = 4) {}
         wide.receive("\u001b[?1049h\u001b[H0123456789\r\nsecond\u001b[4;1H".toByteArray())
+        assertTrue(wide.terminal.alternateScreen)
         wide.resize(5, 3)
         // Lines are cut, not rewrapped, and the row below the cursor goes first. Here there is none,
         // so the top row goes.
         assertEquals(listOf("secon", "", ""), (0..2).map { row(it, wide) })
         assertEquals(2, wide.terminal.frame().cursorRow)
+        wide.close()
     }
 
     @Test fun typingReturnsToTheLiveScreen() {
@@ -211,11 +221,12 @@ class TerminalPaneTest {
         assertEquals(listOf("\u001b[?2026;2\$y", "\u001b[?2026;1\$y"), sent)
     }
 
-    @Test fun sendsABracketedPasteAsOneWrite() {
+    @Test fun pastesNewLinesAsEnterUnlessTheProgramBracketsPastes() {
+        pane.paste("one\ntwo")
         pane.receive("\u001b[?2004h".toByteArray())
         pane.paste("one\ntwo")
         // Inside the brackets the program reads the text as typed, so new lines stay as they are, as Ghostty sends them.
-        assertEquals(listOf("\u001b[200~one\ntwo\u001b[201~"), sent)
+        assertEquals(listOf("one\rtwo", "\u001b[200~one\ntwo\u001b[201~"), sent)
     }
 
     @Test fun reloadingKeepsTheViewAsFarBackInHistory() {

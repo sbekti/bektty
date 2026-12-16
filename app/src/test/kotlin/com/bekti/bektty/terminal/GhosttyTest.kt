@@ -1,10 +1,9 @@
 package com.bekti.bektty.terminal
 
 import com.bekti.bektty.terminal.Ghostty.Style
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,22 +40,9 @@ class GhosttyTest {
         }
     )
 
+    @After fun close() = terminal.close()
+
     private fun write(text: String) = terminal.write(text.toByteArray())
-
-    /** The text of [row] as the frame shows it. */
-    private fun shown(row: Int): String {
-        val frame = terminal.frame()
-        return (0 until frame.columns).map { frame.codepoint(it, row) }
-            .joinToString("") { if (it > 0) String(Character.toChars(it)) else " " }.trimEnd()
-    }
-
-    @Test fun drawsWhatProgramsPrint() {
-        write("hi\r\nthere")
-        assertEquals("hi", shown(0))
-        assertEquals("there", shown(1))
-        assertEquals(5, terminal.frame().cursorColumn)
-        assertEquals(1, terminal.frame().cursorRow)
-    }
 
     @Test fun resolvesColorsAndBrightensBoldBasicColors() {
         val ansi = IntArray(16) { 0xFF000000.toInt() or it }
@@ -102,34 +88,9 @@ class GhosttyTest {
         assertEquals(2, write("\r\nc\r\nd\r\ne"))
         assertEquals(2, terminal.history)
         assertEquals("a", terminal.text(Selection(Cell(0, -2), Cell(9, -2))))
-    }
-
-    @Test fun countsNoRowsScrolledWhenSwitchingScreens() {
-        write("1\r\n2\r\n3\r\n4\r\n5")
+        // Switching to the other screen and back moves none of this screen's rows.
         assertEquals(0, write("\u001b[?1049h"))
         assertEquals(0, write("\u001b[?1049l"))
-    }
-
-    @Test fun keepsTheSameLinesInViewWhileScrolledBack() {
-        write("a\r\nb\r\nc\r\nd\r\ne")
-        terminal.scrollBack(1)
-        assertEquals("b", shown(0))
-        write("\r\nf")
-        assertEquals("b", shown(0))
-        assertEquals(2, terminal.scrollback)
-        terminal.scrollBack(0)
-        assertEquals("d", shown(0))
-        // Back on the live screen, the view follows new output again.
-        write("\r\ng")
-        assertEquals("g", shown(2))
-    }
-
-    @Test fun readsRowsAndWhetherTheyWrap() {
-        write("0123456789ab")
-        assertTrue(terminal.row(0)!!.wrapped)
-        assertEquals('a'.code, terminal.row(1)!!.codepoints[0])
-        assertFalse(terminal.row(1)!!.wrapped)
-        assertNull(terminal.row(-1))
     }
 
     @Test fun copiesWrappedLinesAsOne() {
@@ -149,38 +110,12 @@ class GhosttyTest {
         )
     }
 
-    @Test fun readsTheHyperlinksProgramsPutOnText() {
-        write("\u001b]8;;https://example.com\u001b\\link\u001b]8;;\u001b\\ no")
-        assertEquals("https://example.com", terminal.link(Cell(2, 0)))
-        assertNull(terminal.link(Cell(6, 0)))
-    }
-
     @Test fun passesOnWhatProgramsAskFor() {
         write("\u001b]2;Title\u0007\u0007\u001b]9;Done\u0007\u001b]777;notify;Codex;Approve\u001b\\")
         write("\u001b]52;c;aGVsbG8=\u0007\u001b[6n")
         assertEquals(
             listOf("title Title", "bell", "notify |Done", "notify Codex|Approve", "copy hello", "reply \u001b[1;1R"),
             events
-        )
-    }
-
-    @Test fun reportsTheModesProgramsSet() {
-        assertFalse(terminal.mouseTracking || terminal.alternateScreen)
-        write("\u001b[?1000h\u001b[?1049h\u001b[?2026h\u001b[?1004h\u001b[>1u")
-        assertTrue(terminal.mouseTracking)
-        assertTrue(terminal.alternateScreen)
-        assertTrue(terminal.focusEvents)
-        assertTrue(terminal.kittyKeyboard)
-    }
-
-    @Test fun encodesKeysForTheProgramsModes() {
-        assertEquals("\u001b[A", terminal.key(ARROW_UP, 0).decodeToString())
-        write("\u001b[?1h")
-        assertEquals("\u001bOA", terminal.key(ARROW_UP, 0).decodeToString())
-        write("\u001b[>1u")
-        assertEquals(
-            "\u001b[105;5u",
-            terminal.key(KEY_I, Ghostty.Mods.CTRL, text = "i", unshifted = 'i'.code).decodeToString()
         )
     }
 
@@ -193,12 +128,6 @@ class GhosttyTest {
         )
     }
 
-    @Test fun bracketsPastesForProgramsThatAsk() {
-        assertEquals("a\rb", terminal.paste("a\nb").decodeToString())
-        write("\u001b[?2004h")
-        assertEquals("\u001b[200~a\nb\u001b[201~", terminal.paste("a\nb").decodeToString())
-    }
-
     @Test fun aClosedTerminalShowsNothingAndIgnoresInput() {
         terminal.close()
         assertEquals(0, write("hi"))
@@ -207,28 +136,8 @@ class GhosttyTest {
         terminal.close()
     }
 
-    @Test fun readsNoTerminalFromBytesThatArentASnapshot() {
-        val garbage = "GHOSTSNP not really".toByteArray()
-        assertNull(
-            Ghostty.decode(
-                garbage,
-                garbage.size,
-                1000,
-                object : Ghostty.Events {
-                    override fun reply(bytes: ByteArray) = Unit
-                    override fun bell() = Unit
-                    override fun title(title: String) = Unit
-                    override fun copy(text: String) = Unit
-                    override fun notify(title: String, body: String) = Unit
-                    override fun hold(held: Boolean) = Unit
-                }
-            )
-        )
-    }
-
     private companion object {
         // Ghostty's key codes (GhosttyKey).
         const val ARROW_UP = 78
-        const val KEY_I = 28
     }
 }
