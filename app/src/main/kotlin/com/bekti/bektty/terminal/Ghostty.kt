@@ -3,7 +3,6 @@ package com.bekti.bektty.terminal
 import androidx.annotation.Keep
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.IntBuffer
 
 /**
  * One terminal from Ghostty's terminal library, libghostty-vt: the screen and its history, and the
@@ -41,8 +40,10 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     private var handle = 0L
     private val state = IntArray(STATE_INTS)
 
-    // Made on the first draw, and grown as frames need.
+    // Made on the first draw, and grown as frames need: the buffer the library fills, and its ints copied into
+    // an array, which reads much faster cell by cell.
     private var frame: ByteBuffer? = null
+    private var frameInts = IntArray(0)
 
     // The last row read, until the screen changes, as word and link lookups read one row cell by cell.
     private var rowCache: Pair<Int, Row>? = null
@@ -120,7 +121,10 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
             used = nativeFrame(handle, buffer, live = false)
         }
         frame = buffer
-        return if (used > 0) Frame(buffer.asIntBuffer()) else Frame.EMPTY
+        if (used <= 0) return Frame.EMPTY
+        if (frameInts.size < used) frameInts = IntArray(buffer.capacity() / Int.SIZE_BYTES)
+        buffer.asIntBuffer().get(frameInts, 0, used)
+        return Frame(frameInts)
     }
 
     private fun frameBuffer(ints: Int) = ByteBuffer.allocateDirect(ints * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
@@ -213,7 +217,7 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     class Row(val codepoints: IntArray, val wrapped: Boolean)
 
     /** One frame of the screen, as [frame] copied it. Colors are 0xAARRGGBB, 0 for the default. */
-    class Frame internal constructor(private val ints: IntBuffer) {
+    class Frame internal constructor(private val ints: IntArray) {
         val columns: Int get() = ints[0]
         val rows: Int get() = ints[1]
         val background: Int get() = ints[2]
@@ -250,7 +254,7 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
         }
 
         companion object {
-            internal val EMPTY = Frame(IntBuffer.wrap(IntArray(HEADER_INTS + 1).also { it[HEADER_INTS] = -1 }))
+            internal val EMPTY = Frame(IntArray(HEADER_INTS + 1).also { it[HEADER_INTS] = -1 })
         }
     }
 
