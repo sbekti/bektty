@@ -5,6 +5,11 @@ This product includes software from these projects:
 
 - Termux terminal emulator (https://github.com/termux/termux-app),
   Apache License 2.0. Vendored in termux/, see termux/README.md.
+- Ghostty's terminal library, libghostty-vt 1.1.0 (https://ghostty.org),
+  MIT License, with the code it links: Highway 1.2.0 (Apache License 2.0 or
+  BSD 3-Clause License), simdutf 9.0.0 (Apache License 2.0 or MIT License),
+  uucode 0.2.0 (MIT License and Unicode License v3), translate-c 2.0.0
+  (MIT License), and Wuffs 0.4.0-alpha.10 (Apache License 2.0 or MIT License).
 - Eternal Terminal 7.1.1 (https://github.com/MisterTea/EternalTerminal),
   Apache License 2.0, with its bundled third-party libraries.
 - OpenSSL 4.1 (https://www.openssl.org), Apache License 2.0.

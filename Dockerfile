@@ -1,4 +1,4 @@
-# Build toolchain for BekTTY: JDK, Android SDK, NDK, and CMake, at pinned versions.
+# Build toolchain for BekTTY: JDK, Android SDK, NDK, CMake, Go, and Zig, at pinned versions.
 FROM eclipse-temurin:25-jdk-noble@sha256:847485bed395e7159821278f62e75615f5ecb3b963d81f39c0cb768af7d96215
 
 RUN apt-get update && \
@@ -34,6 +34,14 @@ RUN curl --retry 3 -fsSLo /tmp/go.tar.gz https://go.dev/dl/go1.27.4.linux-amd64.
     echo '7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  /tmp/go.tar.gz' | sha256sum -c - && \
     tar xzf /tmp/go.tar.gz -C /usr/local && \
     rm /tmp/go.tar.gz
+
+# Zig, for the Ghostty terminal library (native/build-ghostty). libghostty-vt 1.1 needs Zig 0.17.
+ENV PATH="/opt/zig:${PATH}"
+RUN curl --retry 3 -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz && \
+    echo '3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /tmp/zig.tar.xz' | sha256sum -c - && \
+    mkdir /opt/zig && \
+    tar xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && \
+    rm /tmp/zig.tar.xz
 
 ENTRYPOINT ["/usr/local/bin/entrypoint"]
 WORKDIR /project

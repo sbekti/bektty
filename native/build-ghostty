@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Builds the Ghostty terminal library (libghostty-vt) from its release tarball with Zig, then
+# links BekTTY's JNI layer (native/ghostty-jni.c) with it into
+# build/native-libs/<abi>/libbektty-vt.so. "host" builds a Linux copy into build/native/host
+# for the JVM unit tests. Runs inside the build image (see scripts/build-apk).
+# Usage: native/build-ghostty [arm64-v8a|x86_64|host]
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+abi="${1:-arm64-v8a}"
+case "$abi" in
+    arm64-v8a) target=aarch64-linux-android ;;
+    x86_64) target=x86_64-linux-android ;;
+    host) target=x86_64-linux-gnu ;;
+    *) echo 'Usage: native/build-ghostty [arm64-v8a|x86_64|host]' >&2; exit 2 ;;
+esac
+version=1.1.0
+api=31
+ndk="$ANDROID_HOME/ndk/30.0.16248370"
+release="https://release.files.ghostty.org/libghostty-vt/$version"
+work="$root/build/native/ghostty-$version-$abi"
+mkdir -p "$work"
+cd "$work"
+
+# fetch NAME SHA256: download and verify a release tarball once, then unpack it.
+fetch() {
+    [[ -d "$1" ]] && return
+    curl --retry 3 -fsSLo "$1.tar.gz" "$release/$1.tar.gz"
+    echo "$2  $1.tar.gz" | sha256sum -c --quiet -
+    tar xzf "$1.tar.gz"
+    rm "$1.tar.gz"
+}
+
+if [[ ! -f lib/lib/libghostty-vt.a ]]; then
+    fetch "libghostty-vt-$version" e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
+    fetch "libghostty-vt-$version-deps" a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8
+    zig_target="$target"
+    [[ "$abi" == host ]] || zig_target="$target.$api"
+    # The build reads its Zig packages from the deps tarball only, and needs an empty cache for that.
+    rm -rf zig-cache
+    (cd "libghostty-vt-$version"
+        ANDROID_NDK_HOME="$ndk" ZIG_GLOBAL_CACHE_DIR="$work/zig-cache" zig build --prefix "$work/lib" \
+            --system "../libghostty-vt-$version-deps" -Doptimize=ReleaseFast -Dcpu=baseline \
+            -Dtarget="$zig_target" -Dstrip=true)
+    rm -rf zig-cache "libghostty-vt-$version" "libghostty-vt-$version-deps"
+fi
+
+# Only the JNI functions are exported. 16 KB pages, as Android 15 and later expect.
+flags=(-shared -fPIC -O2 -std=c11 -Wall -Werror -I"$work/lib/include" "$root/native/ghostty-jni.c"
+    "$work/lib/lib/libghostty-vt.a" -Wl,--exclude-libs,ALL -Wl,--gc-sections)
+if [[ "$abi" == host ]]; then
+    out="$root/build/native/host"
+    mkdir -p "$out"
+    cc "${flags[@]}" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -lm -lpthread -o "$out/libbektty-vt.so"
+else
+    out="$root/build/native-libs/$abi"
+    mkdir -p "$out"
+    "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --target="$target$api" "${flags[@]}" \
+        -Wl,-z,max-page-size=16384 -lm -o "$out/libbektty-vt.so"
+    "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$out/libbektty-vt.so"
+fi

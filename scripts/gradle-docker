@@ -5,7 +5,7 @@
 # installed app signed with the real one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-image=bektty-build:4
+image=bektty-build:5
 signing="${XDG_DATA_HOME:-$HOME/.local/share}/bektty"
 docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" .
 if [[ ! -f "$signing/signing.p12" ]]; then

@@ -51,8 +51,15 @@ android {
     }
 
     buildFeatures { compose = true }
-    // The Eternal Terminal and Tailscale libraries, built by native/build-et and native/build-tailscale.
+    // The Eternal Terminal, Tailscale, and Ghostty libraries, built by the scripts in native/.
     sourceSets.getByName("main").jniLibs.directories += "../build/native-libs"
+    // Unit tests run the Ghostty library built for the build machine by native/build-ghostty host.
+    val hostLibraries = rootDir.resolve("build/native/host")
+    testOptions.unitTests.all {
+        it.inputs.dir(hostLibraries)
+        it.systemProperty("java.library.path", hostLibraries.path)
+        it.jvmArgs("--enable-native-access=ALL-UNNAMED")
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
