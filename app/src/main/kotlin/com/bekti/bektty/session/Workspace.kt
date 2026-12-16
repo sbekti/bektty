@@ -516,7 +516,9 @@ internal class Link(
             // What queued up meanwhile for the same connection goes as one write.
             waiting.takeQueued()
             val batch = ByteArrayOutputStream().apply { write(first.bytes) }
-            while (waiting.firstOrNull()?.route === first.route) batch.write(waiting.removeFirst().bytes)
+            while (waiting.isNotEmpty() && waiting.first().route === first.route) {
+                batch.write(waiting.removeFirst().bytes)
+            }
             try {
                 stream.write(batch.toByteArray())
             } catch (failure: Exception) {

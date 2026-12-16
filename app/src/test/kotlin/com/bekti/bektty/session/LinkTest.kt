@@ -48,6 +48,15 @@ class LinkTest {
         link.close()
     }
 
+    @Test fun writesForAStreamThatOneConnectionOwns() = runTest {
+        // As for tmux and plain SSH, which make a new link for each connection.
+        val link = Link(stream, this, onLost = { lost++ }, writeContext = StandardTestDispatcher(testScheduler))
+        link.send("a".toByteArray())
+        advanceUntilIdle()
+        assertEquals(listOf("a"), written)
+        link.close()
+    }
+
     @Test fun dropsWhatWasTypedBehindAFailedWriteAndSaysSo() = runTest {
         val link = link()
         holding = CompletableDeferred()
