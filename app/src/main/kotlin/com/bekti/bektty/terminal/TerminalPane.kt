@@ -13,13 +13,16 @@ import kotlinx.coroutines.withContext
 /**
  * One terminal: the [terminal] that holds its screen and history, and where its input goes.
  * Lives as long as its pane, across screen rotation and window resizing, until [close].
- * [paste] sends pasted text, when the server should bracket it rather than this terminal.
+ * [paste] sends pasted text, when the server should bracket it rather than this terminal. Unless
+ * [answersQueries], the program's queries, such as for the cursor position, get no answer from here:
+ * a server that runs its own terminal for the program, as tmux and Rex do, answers them itself.
  */
 class TerminalPane(
     val id: String,
     columns: Int,
     rows: Int,
     private var paste: ((String) -> Unit)? = null,
+    private val answersQueries: Boolean = true,
     /** Milliseconds on a clock that only moves forward. */
     private val clock: () -> Long = { System.nanoTime().nanoseconds.inWholeMilliseconds },
     private var send: (ByteArray) -> Unit
@@ -82,7 +85,9 @@ class TerminalPane(
 
     private val events = object : Ghostty.Events {
         // Answers to the program's queries, such as cursor position reports.
-        override fun reply(bytes: ByteArray) = deliver(bytes)
+        override fun reply(bytes: ByteArray) {
+            if (answersQueries) deliver(bytes)
+        }
 
         override fun bell() {
             viewers.lastOrNull()?.bell()

@@ -520,7 +520,14 @@ internal class TmuxClient(
                 if (existing == null && resumed) paused += id
                 if (existing == null) {
                     panes[id] = reused(id, leaf.rect.columns, leaf.rect.rows)
-                        ?: TerminalPane(id, leaf.rect.columns, leaf.rect.rows, { paste(id, it) }) { sendKeys(id, it) }
+                        ?: TerminalPane(
+                            id,
+                            leaf.rect.columns,
+                            leaf.rect.rows,
+                            paste = { paste(id, it) },
+                            answersQueries = false,
+                            send = { sendKeys(id, it) }
+                        )
                     // While quiet, a new pane loads once quiet ends, like the others.
                     if (quiet) pause(listOf(id)) else load(id)
                 } else {

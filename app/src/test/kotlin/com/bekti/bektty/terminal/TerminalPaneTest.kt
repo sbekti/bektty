@@ -50,6 +50,18 @@ class TerminalPaneTest {
         assertEquals("old", row(0))
     }
 
+    @Test fun answersQueriesUnlessTheServerAnswersThemItself() {
+        pane.receive("ab\u001b[6n".toByteArray())
+        assertEquals(listOf("\u001b[1;3R"), sent)
+        // A tmux or Rex server runs its own terminal for the program, which already answered.
+        val copy = mutableListOf<String>()
+        val replica = TerminalPane("r", columns = 20, rows = 3, answersQueries = false) { copy += it.decodeToString() }
+        replica.receive("ab\u001b[6n\u001b[c".toByteArray())
+        replica.paste("x")
+        assertEquals(listOf("x"), copy)
+        replica.close()
+    }
+
     @Test fun reportsKeysWithTheKittyProtocolOnceAProgramTurnsItOn() {
         fun press(keyCode: Int, mods: Int = 0, text: String? = null, unshifted: Int = 0): String? {
             sent.clear()
