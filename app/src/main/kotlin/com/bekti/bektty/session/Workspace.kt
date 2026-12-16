@@ -402,7 +402,8 @@ abstract class Workspace internal constructor(
                     started = true
                     status = Status.Connected
                     log.info("connected")
-                    launch { if (first) forwardSavedPorts() else tools.restoreForwards() }
+                    // Not part of connecting, so a drop while ports come back still reconnects.
+                    scope.launch { if (first) forwardSavedPorts() else tools.restoreForwards() }
                     return@launch
                 } catch (cancel: CancellationException) {
                     throw cancel

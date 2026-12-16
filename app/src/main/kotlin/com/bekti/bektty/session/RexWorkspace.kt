@@ -125,6 +125,9 @@ internal class RexWorkspace(
             claimed.clear()
             requested.clear()
         }
+        // The view attaching returns is the truth, even at a lower revision, as after Rex restarted or for
+        // another session.
+        revision = -1
         show(attach(control))
         if (tabs.isEmpty()) newTab()
         events = scope.launch { follow(control) }
@@ -542,9 +545,15 @@ internal class RexWorkspace(
         }
 
         override suspend fun resize(columns: Int, rows: Int) {
-            blockCall(paneId, "resize") {
-                put("columns", columns)
-                put("rows", rows)
+            try {
+                blockCall(paneId, "resize") {
+                    put("columns", columns)
+                    put("rows", rows)
+                }
+            } catch (failure: Exception) {
+                // Not resized, so the next layout asks again, even for the same size.
+                if (requested[paneId] == columns to rows) requested -= paneId
+                throw failure
             }
         }
 
@@ -568,9 +577,13 @@ internal class RexWorkspace(
         val ids = tab.panes.keys - claimed
         if (ids.isEmpty() || control == null) return
         claimed += ids
-        act("session.own_block") {
-            putJsonArray("block_ids") { ids.forEach { add(JsonPrimitive(it)) } }
-            put("mode", "take")
+        scope.launch {
+            val taken = perform("session.own_block") {
+                putJsonArray("block_ids") { ids.forEach { add(JsonPrimitive(it)) } }
+                put("mode", "take")
+            }
+            // Not taken, so the next time the tab shows tries again.
+            if (taken == null) claimed -= ids
         }
     }
 
