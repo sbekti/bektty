@@ -36,10 +36,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -260,20 +260,27 @@ internal class RexWorkspace(
         connection.jobs.forEach { it.cancel() }
         val readers = connection.readers.values.toList()
         connection.readers.clear()
-        readers.forEach { it.cancelAndJoin() }
+        readers.forEach { it.cancel() }
+        // Streams whose read output isn't shown yet. Resuming one would skip that output.
+        val unshown = if (ending) mutableSetOf() else blocks.values.toMutableSet()
         try {
             // One time limit for all of it, so the waits of many panes don't add up.
             withTimeoutOrNull(STOP_TIMEOUT_MS) {
+                readers.joinAll()
                 if (ending) {
                     blocks.values.map { async { it.stream.close() } }.awaitAll()
                     connection.control.close()
                 } else {
                     val drained = blocks.values.map { it to async { it.stream.drain() } }
-                    // A repaint waits for the next connection: this one is going away.
-                    drained.forEach { (block, outputs) -> apply(block, outputs.await(), repaintOn = null) }
+                    for ((block, outputs) in drained) {
+                        apply(block, outputs.await())
+                        unshown -= block
+                    }
                 }
             }
         } finally {
+            // A stream with output still unshown starts afresh with a snapshot instead.
+            unshown.forEach { it.stream.forgetResume() }
             // Whatever didn't close is dropped, so the SSH connection always goes.
             blocks.values.forEach { it.stream.drop() }
             connection.control.abandon()
@@ -489,17 +496,19 @@ internal class RexWorkspace(
 
     /**
      * Shows [block]'s output until its stream ends. What a read returns is shown in full, even when the
-     * reader is canceled meanwhile, as the stream counts it as read when it resumes.
+     * reader is canceled meanwhile, as the stream counts it as read when it resumes. A pane whose snapshot
+     * BekTTY couldn't read is repainted once its size arrives, which the snapshot is drawn at.
      */
     private suspend fun show(connection: Connection, block: Block) {
         while (true) {
             val outputs = block.stream.read() ?: return
-            withContext(NonCancellable) { apply(block, outputs, repaintOn = connection.control) }
+            withContext(NonCancellable) { apply(block, outputs) }
+            if (block.repainting && outputs.any { it is RexOutput.Size }) repaint(connection.control, block)
         }
     }
 
-    /** Shows [outputs] in [block]'s pane. A pane to repaint is repainted on [repaintOn], if given. */
-    private suspend fun apply(block: Block, outputs: List<RexOutput>, repaintOn: RexControl?) {
+    /** Shows [outputs] in [block]'s pane. */
+    private suspend fun apply(block: Block, outputs: List<RexOutput>) {
         val pane = block.pane
         for (output in outputs) {
             when (output) {
@@ -507,6 +516,7 @@ internal class RexWorkspace(
 
                 is RexOutput.Snapshot -> {
                     val (loaded, time) = measureTimedValue { pane.load(output.bytes) }
+                    block.repainting = !loaded
                     if (loaded) {
                         log.info(
                             "stream ${block.name} loaded ${output.bytes.size / KB} KB snapshot, " +
@@ -514,14 +524,11 @@ internal class RexWorkspace(
                         )
                     } else {
                         log.warn("stream ${block.name} sent a snapshot BekTTY can't read, repainting")
-                        block.repainting = true
                     }
                 }
 
-                // The size comes right after a new stream's snapshot, so a repaint draws at that size.
                 is RexOutput.Size -> {
                     pane.resize(output.columns, output.rows)
-                    if (repaintOn != null && block.repainting) repaint(repaintOn, block)
                     limit()
                 }
             }

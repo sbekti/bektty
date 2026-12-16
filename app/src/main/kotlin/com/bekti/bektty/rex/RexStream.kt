@@ -104,6 +104,11 @@ internal class RexStream {
         token = null
     }
 
+    /** Makes the next [open] start a new stream, with a snapshot, instead of resuming this one. */
+    fun forgetResume() {
+        token = null
+    }
+
     /** Drops the connection and keeps the stream, which [open] resumes within Rex's resume window. */
     suspend fun drop() {
         socket?.abandon()

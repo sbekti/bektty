@@ -324,6 +324,7 @@ class TerminalPane(
      * Unlike [receive], this isn't new output.
      */
     fun restore(content: ByteArray) {
+        if (terminal.closed) return
         val kept = scrollback
         replace(newTerminal(terminal.columns, terminal.rows))
         append(content)
