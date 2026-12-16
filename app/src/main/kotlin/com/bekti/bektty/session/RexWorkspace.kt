@@ -444,9 +444,16 @@ internal class RexWorkspace(
         }
     }
 
-    /** Shows the stream's output in [pane] until the pane closes. The view then takes it away. */
+    /**
+     * Shows the stream's output in [pane] until the pane closes. The view then takes it away. What a read
+     * returns is shown in full, even when the reader is canceled meanwhile, as the stream counts it as
+     * read when it resumes.
+     */
     private suspend fun show(pane: TerminalPane, stream: RexStream) {
-        while (true) apply(pane, stream.read() ?: return)
+        while (true) {
+            val outputs = stream.read() ?: return
+            withContext(NonCancellable) { apply(pane, outputs) }
+        }
     }
 
     private suspend fun apply(pane: TerminalPane, outputs: List<RexOutput>, repaint: Boolean = true) {

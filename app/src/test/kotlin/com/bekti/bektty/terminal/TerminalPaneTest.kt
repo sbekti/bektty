@@ -2,6 +2,8 @@ package com.bekti.bektty.terminal
 
 import android.view.KeyEvent
 import com.bekti.bektty.rex.RexStreamTest
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -32,6 +34,14 @@ class TerminalPaneTest {
         pane.paste("x")
         assertEquals("\u001b[200~x\u001b[201~", sent.last())
         assertEquals(Ghostty.Cursor.Bar, pane.terminal.frame().cursor)
+    }
+
+    @Test fun keepsASnapshotItLoadedWhenTheCallerGaveUpMeanwhile() = runTest {
+        val loading = launch(start = CoroutineStart.UNDISPATCHED) { pane.load(RexStreamTest.rexSnapshot()) }
+        loading.cancel()
+        loading.join()
+        // The terminal it read is the pane's now, not lost along the way.
+        assertEquals(80 to 24, pane.terminal.columns to pane.terminal.rows)
     }
 
     @Test fun keepsTheScreenWhenASnapshotCantBeRead() = runTest {

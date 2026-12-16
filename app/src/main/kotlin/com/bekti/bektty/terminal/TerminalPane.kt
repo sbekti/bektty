@@ -333,11 +333,11 @@ class TerminalPane(
      * Starts over from a Ghostty [snapshot] of the screen, history, and modes, as a new Rex stream opens
      * with. It is read off the main thread. Returns false when it can't be read.
      */
-    suspend fun load(snapshot: ByteArray): Boolean {
-        // Not canceled midway, so the terminal it reads is always freed or kept.
-        val next = withContext(Dispatchers.Default + NonCancellable) {
-            Ghostty.decode(snapshot, snapshot.size, historyLimit, events)
-        } ?: return false
+    suspend fun load(snapshot: ByteArray): Boolean = withContext(NonCancellable) {
+        // Not canceled midway, even when the caller gives up meanwhile, so the terminal it reads is always
+        // kept or freed.
+        val next = withContext(Dispatchers.Default) { Ghostty.decode(snapshot, snapshot.size, historyLimit, events) }
+            ?: return@withContext false
         if (terminal.closed) {
             next.close()
         } else {
@@ -345,7 +345,7 @@ class TerminalPane(
             events.title(next.title)
             changed()
         }
-        return true
+        true
     }
 
     private fun replace(next: Ghostty) {
