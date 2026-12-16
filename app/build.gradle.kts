@@ -51,6 +51,10 @@ android {
     }
 
     buildFeatures { compose = true }
+    // Library files nothing reads at run time: Kotlin's reflection data, the coroutines debug agent's
+    // probes and protobuf's schema sources.
+    packaging.resources.excludes +=
+        listOf("**/*.kotlin_builtins", "DebugProbesKt.bin", "google/protobuf/*.proto")
     // The Eternal Terminal, Tailscale, and Ghostty libraries, built by the scripts in native/.
     sourceSets.getByName("main").jniLibs.directories += "../build/native-libs"
     // Unit tests run the Ghostty library built for the build machine by native/build-ghostty host.
