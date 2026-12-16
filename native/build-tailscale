@@ -23,9 +23,14 @@ mkdir -p "$out"
 cd "$root/native/tailscale"
 # The routing rule has no cgo, so its tests run here, on the build machine.
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test ./routing
-# 16 KB pages, as Android 15 and later expect. ts_omit_logtail leaves out Tailscale's log upload,
-# as BekTTY sends no telemetry.
-go build -buildmode=c-shared -trimpath -tags ts_omit_logtail \
+# Only the Tailscale features BekTTY's node uses are built in: direct and port-mapped connections,
+# MagicDNS, subnet routes, tailnet lock, the status bus tsnet waits on, Android's network discovery,
+# the cached network map, health, fallback TLS roots and receive offload. Log upload is left out, as
+# BekTTY sends no telemetry.
+tags=$(GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go run tailscale.com/cmd/featuretags --min --tsnet \
+    --add=nattraversal,portmapper,dns,useroutes,tailnetlock,ipnbus,androidbin,cachenetmap,health,bakedroots,gro)
+# 16 KB pages, as Android 15 and later expect.
+go build -buildmode=c-shared -trimpath -tags "$tags" \
     -ldflags='-s -w -extldflags=-Wl,-z,max-page-size=16384' \
     -o "$out/libbektty-tailscale.so"
 rm "$out/libbektty-tailscale.h"
