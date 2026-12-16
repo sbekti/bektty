@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.ByteArrayOutputStream
 import kotlin.time.Duration.Companion.nanoseconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * One terminal: the [terminal] that holds its screen and history, and where its input goes.
@@ -102,7 +105,9 @@ class TerminalPane(
     var terminal = newTerminal(columns, rows)
         private set
 
-    private fun newTerminal(columns: Int, rows: Int) = Ghostty.create(columns, rows, HISTORY_ROWS, events).apply {
+    private fun newTerminal(columns: Int, rows: Int) = Ghostty.create(columns, rows, HISTORY_ROWS, events).configured()
+
+    private fun Ghostty.configured() = apply {
         setColors(scheme.foreground, scheme.background, scheme.cursor, scheme.ansi)
         setDefaultCursor(cursor)
     }
@@ -289,6 +294,25 @@ class TerminalPane(
             terminal.scrollBack(kept)
             changed()
         }
+    }
+
+    /**
+     * Starts over from a Ghostty [snapshot] of the screen, history, and modes, as a new Rex stream opens
+     * with. It is read off the main thread. Returns false when it can't be read.
+     */
+    suspend fun load(snapshot: ByteArray): Boolean {
+        // Not canceled midway, so the terminal it reads is always freed or kept.
+        val next = withContext(Dispatchers.Default + NonCancellable) {
+            Ghostty.decode(snapshot, snapshot.size, HISTORY_ROWS, events)
+        } ?: return false
+        if (terminal.closed) {
+            next.close()
+        } else {
+            replace(next.configured())
+            events.title(next.title)
+            changed()
+        }
+        return true
     }
 
     private fun replace(next: Ghostty) {

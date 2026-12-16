@@ -17,11 +17,8 @@ internal sealed interface RexOutput {
     /** What the terminal's program printed. */
     class Bytes(val bytes: ByteArray) : RexOutput
 
-    /**
-     * A new stream's snapshot ended. BekTTY's emulator can't load Ghostty snapshots, so the pane is painted
-     * with `com.superlogical.terminal.format` instead. A [Size] follows at once.
-     */
-    data object SnapshotEnd : RexOutput
+    /** The Ghostty snapshot a new stream opens with: the terminal's screen, history, and modes. A [Size] follows at once. */
+    class Snapshot(val bytes: ByteArray) : RexOutput
 
     /** The terminal's size, and the client it follows. Sent after the snapshot and on every change. */
     data class Size(val columns: Int, val rows: Int, val owner: String?) : RexOutput
@@ -181,14 +178,13 @@ internal class RexStream(private val connect: suspend () -> RexSocket, private v
 }
 
 /**
- * Splits a terminal stream into what it carries. A new stream opens with a Ghostty snapshot, which is
- * skipped. After it come the program's output and Rex's own messages, each an
+ * Splits a terminal stream into what it carries. A new stream opens with a Ghostty snapshot. After it come the program's output and Rex's own messages, each an
  * `ESC _ rex1;<nonce>;<json> ESC \`. One with another nonce was printed by a program and is output.
  * Not thread-safe: one reader feeds it in order.
  */
 internal class RexStreamDecoder(nonce: ULong) {
     private val messageStart = "\u001b_rex1;$nonce;".toByteArray()
-    private val snapshot = SnapshotSkipper()
+    private val snapshot = SnapshotReader()
 
     // The start of a message whose end hasn't arrived yet.
     private var held = ByteArray(0)
@@ -197,9 +193,9 @@ internal class RexStreamDecoder(nonce: ULong) {
         val out = mutableListOf<RexOutput>()
         var data = bytes
         if (!snapshot.done) {
-            val end = snapshot.skip(data)
+            val end = snapshot.read(data)
             if (!snapshot.done) return out
-            out += RexOutput.SnapshotEnd
+            out += RexOutput.Snapshot(snapshot.take())
             data = data.copyOfRange(end, data.size)
         }
         if (held.isNotEmpty()) data = held + data
@@ -272,13 +268,14 @@ internal class RexStreamDecoder(nonce: ULong) {
 }
 
 /**
- * Walks past the Ghostty snapshot that opens a new terminal stream: the magic `GHOSTSNP`, a 16-bit
+ * Collects the Ghostty snapshot that opens a new terminal stream: the magic `GHOSTSNP`, a 16-bit
  * version, then records, each a 10-byte header (16-bit tag, 32-bit payload length, 32-bit CRC, all
  * little-endian) and its payload. The record tagged [FINISH] is the last.
  */
-private class SnapshotSkipper {
+private class SnapshotReader {
     var done = false
         private set
+    private var bytes = ByteArrayOutputStream()
     private var magicSeen = 0
     private var versionLeft = VERSION_BYTES
     private val header = ByteArray(HEADER_BYTES)
@@ -286,13 +283,13 @@ private class SnapshotSkipper {
     private var payloadLeft = 0L
     private var finishing = false
 
-    /** Skips the snapshot's bytes at the start of [bytes], and returns how many there were. */
-    fun skip(bytes: ByteArray): Int {
+    /** Reads the snapshot's bytes at the start of [data], and returns how many there were. */
+    fun read(data: ByteArray): Int {
         var i = 0
-        while (i < bytes.size && !done) {
+        while (i < data.size && !done) {
             when {
                 magicSeen < MAGIC.size -> {
-                    if (bytes[i++] != MAGIC[magicSeen++]) {
+                    if (data[i++] != MAGIC[magicSeen++]) {
                         throw ConnectFailure(Reason.Rex, "Rex sent a terminal stream BekTTY can't read")
                     }
                 }
@@ -303,13 +300,13 @@ private class SnapshotSkipper {
                 }
 
                 payloadLeft > 0 -> {
-                    val skipped = minOf(payloadLeft, (bytes.size - i).toLong()).toInt()
-                    i += skipped
-                    payloadLeft -= skipped
+                    val payload = minOf(payloadLeft, (data.size - i).toLong()).toInt()
+                    i += payload
+                    payloadLeft -= payload
                 }
 
                 else -> {
-                    header[headerSize++] = bytes[i++]
+                    header[headerSize++] = data[i++]
                     if (headerSize == HEADER_BYTES) {
                         headerSize = 0
                         finishing = littleEndian(0, 2) == FINISH
@@ -319,8 +316,12 @@ private class SnapshotSkipper {
             }
             done = finishing && payloadLeft == 0L
         }
+        bytes.write(data, 0, i)
         return i
     }
+
+    /** The whole snapshot, once [done]. */
+    fun take(): ByteArray = bytes.toByteArray().also { bytes = ByteArrayOutputStream() }
 
     private fun littleEndian(at: Int, size: Int): Long =
         (0 until size).fold(0L) { value, i -> value or ((header[at + i].toLong() and 0xff) shl (8 * i)) }

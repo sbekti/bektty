@@ -160,6 +160,12 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     /** [text] as pasted: control characters made harmless, and bracketed when the program asked for that. */
     fun paste(text: String): ByteArray = if (handle == 0L) ByteArray(0) else nativePaste(handle, text.toByteArray())
 
+    /** The title the program set, or an empty string. */
+    val title: String get() = if (handle == 0L) "" else nativeTitle(handle).decodeToString()
+
+    /** Whether [close] freed this terminal. */
+    val closed: Boolean get() = handle == 0L
+
     override fun close() {
         if (handle == 0L) return
         nativeFree(handle)
@@ -279,6 +285,8 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     private external fun nativeResize(handle: Long, columns: Int, rows: Int)
     private external fun nativeColors(handle: Long, foreground: Int, background: Int, cursor: Int, ansi: IntArray)
     private external fun nativeCursorStyle(handle: Long, style: Int)
+
+    private external fun nativeTitle(handle: Long): ByteArray
     private external fun nativeState(handle: Long, out: IntArray)
     private external fun nativeScrollBack(handle: Long, rows: Int)
     private external fun nativeFrame(handle: Long, frame: ByteBuffer): Int

@@ -24,15 +24,22 @@ class RexStreamTest {
         it.bytes.decodeToString()
     }
 
-    @Test fun skipsTheSnapshotWhereverTheChunksSplitIt() {
+    @Test fun collectsTheSnapshotWhereverTheChunksSplitIt() {
         val stream = snapshot + "hello".toByteArray()
         for (split in 1 until stream.size) {
             val out = RexStreamDecoder(
                 nonce
             ).feedAll(stream.copyOfRange(0, split), stream.copyOfRange(split, stream.size))
             assertEquals("split at $split", "hello", out.text())
-            assertEquals(1, out.count { it == RexOutput.SnapshotEnd })
+            assertArrayEquals("split at $split", snapshot, out.filterIsInstance<RexOutput.Snapshot>().single().bytes)
         }
+    }
+
+    @Test fun readsTheSnapshotAndSizeThatRexSends() {
+        val out = RexStreamDecoder(REX_NONCE).feed(rexStream())
+        assertEquals(2, out.size)
+        assertEquals(REX_SNAPSHOT_BYTES, (out[0] as RexOutput.Snapshot).bytes.size)
+        assertEquals(RexOutput.Size(80, 24, null), out[1])
     }
 
     @Test fun takesOutItsOwnMessagesAndKeepsLookAlikesAProgramPrinted() {
@@ -41,10 +48,8 @@ class RexStreamTest {
             snapshot + message("""{"type":"resize","cols":120,"rows":40,"owner":"client:a"}""") +
                 "a".toByteArray() + printed + message("""{"type":"child_exited","exit_code":0}""")
         )
-        assertEquals(
-            listOf(RexOutput.SnapshotEnd, RexOutput.Size(120, 40, "client:a")),
-            out.take(2)
-        )
+        assertTrue(out[0] is RexOutput.Snapshot)
+        assertEquals(RexOutput.Size(120, 40, "client:a"), out[1])
         assertEquals("a" + printed.decodeToString(), out.text())
     }
 
@@ -77,5 +82,18 @@ class RexStreamTest {
         assertArrayEquals(token, accepted.token)
         assertEquals(nonce, accepted.nonce)
         assertEquals(3, (RexStream.welcome(byteArrayOf(0x82.toByte(), 3)) as RexStream.Welcome.Rejected).reason)
+    }
+
+    companion object {
+        // stream.bin is the start of a real Rex 1.0.1 terminal stream: a snapshot of 30 styled lines on
+        // an 80x24 terminal that has set its title and bracketed paste, then the resize message.
+        private const val REX_NONCE = 7166531971255920949uL
+        private const val REX_SNAPSHOT_BYTES = 2751
+
+        fun rexStream(): ByteArray = RexStreamTest::class.java.getResourceAsStream("stream.bin")!!.readBytes()
+
+        /** The snapshot that opens [rexStream]. */
+        fun rexSnapshot(): ByteArray =
+            RexStreamDecoder(REX_NONCE).feed(rexStream()).filterIsInstance<RexOutput.Snapshot>().single().bytes
     }
 }

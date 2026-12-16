@@ -1,6 +1,10 @@
 package com.bekti.bektty.terminal
 
+import com.bekti.bektty.rex.RexStreamTest
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalPaneTest {
@@ -10,6 +14,27 @@ class TerminalPaneTest {
 
     private fun row(index: Int, of: TerminalPane = pane) =
         of.terminal.text(Selection(Cell(0, index), Cell(of.terminal.columns - 1, index)))
+
+    @Test fun loadsTheScreenHistoryAndModesFromARexSnapshot() = runTest {
+        pane.applyCursor(Ghostty.Cursor.Bar)
+        pane.receive("old".toByteArray())
+        assertTrue(pane.load(RexStreamTest.rexSnapshot()))
+        assertEquals(80 to 24, pane.terminal.columns to pane.terminal.rows)
+        assertEquals(7, pane.history)
+        assertEquals("line 1 curly", row(-7))
+        assertEquals("line 30 curly", row(22))
+        assertEquals("fixture title", pane.title)
+        // The program's bracketed paste mode comes with it, and the user's cursor still applies.
+        pane.paste("x")
+        assertEquals("\u001b[200~x\u001b[201~", sent.last())
+        assertEquals(Ghostty.Cursor.Bar, pane.terminal.frame().cursor)
+    }
+
+    @Test fun keepsTheScreenWhenASnapshotCantBeRead() = runTest {
+        pane.receive("old".toByteArray())
+        assertFalse(pane.load("GHOSTSNP not really".toByteArray()))
+        assertEquals("old", row(0))
+    }
 
     @Test fun ignoresTheScreenTitleStringThatShellsSendInsideTmux() {
         pane.receive("\u001bkseq\u001b\\1\r\n".toByteArray())

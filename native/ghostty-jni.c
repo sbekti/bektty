@@ -275,6 +275,13 @@ JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeCursorStyle(
   ghostty_terminal_set(term(handle)->terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &value);
 }
 
+JNIEXPORT jbyteArray JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeTitle(
+    JNIEnv *env, jobject owner, jlong handle) {
+  GhosttyString title = {0};
+  ghostty_terminal_get(term(handle)->terminal, GHOSTTY_TERMINAL_DATA_TITLE, &title);
+  return text(env, title);
+}
+
 static bool mode(GhosttyTerminal t, uint16_t number) {
   GhosttyTerminalModeConfig config = {.mode = ghostty_mode_new(number, false)};
   return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_MODE, &config) == GHOSTTY_SUCCESS && config.value;

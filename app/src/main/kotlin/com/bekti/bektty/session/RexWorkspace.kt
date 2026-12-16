@@ -26,6 +26,7 @@ import com.bekti.bektty.terminal.leaves
 import com.bekti.bektty.terminal.splitRatio
 import java.io.ByteArrayOutputStream
 import java.net.URI
+import kotlin.time.measureTimedValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -104,7 +105,7 @@ internal class RexWorkspace(
     // The pane each tab zooms, if any.
     private val zoomed = mutableMapOf<String, String>()
 
-    // Panes whose new stream skipped its snapshot, to paint once the size that follows it arrives.
+    // Panes whose snapshot BekTTY couldn't read, to paint with Rex's format call once the size that follows it arrives.
     private val repainting = mutableSetOf<String>()
 
     override suspend fun open() {
@@ -401,9 +402,20 @@ internal class RexWorkspace(
             when (output) {
                 is RexOutput.Bytes -> pane.receive(output.bytes)
 
-                RexOutput.SnapshotEnd -> repainting += pane.id
+                is RexOutput.Snapshot -> {
+                    val name = pane.id.takeLast(SHORT_ID_CHARS)
+                    val (loaded, time) = measureTimedValue { pane.load(output.bytes) }
+                    if (loaded) {
+                        log.info(
+                            "stream $name loaded ${output.bytes.size / KB} KB snapshot, ${time.inWholeMilliseconds} ms"
+                        )
+                    } else {
+                        log.warn("stream $name sent a snapshot BekTTY can't read, repainting")
+                        repainting += pane.id
+                    }
+                }
 
-                // The size comes right after a new stream's snapshot, so the screen is painted at that size.
+                // The size comes right after a new stream's snapshot, so a repaint draws at that size.
                 is RexOutput.Size -> {
                     pane.resize(output.columns, output.rows)
                     if (repaint && repainting.remove(pane.id)) pane.restore(screen(pane.id))
@@ -653,6 +665,7 @@ internal class RexWorkspace(
         // How many times a pane stream opens before a drop redoes the connection, and the first wait between.
         const val STREAM_ATTEMPTS = 3
         const val STREAM_RETRY_MS = 500L
+        const val KB = 1024
 
         // Under Rex's limit on one reply, which is at least 64 KiB.
         const val MAX_REPLY_BYTES = 49_152
