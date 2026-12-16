@@ -34,6 +34,10 @@ class GhosttyTest {
             override fun notify(title: String, body: String) {
                 events += "notify $title|$body"
             }
+
+            override fun hold(held: Boolean) {
+                events += "hold $held"
+            }
         }
     )
 
@@ -161,11 +165,10 @@ class GhosttyTest {
     }
 
     @Test fun reportsTheModesProgramsSet() {
-        assertFalse(terminal.mouseTracking || terminal.alternateScreen || terminal.synchronizedOutput)
+        assertFalse(terminal.mouseTracking || terminal.alternateScreen)
         write("\u001b[?1000h\u001b[?1049h\u001b[?2026h\u001b[?1004h\u001b[>1u")
         assertTrue(terminal.mouseTracking)
         assertTrue(terminal.alternateScreen)
-        assertTrue(terminal.synchronizedOutput)
         assertTrue(terminal.focusEvents)
         assertTrue(terminal.kittyKeyboard)
     }
@@ -217,6 +220,7 @@ class GhosttyTest {
                     override fun title(title: String) = Unit
                     override fun copy(text: String) = Unit
                     override fun notify(title: String, body: String) = Unit
+                    override fun hold(held: Boolean) = Unit
                 }
             )
         )

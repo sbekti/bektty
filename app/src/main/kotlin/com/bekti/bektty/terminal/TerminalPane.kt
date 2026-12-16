@@ -101,6 +101,10 @@ class TerminalPane(
             fun clean(text: String) = text.filterNot(Char::isISOControl).take(MAX_ALERT).ifBlank { null }
             onAlert?.invoke(Alert.Notification(clean(title), clean(body)))
         }
+
+        override fun hold(held: Boolean) {
+            synchronizedSince = if (held) clock() else null
+        }
     }
 
     /** How many rows of history the terminal keeps. */
@@ -151,19 +155,21 @@ class TerminalPane(
     private var synchronizedSince: Long? = null
 
     /**
-     * How many milliseconds to hold back drawing this pane, while the program draws a frame with
-     * synchronized output (DEC mode 2026), so the frame shows whole. A program that doesn't end its
-     * frame in [SYNCHRONIZED_OUTPUT_MS] is drawn anyway, as other terminals do.
+     * How many more milliseconds this pane shows the last frame the program finished, while it draws
+     * the next with synchronized output (DEC mode 2026), so frames show whole. A program that doesn't
+     * end its frame in [SYNCHRONIZED_OUTPUT_MS] is drawn as it is, as other terminals do.
      */
     fun drawDelay(): Long {
         val since = synchronizedSince ?: return 0
         return (since + SYNCHRONIZED_OUTPUT_MS - clock()).coerceAtLeast(0)
     }
 
+    /** The screen to draw now: see [drawDelay]. */
+    fun frame(): Ghostty.Frame = terminal.frame(live = drawDelay() == 0L)
+
     private fun append(bytes: ByteArray) {
         // The terminal keeps the same lines in view while scrolled back. The selection moves with its text.
         val scrolled = terminal.write(bytes)
-        synchronizedSince = if (terminal.synchronizedOutput) synchronizedSince ?: clock() else null
         selection = selection?.shifted(scrolled)?.takeIf { it.start.row >= -history }
         changed()
     }

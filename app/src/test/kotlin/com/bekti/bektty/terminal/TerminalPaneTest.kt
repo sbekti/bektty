@@ -162,20 +162,47 @@ class TerminalPaneTest {
         assertEquals(listOf("x"), sent)
     }
 
-    @Test fun holdsBackAFrameDrawnWithSynchronizedOutputUntilItEnds() {
-        pane.receive("\u001b[?2026h\u001b[2Jpartial".toByteArray())
-        assertEquals(150L, pane.drawDelay())
-        now = 100
-        pane.receive("frame".toByteArray())
-        assertEquals(50L, pane.drawDelay())
-        pane.receive("\u001b[?2026l".toByteArray())
-        assertEquals(0L, pane.drawDelay())
+    @Test fun showsTheLastFinishedFrameWhileTheProgramDrawsTheNext() {
+        fun shown(of: TerminalPane = pane) =
+            of.frame().let { frame -> String(IntArray(3) { frame.codepoint(it, 0) }, 0, 3) }
+        // Frame A, then the start of frame B, split at every byte, with no draw in between.
+        val bytes = "\u001b[?2026h\u001b[HAAA\u001b[?2026l\u001b[?2026h\u001b[HB".toByteArray()
+        for (split in 0..bytes.size) {
+            val other = TerminalPane("q", columns = 20, rows = 3, clock = { now }) {}
+            other.receive(bytes.copyOfRange(0, split))
+            other.receive(bytes.copyOfRange(split, bytes.size))
+            assertEquals("split at $split", "AAA", shown(other))
+            other.close()
+        }
+        // A frame that ends shows at once, here ended along with another mode. One that never ends shows
+        // as it is after the time limit.
+        pane.receive(bytes)
+        assertEquals("AAA", shown())
+        pane.receive("\u001b[?25;2026l".toByteArray())
+        assertEquals("BAA", shown())
+        pane.receive("\u001b[?2026h\u001b[HC".toByteArray())
+        assertEquals("BAA", shown())
+        now = 150
+        assertEquals("CAA", shown())
     }
 
-    @Test fun drawsAFrameThatNeverEndsAfterTheTimeout() {
-        pane.receive("\u001b[?2026h".toByteArray())
-        now = 150
-        assertEquals(0L, pane.drawDelay())
+    @Test fun drawsTheCursorWhereItIsWhenNoTextChanged() {
+        pane.receive("abc".toByteArray())
+        assertEquals(3, pane.frame().cursorColumn)
+        pane.receive("\u001b[1;2H\u001b[6 q".toByteArray())
+        val frame = pane.frame()
+        assertEquals(1, frame.cursorColumn)
+        assertEquals(Ghostty.Cursor.Bar, frame.cursor)
+    }
+
+    @Test fun drawsALargeScreenWithAClusterInEveryCell() {
+        val large = TerminalPane("l", columns = 300, rows = 80) {}
+        large.receive("e\u0301".repeat(300 * 80 - 1).toByteArray())
+        val frame = large.frame()
+        assertEquals(300, frame.columns)
+        assertEquals('e'.code, frame.codepoint(298, 79))
+        assertEquals(listOf(0x301), frame.graphemes[79 * 300 + 298]?.toList())
+        large.close()
     }
 
     @Test fun reportsSynchronizedOutputToProgramsThatAsk() {

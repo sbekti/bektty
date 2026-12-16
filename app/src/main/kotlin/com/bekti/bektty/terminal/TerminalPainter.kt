@@ -51,7 +51,7 @@ class TerminalPainter(textSize: Int, typeface: Typeface) {
      * blinking cursor is off.
      */
     fun draw(canvas: Canvas, pane: TerminalPane, rows: Int, focused: Boolean, cursorOn: Boolean) {
-        val frame = pane.terminal.frame()
+        val frame = pane.frame()
         val columns = frame.columns
         if (codepoints.size != columns) {
             codepoints = IntArray(columns)

@@ -18,12 +18,12 @@
 // Bits of a cell's attributes after the 11 bits of GhosttyStyleFlags.
 #define ATTR_WIDE_SHIFT 11
 #define ATTR_UNDERLINE_COLOR (1 << 13)
+#define ATTR_GRAPHEMES (1 << 14)
 
 // Bits of the modes nativeState reports.
 #define MODE_MOUSE (1 << 0)
 #define MODE_ALTERNATE (1 << 1)
-#define MODE_SYNCHRONIZED (1 << 2)
-#define MODE_FOCUS (1 << 3)
+#define MODE_FOCUS (1 << 2)
 
 typedef struct {
   GhosttyTerminal terminal;
@@ -39,9 +39,12 @@ typedef struct {
   // The Kotlin Ghostty, and the JNIEnv of the call in progress, for the callbacks.
   jobject owner;
   JNIEnv *env;
+  // The buffer nativeFrame last filled, and how many ints it used, for a screen that hasn't changed.
+  int32_t *frame;
+  jint frameInts;
 } Term;
 
-static jmethodID onReply, onBell, onTitle, onCopy, onNotify;
+static jmethodID onReply, onBell, onTitle, onCopy, onNotify, onHold;
 
 static Term *term(jlong handle) { return (Term *)(intptr_t)handle; }
 
@@ -110,6 +113,16 @@ static void notification(GhosttyTerminal t, void *user, const GhosttyTerminalDes
   (*g->env)->DeleteLocalRef(g->env, body);
 }
 
+// A program began or ended a synchronized update (DEC mode 2026), or a resize or reset ended one. When
+// one begins, the screen still shows the last frame the program finished: it is kept to draw until the
+// update ends, so a frame never shows half drawn, even when the next begins before a draw.
+static void renderHold(GhosttyTerminal t, void *user, bool held) {
+  Term *g = user;
+  if (held) ghostty_render_state_update(g->render, t);
+  if (failed(g)) return;
+  (*g->env)->CallVoidMethod(g->env, g->owner, onHold, (jboolean)held);
+}
+
 static void setScrollback(GhosttyTerminal t, jlong lines) {
   size_t maxLines = (size_t)lines, maxBytes = SIZE_MAX;
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &maxLines);
@@ -151,6 +164,7 @@ static jlong adopt(JNIEnv *env, jobject owner, GhosttyTerminal t, jlong scrollba
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, (const void *)titleChanged);
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, (const void *)clipboardWrite);
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, (const void *)notification);
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, (const void *)renderHold);
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &noImages);
   ghostty_mouse_encoder_set(g->mouse, GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &skipSameCell);
   setScrollback(t, scrollback);
@@ -167,7 +181,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   onTitle = (*env)->GetMethodID(env, cls, "onTitle", "([B)V");
   onCopy = (*env)->GetMethodID(env, cls, "onCopy", "([B)V");
   onNotify = (*env)->GetMethodID(env, cls, "onNotify", "([B[B)V");
-  if (!onReply || !onBell || !onTitle || !onCopy || !onNotify) return JNI_ERR;
+  onHold = (*env)->GetMethodID(env, cls, "onHold", "(Z)V");
+  if (!onReply || !onBell || !onTitle || !onCopy || !onNotify || !onHold) return JNI_ERR;
   return JNI_VERSION_1_6;
 }
 
@@ -314,7 +329,7 @@ JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeState(
   GhosttyTerminalScrollbar bar = scrollbar(t);
   jint modes = (mouse != GHOSTTY_MOUSE_TRACKING_NONE ? MODE_MOUSE : 0) |
                (screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE ? MODE_ALTERNATE : 0) |
-               (mode(t, 2026) ? MODE_SYNCHRONIZED : 0) | (mode(t, 1004) ? MODE_FOCUS : 0);
+               (mode(t, 1004) ? MODE_FOCUS : 0);
   jint state[6] = {columns, rows, (jint)historyRows(t), (jint)(bar.total - bar.offset - bar.len), modes, kitty};
   (*env)->SetIntArrayRegion(env, out, 0, 6, state);
 }
@@ -344,14 +359,16 @@ static GhosttyColorRgb paletteColor(const GhosttyColorRgb *palette, GhosttyStyle
  * Copies the screen as shown, scrolled back or not, into frame: HEADER_INTS ints of header, then
  * CELL_INTS ints per cell, row by row, then the extra code points of each grapheme cluster as
  * cell index, count, code points, and a final -1. Colors are 0xAARRGGBB, 0 for the default.
- * Returns the ints used, or minus the ints needed when frame is too small.
+ * Returns the ints used, or minus the ints needed when frame is too small. Unless live, it copies the
+ * screen as of the last frame a program finished, as while it draws the next with synchronized
+ * output. A screen that hasn't changed is already in the buffer and isn't copied again.
  */
 JNIEXPORT jint JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeFrame(
-    JNIEnv *env, jobject owner, jlong handle, jobject buffer) {
+    JNIEnv *env, jobject owner, jlong handle, jobject buffer, jboolean live) {
   Term *g = term(handle);
   int32_t *frame = (*env)->GetDirectBufferAddress(env, buffer);
   jlong capacity = (*env)->GetDirectBufferCapacity(env, buffer) / 4;
-  if (!frame || ghostty_render_state_update(g->render, g->terminal)) return 0;
+  if (!frame || (live && ghostty_render_state_update(g->render, g->terminal))) return 0;
   uint16_t columns = 0, rows = 0;
   GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
   GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
@@ -369,6 +386,10 @@ JNIEXPORT jint JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeFrame(
   frame[5] = cursor.viewport_has_value && cursor.visible ? cursor.viewport_x : -1;
   frame[6] = cursor.viewport_has_value ? cursor.viewport_y : -1;
   frame[7] = cursor.visual_style;
+  // Cells that haven't changed are in this buffer already. The header above can change without them.
+  GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+  ghostty_render_state_get(g->render, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+  if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE && frame == g->frame) return g->frameInts;
   int32_t *cells = frame + HEADER_INTS;
   jlong extra = needed - 1;
   if (ghostty_render_state_get(g->render, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &g->rows)) return 0;
@@ -405,6 +426,7 @@ JNIEXPORT jint JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeFrame(
         cell[3] = argb(style.underline_color.value.rgb);
         attrs |= ATTR_UNDERLINE_COLOR;
       }
+      if (graphemes > 1) attrs |= ATTR_GRAPHEMES;
       cell[4] = attrs;
       if (graphemes > 1) {
         if (extra + 2 + graphemes >= capacity) return (jint)-(extra + 2 + graphemes + 1);
@@ -420,7 +442,10 @@ JNIEXPORT jint JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeFrame(
     }
   }
   frame[extra] = -1;
-  return (jint)(extra + 1);
+  ghostty_render_state_clean(g->render);
+  g->frame = frame;
+  g->frameInts = (jint)(extra + 1);
+  return g->frameInts;
 }
 
 // The cell at column x of row, counted from the top of the screen and negative in history.

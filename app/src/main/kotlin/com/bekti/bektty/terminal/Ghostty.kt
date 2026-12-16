@@ -27,6 +27,12 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
 
         /** A notification, sent with OSC 9 or OSC 777. The title is empty when the program gave none. */
         fun notify(title: String, body: String)
+
+        /**
+         * The program began ([held]) or ended a frame it draws with synchronized output (DEC mode 2026).
+         * Meanwhile [frame] can show the last frame it finished.
+         */
+        fun hold(held: Boolean)
     }
 
     /** The shapes of the cursor, in the library's order. */
@@ -34,7 +40,9 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
 
     private var handle = 0L
     private val state = IntArray(STATE_INTS)
-    private var frame = ByteBuffer.allocateDirect(FRAME_BYTES).order(ByteOrder.nativeOrder())
+
+    // Made on the first draw, and grown as frames need.
+    private var frame: ByteBuffer? = null
 
     // The last row read, until the screen changes, as word and link lookups read one row cell by cell.
     private var rowCache: Pair<Int, Row>? = null
@@ -50,9 +58,6 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
 
     val mouseTracking: Boolean get() = mode(MODE_MOUSE)
     val alternateScreen: Boolean get() = mode(MODE_ALTERNATE)
-
-    /** Whether the program is drawing a frame with synchronized output (DEC mode 2026), to be shown whole. */
-    val synchronizedOutput: Boolean get() = mode(MODE_SYNCHRONIZED)
 
     /** Whether the program asked to know when the terminal gains or loses focus (DEC mode 1004). */
     val focusEvents: Boolean get() = mode(MODE_FOCUS)
@@ -98,16 +103,27 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
         refresh()
     }
 
-    /** The screen as shown, scrolled back or not, to draw. Valid until the next call on this terminal. */
-    fun frame(): Frame {
+    /**
+     * The screen as shown, scrolled back or not, to draw. Unless [live], the last frame the program
+     * finished, as while it draws the next with synchronized output. Valid until the next call on this
+     * terminal.
+     */
+    fun frame(live: Boolean = true): Frame {
         if (handle == 0L) return Frame.EMPTY
-        var used = nativeFrame(handle, frame)
-        if (used < 0) {
-            frame = ByteBuffer.allocateDirect(-used * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
-            used = nativeFrame(handle, frame)
+        var buffer = frame ?: frameBuffer(FRAME_INTS)
+        var used = nativeFrame(handle, buffer, live)
+        // A frame learns how much room it needs as it goes, as for the extra code points of each cluster.
+        while (used < 0) {
+            val needed = maxOf(-used.toLong(), buffer.capacity() / Int.SIZE_BYTES * 2L)
+            if (needed > MAX_FRAME_INTS) return Frame.EMPTY
+            buffer = frameBuffer(needed.toInt())
+            used = nativeFrame(handle, buffer, live = false)
         }
-        return if (used > 0) Frame(frame.asIntBuffer()) else Frame.EMPTY
+        frame = buffer
+        return if (used > 0) Frame(buffer.asIntBuffer()) else Frame.EMPTY
     }
+
+    private fun frameBuffer(ints: Int) = ByteBuffer.allocateDirect(ints * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
 
     /** What row [row] holds, or null when there is no such row. */
     fun row(row: Int): Row? {
@@ -191,6 +207,8 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     @Keep private fun onNotify(title: ByteArray, body: ByteArray) =
         events.notify(title.decodeToString(), body.decodeToString())
 
+    @Keep private fun onHold(held: Boolean) = events.hold(held)
+
     /** One row: the code point in each column, 0 for none, [WIDE_TAIL] for the second column of a wide character. */
     class Row(val codepoints: IntArray, val wrapped: Boolean)
 
@@ -247,6 +265,9 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
         const val OVERLINE = 1 shl 7
         const val UNDERLINE_COLOR = 1 shl 13
 
+        /** The cell's character has more code points, in [Frame.graphemes]. */
+        const val GRAPHEMES = 1 shl 14
+
         /** The underline style: [UNDERLINE_NONE], or single, double, curly, dotted, or dashed. */
         fun underline(attributes: Int): Int = attributes shr 8 and 0x7
 
@@ -298,7 +319,7 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     private external fun nativeHistoryLimit(handle: Long, rows: Long)
     private external fun nativeState(handle: Long, out: IntArray)
     private external fun nativeScrollBack(handle: Long, rows: Int)
-    private external fun nativeFrame(handle: Long, frame: ByteBuffer): Int
+    private external fun nativeFrame(handle: Long, frame: ByteBuffer, live: Boolean): Int
     private external fun nativeRow(handle: Long, row: Int, out: IntArray): Int
     private external fun nativeLink(handle: Long, column: Int, row: Int): ByteArray?
     private external fun nativeText(
@@ -369,14 +390,14 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
 
         private const val MODE_MOUSE = 1 shl 0
         private const val MODE_ALTERNATE = 1 shl 1
-        private const val MODE_SYNCHRONIZED = 1 shl 2
-        private const val MODE_FOCUS = 1 shl 3
+        private const val MODE_FOCUS = 1 shl 2
 
         private const val HEADER_INTS = 8
         private const val CELL_INTS = 5
         private const val SELECTION_INTS = 4
 
-        // Room for a 200 by 60 screen, which grows when a frame needs more.
-        private const val FRAME_BYTES = (HEADER_INTS + 200 * 60 * CELL_INTS + 1) * Int.SIZE_BYTES
+        // Room for a 200 by 60 screen at first, and a limit on growth of 256 MiB, far above any real screen.
+        private const val FRAME_INTS = HEADER_INTS + 200 * 60 * CELL_INTS + 1
+        private const val MAX_FRAME_INTS = 64L * 1024 * 1024
     }
 }

@@ -172,7 +172,7 @@ class TerminalView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val inset = (INSET_DP * density).roundToInt()
     private val viewer = object : TerminalPane.Viewer {
-        override fun changed() = redraw()
+        override fun changed() = invalidate()
 
         override fun copy(text: String) = onCopy(text, true)
 
@@ -346,26 +346,7 @@ class TerminalView(context: Context) : View(context) {
         this.panes = panes.filterKeys { it in shown }
         this.focusedId = focusedId
         if (isAttachedToWindow) this.panes.values.forEach(::watch)
-        if (this.panes.values.any { it.drawDelay() > 0 }) redraw() else invalidate()
-    }
-
-    private var redrawPosted = false
-
-    // Runs at the start of a frame, so output that arrives before it, such as the end of a
-    // synchronized frame, is drawn in it.
-    private val redrawNow = Runnable {
-        redrawPosted = false
-        removeCallbacks(redrawLater)
-        val delay = panes.values.maxOfOrNull(TerminalPane::drawDelay) ?: 0
-        if (delay > 0) postDelayed(redrawLater, delay) else invalidate()
-    }
-    private val redrawLater = Runnable(::redraw)
-
-    /** Redraws in the next frame, unless a pane on screen holds its frame back until later. */
-    private fun redraw() {
-        if (redrawPosted) return
-        redrawPosted = true
-        postOnAnimation(redrawNow)
+        invalidate()
     }
 
     // Only the panes on screen may copy, so a program in the background can't fill the clipboard.
@@ -394,9 +375,7 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         removeCallbacks(blink)
-        removeCallbacks(redrawNow)
-        removeCallbacks(redrawLater)
-        redrawPosted = false
+        removeCallbacks(drawLater)
         focused?.focus(false)
         panes.values.forEach(::release)
         toolbar?.finish()
@@ -478,6 +457,20 @@ class TerminalView(context: Context) : View(context) {
         (drag as? Drag.Divider)?.let { drawDraggedDivider(canvas, it) }
         drawMove(canvas, leaves)
         toolbar?.invalidateContentRect()
+        drawHeldFramesLater()
+    }
+
+    private val drawLater = Runnable(::invalidate)
+
+    /** Draws again when the first pane that shows its last finished frame should show its screen as it is. */
+    private fun drawHeldFramesLater() {
+        removeCallbacks(drawLater)
+        var wait = Long.MAX_VALUE
+        for (pane in panes.values) {
+            val delay = pane.drawDelay()
+            if (delay in 1 until wait) wait = delay
+        }
+        if (wait != Long.MAX_VALUE) postDelayed(drawLater, wait)
     }
 
     /** Underlines [cells] of [pane], as iTerm2 underlines the link under the pointer while Cmd is down. */
@@ -1120,7 +1113,7 @@ class TerminalView(context: Context) : View(context) {
     private val blink = object : Runnable {
         override fun run() {
             blinkOn = !blinkOn
-            redraw()
+            invalidate()
             postDelayed(this, BLINK_MS)
         }
     }
@@ -1129,7 +1122,7 @@ class TerminalView(context: Context) : View(context) {
         removeCallbacks(blink)
         blinkOn = true
         if (cursorBlink && isAttachedToWindow) postDelayed(blink, BLINK_MS)
-        redraw()
+        invalidate()
     }
 
     // Where two fingers started, and whether this gesture already switched tabs.
