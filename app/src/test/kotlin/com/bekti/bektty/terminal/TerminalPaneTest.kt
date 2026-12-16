@@ -1,5 +1,6 @@
 package com.bekti.bektty.terminal
 
+import android.view.KeyEvent
 import com.bekti.bektty.rex.RexStreamTest
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -34,6 +35,30 @@ class TerminalPaneTest {
         pane.receive("old".toByteArray())
         assertFalse(pane.load("GHOSTSNP not really".toByteArray()))
         assertEquals("old", row(0))
+    }
+
+    @Test fun reportsKeysWithTheKittyProtocolOnceAProgramTurnsItOn() {
+        fun press(keyCode: Int, mods: Int = 0, text: String? = null, unshifted: Int = 0): String? {
+            sent.clear()
+            return sent.takeIf { pane.kittyKey(keyCode, mods, Ghostty.PRESS, text, unshifted) }?.joinToString("")
+        }
+        assertFalse(pane.terminal.kittyKeyboard)
+        // Disambiguate escape codes, as Neovim and Helix ask for.
+        pane.receive("\u001b[>1u".toByteArray())
+        assertTrue(pane.terminal.kittyKeyboard)
+        assertEquals("\t", press(KeyEvent.KEYCODE_TAB, text = "\t"))
+        assertEquals("\u001b[105;5u", press(KeyEvent.KEYCODE_I, Ghostty.Mods.CTRL, "i", 'i'.code))
+        assertEquals("\u001b[27u", press(KeyEvent.KEYCODE_ESCAPE))
+        assertEquals("\u001b[13;2u", press(KeyEvent.KEYCODE_ENTER, Ghostty.Mods.SHIFT, "\r"))
+        assertEquals("a", press(KeyEvent.KEYCODE_A, text = "a", unshifted = 'a'.code))
+        assertFalse(pane.kittyKey(KeyEvent.KEYCODE_A, 0, Ghostty.RELEASE, null, 'a'.code))
+        // Report releases too.
+        pane.receive("\u001b[=3u".toByteArray())
+        assertTrue(pane.kittyKey(KeyEvent.KEYCODE_A, 0, Ghostty.RELEASE, null, 'a'.code))
+        assertEquals("\u001b[97;1:3u", sent.last())
+        // The program turns it off again on its way out.
+        pane.receive("\u001b[<u".toByteArray())
+        assertFalse(pane.terminal.kittyKeyboard)
     }
 
     @Test fun ignoresTheScreenTitleStringThatShellsSendInsideTmux() {

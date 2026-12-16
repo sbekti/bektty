@@ -265,6 +265,8 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
         const val SHIFT = 1 shl 0
         const val CTRL = 1 shl 1
         const val ALT = 1 shl 2
+        const val CAPS_LOCK = 1 shl 4
+        const val NUM_LOCK = 1 shl 5
     }
 
     /** Mouse actions and buttons for [mouse]. */

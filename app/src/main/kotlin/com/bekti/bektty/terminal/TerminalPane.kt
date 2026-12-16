@@ -203,10 +203,24 @@ class TerminalPane(
      * Returns false for keys that type characters, which [type] sends.
      */
     fun key(keyCode: Int, mods: Int): Boolean {
-        val key = ghosttyKey(keyCode) ?: return false
+        val key = namedKey(keyCode) ?: return false
         val bytes = terminal.key(key, mods)
         if (bytes.isEmpty()) return false
         type(bytes)
+        return true
+    }
+
+    /**
+     * Sends the Android key [keyCode] as the Kitty keyboard protocol reports it, for a program that
+     * turned the protocol on: [action] as in [Ghostty.key], [text] what the key types without Ctrl or
+     * Alt, and [unshifted] the character it types without Shift. Returns false when it sends nothing.
+     */
+    fun kittyKey(keyCode: Int, mods: Int, action: Int, text: String?, unshifted: Int): Boolean {
+        val key = physicalKey(keyCode) ?: UNIDENTIFIED_KEY.takeIf { text != null } ?: return false
+        val bytes = terminal.key(key, mods, action, text, unshifted)
+        if (bytes.isEmpty()) return false
+        // Letting go of a key isn't typing, so the view stays where it is.
+        if (action == Ghostty.RELEASE) deliver(bytes) else type(bytes)
         return true
     }
 
@@ -338,6 +352,7 @@ class TerminalPane(
         const val MAX_TITLE = 100
         const val MAX_ALERT = 300
         const val MIN_SIZE = 2
+        const val UNIDENTIFIED_KEY = 0
 
         const val ESC: Byte = 0x1b
         const val SCREEN_TITLE = 'k'.code.toByte()

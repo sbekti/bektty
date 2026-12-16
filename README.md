@@ -75,6 +75,10 @@ reach the shell. Press Meta+/ to see them in Android's shortcut list.
 | Ctrl+Shift+H | Show hosts |
 | Shift+Enter | New line in Claude Code, Codex, and similar prompts |
 
+Programs that turn on the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
+such as Neovim and Helix, get the keys of a hardware keyboard in it, so they
+can tell Ctrl+I from Tab and Esc from Alt.
+
 ## Extra keys and shortcuts
 
 With a touch keyboard, a row of extra keys sits above it. The bolt key on that

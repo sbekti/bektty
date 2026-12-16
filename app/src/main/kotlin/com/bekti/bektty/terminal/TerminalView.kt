@@ -1106,7 +1106,7 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         ctrlChanged(event)
-        return super.onKeyUp(keyCode, event)
+        return input.keyUp(keyCode, event) || super.onKeyUp(keyCode, event)
     }
 
     private var blinkOn = true

@@ -30,6 +30,10 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
     private var connection: Connection? = null
     private var deadKey = 0
 
+    // Keys whose press went to a program with the Kitty keyboard protocol on, and its pane, which then hears
+    // them let go.
+    private val pressed = mutableMapOf<Int, TerminalPane>()
+
     /** Character-based input: no suggestions or composing, so each key reaches the terminal at once. */
     fun connect(view: View, outAttrs: EditorInfo): InputConnection {
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
@@ -45,10 +49,18 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
         val pane = focused() ?: return false
         connection?.flush()
         val sticky = modifiers.flags
-        val mods = sticky or
-            (if (event.isCtrlPressed) Ghostty.Mods.CTRL else 0) or
-            (if (event.isAltPressed) Ghostty.Mods.ALT else 0) or
-            (if (event.isShiftPressed) Ghostty.Mods.SHIFT else 0)
+        val mods = sticky or mods(event)
+        if (pane.terminal.kittyKeyboard) {
+            if (event.isMetaPressed) return false
+            val char = charOf(event)
+            if (char == DEAD_KEY) return true
+            val action = if (event.repeatCount > 0) Ghostty.REPEAT else Ghostty.PRESS
+            val text = char.takeIf { it != 0 }?.let { String(Character.toChars(it)) }
+            if (!pane.kittyKey(keyCode, mods or locks(event), action, text, event.getUnicodeChar(0))) return false
+            pressed[keyCode] = pane
+            if (sticky != 0) modifiers.used()
+            return true
+        }
         if (keyCode == KeyEvent.KEYCODE_ENTER && mods == Ghostty.Mods.SHIFT) {
             // Shift+Enter adds a line in Claude Code, Codex, and other prompts that read Alt+Enter.
             pane.type("\u001b\r")
@@ -58,21 +70,43 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
             if (sticky != 0) modifiers.used()
             return true
         }
-        val meta =
-            event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK).inv()
-        var char = event.getUnicodeChar(meta)
-        if (char and KeyCharacterMap.COMBINING_ACCENT != 0) {
-            deadKey = char and KeyCharacterMap.COMBINING_ACCENT_MASK
-            return true
-        }
+        val char = charOf(event)
+        if (char == DEAD_KEY) return true
         if (char == 0 || event.isMetaPressed) return false
-        if (deadKey != 0) {
-            char = KeyCharacterMap.getDeadChar(deadKey, char).takeIf { it != 0 } ?: char
-            deadKey = 0
-        }
         if (sticky != 0) modifiers.used()
         pane.type(typed(char, mods))
         return true
+    }
+
+    /** Handles a key let go on a hardware keyboard, which only the Kitty keyboard protocol reports. */
+    fun keyUp(keyCode: Int, event: KeyEvent): Boolean {
+        val pane = pressed.remove(keyCode) ?: return false
+        return pane.kittyKey(keyCode, mods(event) or locks(event), Ghostty.RELEASE, null, event.getUnicodeChar(0))
+    }
+
+    /** The Ctrl, Alt, and Shift keys held for [event], as [Ghostty.Mods] flags. */
+    private fun mods(event: KeyEvent) = (if (event.isCtrlPressed) Ghostty.Mods.CTRL else 0) or
+        (if (event.isAltPressed) Ghostty.Mods.ALT else 0) or
+        (if (event.isShiftPressed) Ghostty.Mods.SHIFT else 0)
+
+    // The lock keys that are on, which only the Kitty keyboard protocol reports.
+    private fun locks(event: KeyEvent) = (if (event.isCapsLockOn) Ghostty.Mods.CAPS_LOCK else 0) or
+        (if (event.isNumLockOn) Ghostty.Mods.NUM_LOCK else 0)
+
+    /**
+     * The character [event] types without Ctrl, Alt, or Meta, accented by a dead key pressed before it.
+     * 0 when it types none, and [DEAD_KEY] for a dead key, which waits for the next key.
+     */
+    private fun charOf(event: KeyEvent): Int {
+        val char = event.getUnicodeChar(
+            event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK).inv()
+        )
+        if (char and KeyCharacterMap.COMBINING_ACCENT != 0) {
+            deadKey = char and KeyCharacterMap.COMBINING_ACCENT_MASK
+            return DEAD_KEY
+        }
+        if (char == 0 || deadKey == 0) return char
+        return (KeyCharacterMap.getDeadChar(deadKey, char).takeIf { it != 0 } ?: char).also { deadKey = 0 }
     }
 
     /**
@@ -171,6 +205,7 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
         const val STEP_DELAY_MS = 30L
         const val MAX_DELETE = 128
         const val DELETE: Byte = 0x7f
+        const val DEAD_KEY = -1
     }
 }
 
