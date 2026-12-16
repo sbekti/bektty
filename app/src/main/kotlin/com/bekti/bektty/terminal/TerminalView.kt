@@ -104,29 +104,19 @@ class TerminalView(context: Context) : View(context) {
     /** The colors panes start from, and of the dividers and handles drawn here. */
     var scheme: TerminalScheme = TerminalScheme.DEFAULT
         set(value) {
-            val changed = value != field
+            if (value == field) return
             field = value
-            dividerPaint.color = value.foreground
-            dividerPaint.alpha = DIVIDER_ALPHA
-            draggedDividerPaint.color = value.foreground
-            handlePaint.color = value.foreground
-            outsidePaint.color = value.foreground
-            outsidePaint.alpha = OUTSIDE_ALPHA
-            movingPaint.color = value.foreground
-            dropPaint.color = value.foreground
-            dropPaint.alpha = DROP_ALPHA
-            dimPaint.color = value.background
-            dimPaint.alpha = (dim * OPAQUE).roundToInt()
-            if (changed) invalidate()
+            applyColors()
+            invalidate()
         }
 
     /** How much inactive panes fade, from 0 to 1. */
     var dim: Float = Settings.DEFAULT_DIM
         set(value) {
-            val changed = value != field
+            if (value == field) return
             field = value
-            dimPaint.alpha = (value * OPAQUE).roundToInt()
-            if (changed) invalidate()
+            applyColors()
+            invalidate()
         }
 
     /** Copies text as soon as it is selected. */
@@ -169,6 +159,7 @@ class TerminalView(context: Context) : View(context) {
     var scrollHidesKeyboard = true
 
     private var tree: SplitTree? = null
+    private var leaves: List<SplitTree.Leaf> = emptyList()
     private var panes: Map<String, TerminalPane> = emptyMap()
     private var focusedId = ""
 
@@ -198,6 +189,17 @@ class TerminalView(context: Context) : View(context) {
         strokeWidth = density * 2
     }
     private val dropPaint = Paint()
+
+    private fun applyColors() {
+        for (paint in listOf(dividerPaint, draggedDividerPaint, handlePaint, outsidePaint, movingPaint, dropPaint)) {
+            paint.color = scheme.foreground
+        }
+        dividerPaint.alpha = DIVIDER_ALPHA
+        outsidePaint.alpha = OUTSIDE_ALPHA
+        dropPaint.alpha = DROP_ALPHA
+        dimPaint.color = scheme.background
+        dimPaint.alpha = (dim * OPAQUE).roundToInt()
+    }
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     /** What a touch or mouse drag is doing, once it is known. */
@@ -327,6 +329,7 @@ class TerminalView(context: Context) : View(context) {
     )
 
     init {
+        applyColors()
         isFocusable = true
         isFocusableInTouchMode = true
         isContextClickable = true
@@ -340,7 +343,8 @@ class TerminalView(context: Context) : View(context) {
     /** Shows [tree] with [panes], [focusedId] being the pane that gets input. */
     fun show(tree: SplitTree, panes: Map<String, TerminalPane>, focusedId: String) {
         // The panes a zoom hides are in the background, like other tabs' panes.
-        val shown = tree.leaves().mapTo(HashSet()) { it.id }
+        val leaves = tree.leaves()
+        val shown = leaves.mapTo(HashSet()) { it.id }
         val shownPanes = panes.filterKeys { it in shown }
         if (tree == this.tree && shownPanes == this.panes && focusedId == this.focusedId) return
         // Programs that asked to know about focus learn when it moves between panes.
@@ -351,9 +355,14 @@ class TerminalView(context: Context) : View(context) {
         }
         this.panes.values.forEach(::release)
         this.tree = tree
+        this.leaves = leaves
         this.panes = shownPanes
         this.focusedId = focusedId
         if (isAttachedToWindow) this.panes.values.forEach(::watch)
+        // Panes no longer shown let go of their drawings.
+        recordings.entries.removeAll { (id, recording) ->
+            (id !in shown).also { if (it) recording.node.discardDisplayList() }
+        }
         invalidate()
     }
 
@@ -434,8 +443,10 @@ class TerminalView(context: Context) : View(context) {
         canvas.clipRect(0, 0, width, height)
         canvas.drawColor(scheme.background)
         val tree = tree ?: return
-        val leaves = tree.leaves()
+        val split = leaves.size > 1
         val hovered = hoveredLink()
+        // How long until the first pane drawn with its last finished frame should show its screen as it is.
+        var heldFor = Long.MAX_VALUE
         for (leaf in leaves) {
             val pane = panes[leaf.id] ?: continue
             pane.applyScheme(scheme)
@@ -450,25 +461,20 @@ class TerminalView(context: Context) : View(context) {
                 val focused = leaf.id == focusedId
                 // Only the focused pane's cursor blinks.
                 val cursorOn = blinkOn || !(cursorBlink && focused)
+                val held = pane.drawDelay()
+                if (held > 0) heldFor = minOf(heldFor, held)
                 val cursorShown = if (isHardwareAccelerated) {
-                    val look = Look(
-                        pane,
-                        pane.version,
-                        rect.rows,
-                        width,
-                        focused,
-                        cursorOn,
-                        painter,
-                        pane.drawDelay() == 0L
-                    )
-                    drawRecorded(this, leaf.id, look, height) { painter.draw(it, pane, rect.rows, focused, cursorOn) }
+                    val look = Look(pane, pane.version, rect.rows, width, focused, cursorOn, painter, held == 0L)
+                    drawRecorded(this, leaf.id, look, height, layer = split) {
+                        painter.draw(it, pane, rect.rows, focused, cursorOn)
+                    }
                 } else {
                     painter.draw(this, pane, rect.rows, focused, cursorOn)
                 }
-                if (focused) blinkingCursorShown = cursorShown
+                if (focused) focusedCursorShown(cursorShown)
                 drawUnfilled(this, pane, width, height)
                 if (hovered?.first === pane) drawUnderline(this, pane, hovered.second.cells, rect.rows)
-                if (!focused && leaves.size > 1) drawRect(0f, 0f, width, height, dimPaint)
+                if (!focused && split) drawRect(0f, 0f, width, height, dimPaint)
             }
             if (handles && selection != null) drawHandles(canvas, leaf, pane, selection)
         }
@@ -477,17 +483,13 @@ class TerminalView(context: Context) : View(context) {
             // Typing or pasting cleared the selection the toolbar was for.
             if (toolbarForSelection) toolbar?.finish()
         }
-        // Panes no longer shown let go of their drawings.
-        val shown = leaves.map { it.id }.toSet()
-        recordings.entries.removeAll { (id, recording) ->
-            (id !in shown).also { if (it) recording.node.discardDisplayList() }
-        }
         drawOutside(canvas, tree)
         drawDividers(canvas, tree)
         (drag as? Drag.Divider)?.let { drawDraggedDivider(canvas, it) }
         drawMove(canvas, leaves)
         toolbar?.invalidateContentRect()
-        drawHeldFramesLater()
+        removeCallbacks(drawLater)
+        if (heldFor != Long.MAX_VALUE) postDelayed(drawLater, heldFor)
     }
 
     /** What a pane's drawing depends on: while it stays the same, the last drawing is shown again. */
@@ -507,19 +509,22 @@ class TerminalView(context: Context) : View(context) {
     // Each shown pane's last drawing, by pane id, so a pane that didn't change isn't drawn again.
     private val recordings = mutableMapOf<String, Recording>()
 
-    /** Shows pane [id]'s drawing for [look], made with [draw] when it isn't the one recorded. */
+    /**
+     * Shows pane [id]'s drawing for [look], made with [draw] when it isn't the one recorded. With [layer], the
+     * drawing is kept as an image too, so a pane that doesn't change costs next to nothing while its
+     * neighbor redraws.
+     */
     private fun drawRecorded(
         canvas: Canvas,
         id: String,
         look: Look,
         height: Float,
+        layer: Boolean,
         draw: (Canvas) -> Boolean
     ): Boolean {
-        val recording = recordings.getOrPut(id) {
-            // Drawn once into a layer of its own, which is shown again as is while the pane doesn't change.
-            Recording(RenderNode("pane").apply { setUseCompositingLayer(true, null) })
-        }
+        val recording = recordings.getOrPut(id) { Recording(RenderNode("pane")) }
         val node = recording.node
+        node.setUseCompositingLayer(layer, null)
         if (recording.look != look || !node.hasDisplayList()) {
             node.setPosition(0, 0, ceil(look.width).toInt(), ceil(height).toInt())
             val recorder = node.beginRecording()
@@ -535,17 +540,6 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private val drawLater = Runnable(::invalidate)
-
-    /** Draws again when the first pane that shows its last finished frame should show its screen as it is. */
-    private fun drawHeldFramesLater() {
-        removeCallbacks(drawLater)
-        var wait = Long.MAX_VALUE
-        for (pane in panes.values) {
-            val delay = pane.drawDelay()
-            if (delay in 1 until wait) wait = delay
-        }
-        if (wait != Long.MAX_VALUE) postDelayed(drawLater, wait)
-    }
 
     /** Underlines [cells] of [pane], as iTerm2 underlines the link under the pointer while Cmd is down. */
     private fun drawUnderline(canvas: Canvas, pane: TerminalPane, cells: Selection, rows: Int) {
@@ -1185,14 +1179,20 @@ class TerminalView(context: Context) : View(context) {
 
     private var blinkOn = true
 
-    // Whether the focused pane showed its cursor when last drawn. A hidden cursor needs no drawing to blink.
-    private var blinkingCursorShown = false
+    // Whether the focused pane showed its cursor when last drawn. Only a cursor on screen blinks.
+    private var focusedCursorShown = false
     private val blink = object : Runnable {
         override fun run() {
             blinkOn = !blinkOn
-            if (blinkingCursorShown) invalidate()
+            invalidate()
             postDelayed(this, BLINK_MS)
         }
+    }
+
+    private fun focusedCursorShown(shown: Boolean) {
+        if (shown == focusedCursorShown) return
+        focusedCursorShown = shown
+        restartBlink()
     }
 
     private fun restartBlink() {
@@ -1200,8 +1200,8 @@ class TerminalView(context: Context) : View(context) {
         // Only a cursor blinked off looks different once shown again.
         val wasOff = !blinkOn
         blinkOn = true
-        if (cursorBlink && isAttachedToWindow) postDelayed(blink, BLINK_MS)
-        if (wasOff) invalidate()
+        if (cursorBlink && focusedCursorShown && isAttachedToWindow) postDelayed(blink, BLINK_MS)
+        if (wasOff && focusedCursorShown) invalidate()
     }
 
     // Where two fingers started, and whether this gesture already switched tabs.
