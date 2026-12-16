@@ -390,6 +390,13 @@ private fun TerminalContent(
     BackHandler(enabled = moving) { movingIn = null }
     val fullScreenHint = stringResource(R.string.full_screen_hint)
     LaunchedEffect(fullScreen) { if (fullScreen) snackbar.showSnackbar(fullScreenHint) }
+    val inputLostMessage = stringResource(R.string.input_lost, hostName)
+    LaunchedEffect(workspace.inputLost) {
+        if (workspace.inputLost) {
+            snackbar.showSnackbar(inputLostMessage)
+            workspace.inputLost = false
+        }
+    }
     KeepScreenOn(settings.keepScreenOn && workspace.status == Status.Connected)
 
     Column(Modifier.fillMaxSize().background(TerminalBackground)) {

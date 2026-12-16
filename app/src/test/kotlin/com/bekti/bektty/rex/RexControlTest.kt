@@ -10,6 +10,7 @@ import io.ktor.utils.io.writeStringUtf8
 import java.security.MessageDigest
 import java.util.Base64
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -110,6 +111,20 @@ class RexControlTest {
         val failure = opening.await() as ConnectFailure
         assertEquals(ConnectFailure.Reason.Rex, failure.reason)
         assertEquals("not allowed", failure.detail)
+    }
+
+    @Test fun failsACallAsALostConnectionOnceAbandoned() = runTest {
+        val opening = async { RexControl.open(pipe, "1.0", null, backgroundScope) }
+        answerHandshake()
+        readJson()
+        sendJson("""{"type":"welcome","protocol":"rex.control.v1"}""")
+        val control = opening.await()
+        control.abandon()
+        runCurrent()
+        // Typing can still reach a connection that is being replaced. Its failure must not look like the
+        // caller's own cancellation, which would stop the pane's typing for good.
+        val failure = runCatching { control.call("block.write") }.exceptionOrNull()
+        assertTrue("threw $failure", failure is ConnectFailure)
     }
 
     @Test fun answersPings() = runTest {

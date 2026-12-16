@@ -1,6 +1,9 @@
 package com.bekti.bektty.session
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -8,12 +11,15 @@ import org.junit.Test
 
 class LinkTest {
     private val written = mutableListOf<String>()
-    private var down = false
+    private var failure: Exception? = null
+    private var holding: CompletableDeferred<Unit>? = null
+    private var lost = 0
     private val stream = object : TerminalStream {
         override suspend fun read(): ByteArray? = null
 
         override suspend fun write(bytes: ByteArray) {
-            if (down) throw ConnectFailure(ConnectFailure.Reason.Lost)
+            holding?.await()
+            failure?.let { throw it }
             written += bytes.decodeToString()
         }
 
@@ -22,8 +28,10 @@ class LinkTest {
         override suspend fun close() = Unit
     }
 
+    private fun TestScope.link() = Link(stream, this, onLost = { lost++ }, StandardTestDispatcher(testScheduler))
+
     @Test fun sendsWritesThatQueuedUpTogetherInOrder() = runTest {
-        val link = Link(stream, this, StandardTestDispatcher(testScheduler))
+        val link = link()
         link.send("a".toByteArray())
         link.send("b".toByteArray())
         link.send("c".toByteArray())
@@ -34,15 +42,34 @@ class LinkTest {
         link.close()
     }
 
-    @Test fun keepsSendingAfterAWriteFails() = runTest {
-        val link = Link(stream, this, StandardTestDispatcher(testScheduler))
-        down = true
-        link.send("lost".toByteArray())
+    @Test fun dropsWhatWasTypedBehindAFailedWriteAndSaysSo() = runTest {
+        val link = link()
+        holding = CompletableDeferred()
+        link.send("ls".toByteArray())
         advanceUntilIdle()
-        down = false
+        // Typed while the first write is on its way, over a connection that then drops.
+        link.send("\r".toByteArray())
+        failure = ConnectFailure(ConnectFailure.Reason.Lost)
+        holding!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, lost)
+        failure = null
         link.send("typed".toByteArray())
         advanceUntilIdle()
         assertEquals(listOf("typed"), written)
+        link.close()
+    }
+
+    @Test fun keepsWritingAfterAFailureThatLooksLikeACancellation() = runTest {
+        val link = link()
+        failure = CancellationException("the socket's queue closed")
+        link.send("lost".toByteArray())
+        advanceUntilIdle()
+        failure = null
+        link.send("typed".toByteArray())
+        advanceUntilIdle()
+        assertEquals(listOf("typed"), written)
+        assertEquals(1, lost)
         link.close()
     }
 }

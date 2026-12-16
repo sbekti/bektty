@@ -132,7 +132,7 @@ internal class PlainWorkspace(
         } else {
             SshStream.open(sshClient(), columns, rows, null)
         }
-        val link = Link(stream, scope)
+        val link = link(stream)
         links[pane.id] = link
         if (droppedPanes.remove(pane.id)) pane.receive("\r\n".toByteArray())
         pane.onResize = link::resize

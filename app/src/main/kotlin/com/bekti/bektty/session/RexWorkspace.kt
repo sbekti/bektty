@@ -185,6 +185,9 @@ internal class RexWorkspace(
      * that its resume counts every byte.
      */
     private suspend fun stop(ending: Boolean) = withContext(NonCancellable) {
+        // Nothing more goes to this connection, typing included, from here on.
+        val control = control
+        this@RexWorkspace.control = null
         events?.cancel()
         events = null
         keepalive?.cancel()
@@ -202,7 +205,6 @@ internal class RexWorkspace(
             streams.values.forEach { it.drop() }
             control?.abandon()
         }
-        control = null
         connector.disconnect(client)
         client = null
     }
@@ -345,7 +347,7 @@ internal class RexWorkspace(
     }
 
     private fun newPane(leaf: SplitTree.Leaf): TerminalPane {
-        val link = Link(RexInput(leaf.id), scope)
+        val link = link(RexInput(leaf.id))
         links[leaf.id] = link
         return TerminalPane(leaf.id, leaf.rect.columns, leaf.rect.rows) { bytes -> link.send(bytes) }.also {
             alertsFrom(it)
@@ -458,22 +460,28 @@ internal class RexWorkspace(
         }
     ).string("ticket") ?: throw ConnectFailure(Reason.Rex, "Rex didn't give a terminal ticket")
 
-    /** Calls the terminal method [method] of block [paneId], with [args]. */
-    private suspend fun blockCall(paneId: String, method: String, args: JsonObjectBuilder.() -> Unit = {}): JsonObject =
-        control().call(
-            "com.superlogical.terminal.$method",
-            buildJsonObject {
-                put("session_id", sessionId)
-                put("block_id", paneId)
-                putJsonObject("args", args)
-            }
-        )
+    /** Calls the terminal method [method] of block [paneId], with [args], on [control]. */
+    private suspend fun blockCall(
+        paneId: String,
+        method: String,
+        control: RexControl = control(),
+        args: JsonObjectBuilder.() -> Unit = {}
+    ): JsonObject = control.call(
+        "com.superlogical.terminal.$method",
+        buildJsonObject {
+            put("session_id", sessionId)
+            put("block_id", paneId)
+            putJsonObject("args", args)
+        }
+    )
 
     /** What is typed in a pane, and the size it asks for, sent to its block. */
     private inner class RexInput(private val paneId: String) : TerminalInput {
         // Each write waits for Rex's answer: Rex runs block methods side by side, so writes must not overlap.
+        // All of a paste goes to one connection: the rest of it fails rather than go to the one replacing it.
         override suspend fun write(bytes: ByteArray) {
-            for (part in writeParts(bytes.decodeToString())) blockCall(paneId, "write") { put("data", part) }
+            val control = control()
+            for (part in writeParts(bytes.decodeToString())) blockCall(paneId, "write", control) { put("data", part) }
         }
 
         override suspend fun resize(columns: Int, rows: Int) {

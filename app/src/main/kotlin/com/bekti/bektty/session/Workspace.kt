@@ -28,7 +28,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -116,6 +118,12 @@ abstract class Workspace internal constructor(
 
     /** Called when a program in a pane wants attention, with the pane's tab if it has one. */
     internal var onAlert: ((Workspace, Tab?, Alert) -> Unit)? = null
+
+    /** True when typing didn't reach the server. The screen sets it back once it has said so. */
+    var inputLost by mutableStateOf(false)
+
+    /** Input for a pane, which reports typing that didn't reach the server. */
+    internal fun link(stream: TerminalInput) = Link(stream, scope, onLost = { inputLost = true })
 
     /** The columns and rows another tmux client holds the window to, while smaller than this screen. */
     var limitedTo: Pair<Int, Int>? by mutableStateOf(null)
@@ -480,17 +488,30 @@ abstract class Workspace internal constructor(
 /**
  * A terminal's input with writes kept in order and resizes coalesced. Writes go out on [writeContext], off
  * the main thread, and those that queue up while one goes out, as behind a slow link, go out together.
+ *
+ * A failed write means the connection dropped, which the reader reports. What was typed behind it is
+ * dropped too, and [onLost] says so: sent later, it could run where the user no longer expects, as a
+ * repeated Enter would. Input typed after that goes out as usual, as over a connection that replaced
+ * the dropped one.
  */
 internal class Link(
     private val stream: TerminalInput,
     private val scope: CoroutineScope,
+    private val onLost: () -> Unit,
     writeContext: CoroutineContext = Dispatchers.IO
 ) {
     private val writes = Channel<ByteArray>(Channel.UNLIMITED)
     private val writer = scope.launch(writeContext) {
-        // A failed write means the connection dropped, which the reader reports. The writes after it still
-        // go out, as Rex input does over the control connection that replaces the dropped one.
-        for (bytes in writes) bestEffort { stream.write(withQueued(bytes)) }
+        for (bytes in writes) {
+            try {
+                stream.write(withQueued(bytes))
+            } catch (failure: Exception) {
+                // Only this writer's own cancellation ends it, never a failure that looks like one.
+                currentCoroutineContext().ensureActive()
+                while (writes.tryReceive().isSuccess) Unit
+                scope.launch { onLost() }
+            }
+        }
     }
 
     private fun withQueued(first: ByteArray): ByteArray {

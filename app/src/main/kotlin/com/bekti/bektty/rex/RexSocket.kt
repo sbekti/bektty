@@ -15,10 +15,13 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -44,16 +47,14 @@ internal class RexSocket private constructor(private val session: WebSocketSessi
         while (true) {
             val frame = session.incoming.receiveCatching().getOrNull() ?: return null
             when (frame) {
-                is Frame.Ping -> bestEffort { session.outgoing.send(Frame.Pong(frame.data)) }
+                is Frame.Ping -> bestEffort { send(Frame.Pong(frame.data)) }
 
                 is Frame.Pong -> Unit
 
                 is Frame.Close -> {
                     closeReason = frame.readReason()
                     // RFC 6455, section 5.5.1: a close is answered with a close.
-                    bestEffort {
-                        session.outgoing.send(Frame.Close(closeReason ?: CloseReason(CloseReason.Codes.NORMAL, "")))
-                    }
+                    bestEffort { send(Frame.Close(closeReason ?: CloseReason(CloseReason.Codes.NORMAL, ""))) }
                     return null
                 }
 
@@ -69,23 +70,34 @@ internal class RexSocket private constructor(private val session: WebSocketSessi
 
     suspend fun send(bytes: ByteArray) = send(Frame.Binary(true, bytes))
 
-    private suspend fun send(frame: Frame) {
-        try {
-            session.outgoing.send(frame)
-        } catch (closed: ClosedSendChannelException) {
-            throw ConnectFailure(Reason.Lost, cause = closed)
-        }
+    private suspend fun send(frame: Frame) = queued { session.outgoing.send(frame) }
+
+    /**
+     * Runs [block], which queues frames, and reports a socket that has ended as a lost connection. Ktor
+     * refuses frames for such a socket with a CancellationException, which would otherwise look like the
+     * caller's own cancellation and quietly end it. The caller's own cancellation still goes on as one.
+     */
+    private suspend fun <T> queued(block: suspend () -> T): T = try {
+        block()
+    } catch (closed: ClosedSendChannelException) {
+        throw ConnectFailure(Reason.Lost, cause = closed)
+    } catch (ended: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw ConnectFailure(Reason.Lost, cause = ended)
     }
 
     /** Closes normally, which tells Rex that the client or stream on this socket is done. */
     suspend fun close() = withContext(NonCancellable) {
-        withTimeoutOrNull(CLOSE_TIMEOUT_MS) {
-            bestEffort {
-                session.outgoing.send(Frame.Close(CloseReason(CloseReason.Codes.NORMAL, "")))
-                session.flush()
+        try {
+            withTimeoutOrNull(CLOSE_TIMEOUT_MS) {
+                bestEffort {
+                    send(Frame.Close(CloseReason(CloseReason.Codes.NORMAL, "")))
+                    queued { session.flush() }
+                }
             }
+        } finally {
+            abandon()
         }
-        abandon()
     }
 
     /** Drops the connection without a close frame, so Rex keeps a data stream on it for a resume. */
