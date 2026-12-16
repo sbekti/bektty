@@ -14,17 +14,12 @@ class LinkTest {
     private var failure: Exception? = null
     private var holding: CompletableDeferred<Unit>? = null
     private var lost = 0
-    private var connection = "A"
     private val stream = object : TerminalStream {
         override suspend fun read(): ByteArray? = null
 
         override suspend fun write(bytes: ByteArray) {
             holding?.await()
-            // Fails once, as the connection that drops fails its write.
-            failure?.let {
-                failure = null
-                throw it
-            }
+            failure?.let { throw it }
             written += bytes.decodeToString()
         }
 
@@ -33,8 +28,7 @@ class LinkTest {
         override suspend fun close() = Unit
     }
 
-    private fun TestScope.link() =
-        Link(stream, this, onLost = { lost++ }, route = { connection }, StandardTestDispatcher(testScheduler))
+    private fun TestScope.link() = Link(stream, this, onLost = { lost++ }, StandardTestDispatcher(testScheduler))
 
     @Test fun sendsWritesThatQueuedUpTogetherInOrder() = runTest {
         val link = link()
@@ -46,18 +40,10 @@ class LinkTest {
         advanceUntilIdle()
         assertEquals(listOf("abc", "d"), written)
         link.close()
+        assertEquals(0, lost)
     }
 
-    @Test fun writesForAStreamThatOneConnectionOwns() = runTest {
-        // As for tmux and plain SSH, which make a new link for each connection.
-        val link = Link(stream, this, onLost = { lost++ }, writeContext = StandardTestDispatcher(testScheduler))
-        link.send("a".toByteArray())
-        advanceUntilIdle()
-        assertEquals(listOf("a"), written)
-        link.close()
-    }
-
-    @Test fun dropsWhatWasTypedBehindAFailedWriteAndSaysSo() = runTest {
+    @Test fun takesNothingMoreAfterAFailedWriteAndSaysSo() = runTest {
         val link = link()
         holding = CompletableDeferred()
         link.send("ls".toByteArray())
@@ -69,41 +55,34 @@ class LinkTest {
         advanceUntilIdle()
         assertEquals(1, lost)
         failure = null
-        link.send("typed".toByteArray())
-        advanceUntilIdle()
-        assertEquals(listOf("typed"), written)
-        link.close()
-    }
-
-    @Test fun keepsWhatWasTypedForTheConnectionThatReplacedTheOneThatFailed() = runTest {
-        val link = link()
-        holding = CompletableDeferred()
-        link.send("ls".toByteArray())
-        advanceUntilIdle()
-        link.send("\r".toByteArray())
-        // A new connection is up while the old one's write still hangs, and the user types on.
-        connection = "B"
+        // Typed before the workspace has replaced the link: refused, not kept for the next connection.
         link.send("pwd".toByteArray())
-        failure = ConnectFailure(ConnectFailure.Reason.Lost)
-        holding!!.complete(Unit)
         advanceUntilIdle()
-        assertEquals(1, lost)
-        link.send("\r".toByteArray())
-        advanceUntilIdle()
-        assertEquals(listOf("pwd", "\r"), written)
-        link.close()
+        assertEquals(emptyList<String>(), written)
+        assertEquals(2, lost)
     }
 
-    @Test fun keepsWritingAfterAFailureThatLooksLikeACancellation() = runTest {
+    @Test fun endsOnAFailureThatLooksLikeACancellation() = runTest {
         val link = link()
         failure = CancellationException("the socket's queue closed")
         link.send("lost".toByteArray())
         advanceUntilIdle()
+        assertEquals(1, lost)
         failure = null
         link.send("typed".toByteArray())
         advanceUntilIdle()
-        assertEquals(listOf("typed"), written)
-        assertEquals(1, lost)
+        assertEquals(emptyList<String>(), written)
+    }
+
+    @Test fun reportsInputCutShortByClosing() = runTest {
+        val link = link()
+        holding = CompletableDeferred()
+        link.send("ls".toByteArray())
+        advanceUntilIdle()
         link.close()
+        holding!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), written)
+        assertEquals(1, lost)
     }
 }

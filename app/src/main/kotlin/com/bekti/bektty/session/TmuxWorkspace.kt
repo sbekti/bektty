@@ -86,9 +86,7 @@ internal class TmuxWorkspace(
         } else {
             SshStream.open(sshClient(), columns, rows, command)
         }
-        // tmux's own commands share this input, so a failed write isn't necessarily typing. The reconnect
-        // status says the connection dropped.
-        val link = Link(stream, scope, onLost = {})
+        val link = link(stream)
         val tmux = TmuxClient(
             scope,
             link::send,

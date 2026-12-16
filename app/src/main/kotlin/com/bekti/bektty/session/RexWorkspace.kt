@@ -64,10 +64,10 @@ import org.connectbot.sshlib.SshClient
  * client takes one. Which tab and pane it shows, and its zoom, are its own: the desk's view doesn't move.
  *
  * State lives with what it belongs to. The workspace holds the session, the tabs, and this Rex client.
- * Each [Block] holds what outlives a connection: its pane, its stream, which resumes, and its input.
- * The current [Connection] holds what ends with it: the SSH connection, the control connection, and the
- * work running on them. Work started on a connection stays bound to it, so nothing it does lands on the
- * one replacing it.
+ * Each [Block] holds what outlives a connection: its pane and its stream, which resumes. The current
+ * [Connection] holds what ends with it: the SSH connection, the control connection, the input typed on it
+ * and the work running on them. Work started on a connection stays bound to it, so nothing it does, input
+ * included, lands on the one replacing it.
  */
 internal class RexWorkspace(
     host: Host,
@@ -84,24 +84,30 @@ internal class RexWorkspace(
 
     /** One connection to Rex: an SSH connection, the control connection on it, and the work on them. */
     private inner class Connection(val client: SshClient, val control: RexControl) {
-        // The coroutines that follow events and check that Rex answers, and each block's reader.
+        // The coroutines that follow events and check that Rex answers, and each block's reader and input.
         val jobs = mutableListOf<Job>()
         val readers = mutableMapOf<String, Job>()
+        val inputs = mutableMapOf<String, Link>()
+
+        // The size asked for each block on this connection, so a layout asks only for sizes that changed.
+        val requested = mutableMapOf<String, Pair<Int, Int>>()
 
         val current: Boolean get() = connection === this
+
+        /** Block [blockId]'s input on this connection. */
+        fun input(blockId: String): Link = inputs.getOrPut(blockId) { link(RexInput(this, blockId)) }
 
         // Each socket to Rex is a channel of the one SSH connection.
         suspend fun pipe(): RexPipe = RexPipe.ssh(client, scope)
     }
 
-    /** A Rex block, shown as a pane, with what outlives a connection: its stream, which resumes, and its input. */
+    /** A Rex block, shown as a pane, with what outlives a connection: its stream, which resumes. */
     private inner class Block(leaf: SplitTree.Leaf) {
         val id = leaf.id
         val name = id.takeLast(SHORT_ID_CHARS)
         val stream = RexStream()
-        val link = link(RexInput(id)) { connection }
         val pane = TerminalPane(id, leaf.rect.columns, leaf.rect.rows, answersQueries = false) { bytes ->
-            link.send(bytes)
+            send(connection?.input(id), bytes)
         }.also(::alertsFrom)
 
         // Whether BekTTY couldn't read its snapshot, so it is painted with Rex's format call once the size
@@ -111,15 +117,11 @@ internal class RexWorkspace(
         /** Stops it for good, once its block has left the session. */
         fun close() {
             pane.close()
-            scope.launch {
-                link.close()
-                stream.close()
-            }
+            scope.launch { stream.close() }
         }
     }
 
-    // Read off the main thread by typing, which goes to the connection current when it is sent.
-    @Volatile private var connection: Connection? = null
+    private var connection: Connection? = null
 
     // This Rex client, which a connection within Rex's minute continues with the blocks it took, and the
     // id Rex knows it by. The token is never logged.
@@ -137,10 +139,9 @@ internal class RexWorkspace(
     // Every block by id, so a block keeps its screen when it moves to another window.
     private val blocks = mutableMapOf<String, Block>()
 
-    // The blocks this client took since the shown tab was selected, which another client may take back, and
-    // the size asked for each. Both start over with a new client.
+    // The blocks this client took since the shown tab was selected, which another client may take back.
+    // A new client starts over.
     private val claimed = mutableSetOf<String>()
-    private val requested = mutableMapOf<String, Pair<Int, Int>>()
 
     // The pane each tab zooms, if any.
     private val zoomed = mutableMapOf<String, String>()
@@ -161,9 +162,8 @@ internal class RexWorkspace(
             if (control.welcome.resumed) {
                 log.info("Rex continued this client")
             } else {
-                // A new client owns nothing and has asked for no sizes, so it takes the shown tab again.
+                // A new client owns nothing, so it takes the shown tab again.
                 claimed.clear()
-                requested.clear()
             }
             val view = attach(control) ?: run {
                 // The session ended while away, so this one ends too rather than start a new one.
@@ -255,8 +255,9 @@ internal class RexWorkspace(
      * resume counts every byte.
      */
     private suspend fun stop(connection: Connection, ending: Boolean): Unit = withContext(NonCancellable) {
-        // Nothing more goes to this connection, typing included, from here on.
+        // Nothing more goes to this connection from here on. Typing has nowhere to go until the next one.
         if (connection.current) this@RexWorkspace.connection = null
+        connection.inputs.values.forEach { it.close() }
         connection.jobs.forEach { it.cancel() }
         val readers = connection.readers.values.toList()
         connection.readers.clear()
@@ -420,7 +421,10 @@ internal class RexWorkspace(
             val size = leaf.rect.columns to leaf.rect.rows
             val block = blocks[leaf.id] ?: continue
             if (owners[leaf.id].let { it == null || it == clientId }) block.pane.resize(size.first, size.second)
-            if (requested.put(leaf.id, size) != size) block.link.resize(size.first, size.second)
+            val connection = connection ?: continue
+            if (connection.requested.put(leaf.id, size) != size) {
+                connection.input(leaf.id).resize(size.first, size.second)
+            }
         }
     }
 
@@ -583,29 +587,28 @@ internal class RexWorkspace(
         }
     )
 
-    /** The control connection to send to now: input goes to whichever connection is current. */
-    private fun control(): RexControl = connection?.control ?: throw ConnectFailure(Reason.Lost)
-
-    /** What is typed in a pane, and the size it asks for, sent to its block. */
-    private inner class RexInput(private val blockId: String) : TerminalInput {
+    /** What is typed in a pane on [connection], and the size it asks for, sent to its block. */
+    private inner class RexInput(private val connection: Connection, private val blockId: String) : TerminalInput {
         // Each write waits for Rex's answer: Rex runs block methods side by side, so writes must not overlap.
-        // All of a paste goes to one connection: the rest of it fails rather than go to the one replacing it.
         override suspend fun write(bytes: ByteArray) {
-            val control = control()
-            for (part in writeParts(bytes.decodeToString())) {
-                blockCall(control, blockId, "write") { put("data", part) }
+            val text = bytes.decodeToString()
+            // Each character takes at most six bytes once escaped in JSON, and the rest of the request fits
+            // in what is left of Rex's limit on one message.
+            val partChars = (connection.control.welcome.maxMessageBytes - REQUEST_OVERHEAD_BYTES) / JSON_ESCAPE_BYTES
+            for (part in text.parts(partChars)) {
+                blockCall(connection.control, blockId, "write") { put("data", part) }
             }
         }
 
         override suspend fun resize(columns: Int, rows: Int) {
             try {
-                blockCall(control(), blockId, "resize") {
+                blockCall(connection.control, blockId, "resize") {
                     put("columns", columns)
                     put("rows", rows)
                 }
             } catch (failure: Exception) {
                 // Not resized, so the next layout asks again, even for the same size.
-                if (requested[blockId] == columns to rows) requested -= blockId
+                if (connection.requested[blockId] == columns to rows) connection.requested -= blockId
                 throw failure
             }
         }
@@ -615,10 +618,13 @@ internal class RexWorkspace(
 
     /** Lets go of [blockId] for good, once its block has left the session. */
     private fun forget(blockId: String) {
-        connection?.readers?.remove(blockId)?.cancel()
+        connection?.let { connection ->
+            connection.readers.remove(blockId)?.cancel()
+            connection.requested -= blockId
+            connection.inputs.remove(blockId)?.let { input -> scope.launch { input.close() } }
+        }
         blocks.remove(blockId)?.close()
         claimed -= blockId
-        requested -= blockId
         zoomed.values.remove(blockId)
     }
 
@@ -811,20 +817,19 @@ internal class RexWorkspace(
         // Under Rex's limit on one reply, which is at least 64 KiB.
         const val MAX_REPLY_BYTES = 49_152
 
-        // Each character takes at most six bytes once escaped in JSON, so this many fit in Rex's smallest
-        // message limit, 64 KiB, with room for the rest of the request.
-        const val MAX_WRITE_CHARS = 8_192
+        const val JSON_ESCAPE_BYTES = 6
+        const val REQUEST_OVERHEAD_BYTES = 1_024
 
         /** A window or split with one new shell. */
         val SHELL = buildJsonObject { putJsonObject("block") { put("flavor", "com.superlogical.terminal.shell") } }
 
-        /** [text] in parts small enough for one write, without splitting a surrogate pair. */
-        fun writeParts(text: String): Sequence<String> = sequence {
+        /** This text in parts of at most [chars] characters, without splitting a surrogate pair. */
+        fun String.parts(chars: Int): Sequence<String> = sequence {
             var start = 0
-            while (start < text.length) {
-                var end = minOf(start + MAX_WRITE_CHARS, text.length)
-                if (end < text.length && text[end - 1].isHighSurrogate()) end--
-                yield(text.substring(start, end))
+            while (start < length) {
+                var end = minOf(start + chars, length)
+                if (end < length && this@parts[end - 1].isHighSurrogate()) end--
+                yield(substring(start, end))
                 start = end
             }
         }

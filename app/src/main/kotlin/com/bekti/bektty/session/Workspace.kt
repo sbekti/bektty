@@ -122,9 +122,15 @@ abstract class Workspace internal constructor(
     /** True when typing didn't reach the server. The screen sets it back once it has said so. */
     var inputLost by mutableStateOf(false)
 
-    /** Input for a pane, which reports typing that didn't reach the server. */
-    internal fun link(stream: TerminalInput, route: () -> Any? = { null }) =
-        Link(stream, scope, onLost = { inputLost = true }, route)
+    /** Input for a terminal over one connection, which reports typing that may not have reached the server. */
+    internal fun link(stream: TerminalInput) = Link(stream, scope, onLost = ::lostInput)
+
+    /** Sends what was typed over [link], or reports it lost when there is no connection to send it over. */
+    internal fun send(link: Link?, bytes: ByteArray) = link?.send(bytes) ?: lostInput()
+
+    private fun lostInput() {
+        inputLost = true
+    }
 
     /** The columns and rows another tmux client holds the window to, while smaller than this screen. */
     var limitedTo: Pair<Int, Int>? by mutableStateOf(null)
@@ -490,56 +496,57 @@ abstract class Workspace internal constructor(
 }
 
 /**
- * A terminal's input with writes kept in order and resizes coalesced. Writes go out on [writeContext], off
- * the main thread, and those that queue up while one goes out, as behind a slow link, go out together.
+ * One connection's input to a terminal, written in order off the main thread. Writes that queue up while
+ * one goes out, as behind a slow link, go out together.
  *
- * A failed write means the connection dropped, which the reader reports. What was typed behind it is
- * dropped too, and [onLost] says so: sent later, it could run where the user no longer expects, as a
- * repeated Enter would. Input typed after that goes out as usual, as over a connection that replaced
- * the dropped one.
+ * Input belongs to the connection it was typed on and is never carried over to another. After a failed
+ * write the link takes nothing more, and the workspace makes a new link once it has reconnected. Input
+ * that may not have arrived, whether its write failed, was cut short or never went out, is reported
+ * with [onLost]. Sent later it could run where the user no longer expects, as a repeated Enter would.
  */
 internal class Link(
     private val stream: TerminalInput,
     private val scope: CoroutineScope,
     private val onLost: () -> Unit,
-    /** The connection that input sent now goes over, when one stream outlives several. */
-    private val route: () -> Any? = { null },
     writeContext: CoroutineContext = Dispatchers.IO
 ) {
-    private class Write(val bytes: ByteArray, val route: Any?)
+    private val writes = Channel<ByteArray>(Channel.UNLIMITED)
 
-    private val writes = Channel<Write>(Channel.UNLIMITED)
+    // Whether a write is on its way, which closing cuts short.
+    @Volatile private var writing = false
+
     private val writer = scope.launch(writeContext) {
-        val waiting = ArrayDeque<Write>()
-        while (true) {
-            val first = waiting.removeFirstOrNull() ?: writes.receiveCatching().getOrNull() ?: break
-            // What queued up meanwhile for the same connection goes as one write.
-            waiting.takeQueued()
-            val batch = ByteArrayOutputStream().apply { write(first.bytes) }
-            while (waiting.isNotEmpty() && waiting.first().route === first.route) {
-                batch.write(waiting.removeFirst().bytes)
-            }
+        for (first in writes) {
+            writing = true
             try {
-                stream.write(batch.toByteArray())
+                stream.write(withQueued(first))
             } catch (failure: Exception) {
-                // Only this writer's own cancellation ends it, never a failure that looks like one.
+                // Only this writer's own cancellation ends it quietly, never a failure that looks like one.
                 currentCoroutineContext().ensureActive()
-                // What was typed after it for the same connection goes too. What was typed for the
-                // connection that replaced it stays.
-                waiting.takeQueued()
-                waiting.removeAll { it.route === first.route }
+                writes.close()
                 scope.launch { onLost() }
+                return@launch
+            } finally {
+                writing = false
             }
         }
     }
 
-    private fun ArrayDeque<Write>.takeQueued() {
-        while (true) add(writes.tryReceive().getOrNull() ?: return)
+    /** [first] and what queued up behind it, up to [MAX_BATCH_BYTES], as one write. */
+    private fun withQueued(first: ByteArray): ByteArray {
+        var next = writes.tryReceive().getOrNull() ?: return first
+        val batch = ByteArrayOutputStream().apply { write(first) }
+        while (true) {
+            batch.write(next)
+            if (batch.size() >= MAX_BATCH_BYTES) return batch.toByteArray()
+            next = writes.tryReceive().getOrNull() ?: return batch.toByteArray()
+        }
     }
+
     private var resizing: Job? = null
 
     fun send(bytes: ByteArray) {
-        writes.trySend(Write(bytes, route()))
+        if (writes.trySend(bytes).isFailure) onLost()
     }
 
     fun resize(columns: Int, rows: Int) {
@@ -550,15 +557,21 @@ internal class Link(
         }
     }
 
+    /** Stops the link, and reports input it hadn't finished sending. */
     suspend fun close() {
-        writes.close()
         writer.cancel()
         resizing?.cancel()
+        val unsent = writing || writes.tryReceive().isSuccess
+        writes.cancel()
+        if (unsent) onLost()
         withContext(NonCancellable) { bestEffort { stream.close() } }
     }
 
     private companion object {
         // Window drags resize many times a second. The server needs only the last size.
         const val RESIZE_DELAY_MS = 100L
+
+        // Enough for typing that queued behind a slow write, without holding up the next keys for long.
+        const val MAX_BATCH_BYTES = 16 * 1024
     }
 }
