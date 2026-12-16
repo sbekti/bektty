@@ -1,12 +1,11 @@
 package com.bekti.bektty.session
 
 import com.bekti.bektty.data.Host
+import com.bekti.bektty.data.SessionStore
 import com.bekti.bektty.data.SshKey
-import com.bekti.bektty.data.Vault
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,7 +21,8 @@ import org.connectbot.sshlib.SshSigning
  * and ssh there can use them. Which keys it offers and when it asks follow the host's settings.
  * One agent serves one workspace, so approving a key once covers that key for the session.
  */
-internal class Agent(private val host: Host, private val vault: Vault, private val prompts: Asker) : AgentProvider {
+internal class Agent(private val host: Host, private val vault: SessionStore, private val prompts: Asker) :
+    AgentProvider {
     private val approved = mutableSetOf<String>()
 
     // One question at a time, so requests for the same key wait for its answer instead of asking again.
@@ -49,7 +49,7 @@ internal class Agent(private val host: Host, private val vault: Vault, private v
     }
 
     private suspend fun keys(): List<SshKey> {
-        val all = vault.data.first().keys
+        val all = vault.keys()
         return when (host.agentKeys) {
             Host.AgentKeys.ThisKey -> all.filter { it.id == host.keyId }
             Host.AgentKeys.AllKeys -> all

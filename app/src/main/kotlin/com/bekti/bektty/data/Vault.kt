@@ -27,7 +27,7 @@ import kotlinx.serialization.json.booleanOrNull
 import org.connectbot.sshlib.SshException
 
 /** Hosts, keys, and known hosts, with their secrets. The single source of truth for saved data. */
-class Vault(context: Context) {
+class Vault(context: Context) : SessionStore {
     private val store: DataStore<AppData> = DataStoreFactory.create(
         serializer = AppDataSerializer,
         // Starting over beats failing on every launch. The unreadable file is kept for a look later.
@@ -74,7 +74,7 @@ class Vault(context: Context) {
         }
     }
 
-    suspend fun updatePortForwards(hostId: String, change: (List<PortForward>) -> List<PortForward>) {
+    override suspend fun updatePortForwards(hostId: String, change: (List<PortForward>) -> List<PortForward>) {
         store.updateData { data ->
             data.copy(
                 hosts = data.hosts.map { host ->
@@ -90,17 +90,16 @@ class Vault(context: Context) {
         withContext(Dispatchers.IO) { secrets.delete(passwordName(id)) }
     }
 
-    suspend fun password(hostId: String): String? = withContext(Dispatchers.IO) {
+    override suspend fun password(hostId: String): String? = withContext(Dispatchers.IO) {
         secrets.get(passwordName(hostId))?.decodeToString()
     }
 
-    /** Saves the password typed when connecting, if the host still exists. */
-    suspend fun savePassword(hostId: String, password: String) {
+    override suspend fun savePassword(hostId: String, password: String) {
         if (host(hostId) == null) return
         withContext(Dispatchers.IO) { secrets.put(passwordName(hostId), password.toByteArray()) }
     }
 
-    suspend fun host(id: String): Host? = data.first().hosts.firstOrNull { it.id == id }
+    override suspend fun host(id: String): Host? = data.first().hosts.firstOrNull { it.id == id }
 
     suspend fun generateKey(name: String): SshKey = addKey(
         name,
@@ -158,15 +157,16 @@ class Vault(context: Context) {
         withContext(Dispatchers.IO) { secrets.delete(privateKeyName(id)) }
     }
 
-    suspend fun privateKey(id: String): String? = withContext(Dispatchers.IO) {
+    override suspend fun keys(): List<SshKey> = data.first().keys
+
+    override suspend fun privateKey(id: String): String? = withContext(Dispatchers.IO) {
         secrets.get(privateKeyName(id))?.decodeToString()
     }
 
-    suspend fun knownHost(address: String, port: Int): KnownHost? =
+    override suspend fun knownHost(address: String, port: Int): KnownHost? =
         data.first().knownHosts.firstOrNull { it.address.equals(address, ignoreCase = true) && it.port == port }
 
-    /** Trusts [host], replacing any key saved for the same address and port. */
-    suspend fun trustHost(host: KnownHost) {
+    override suspend fun trustHost(host: KnownHost) {
         store.updateData { data ->
             data.copy(
                 knownHosts =
@@ -179,8 +179,7 @@ class Vault(context: Context) {
         store.updateData { data -> data.copy(knownHosts = data.knownHosts - host) }
     }
 
-    /** Saves [saved] in place of the host's earlier one, with [passkeys] by Eternal Terminal session id. */
-    suspend fun saveWorkspace(saved: SavedWorkspace, passkeys: Map<String, String>) {
+    override suspend fun saveWorkspace(saved: SavedWorkspace, passkeys: Map<String, String>) {
         withContext(Dispatchers.IO) {
             for ((id, passkey) in passkeys) secrets.put(eternalName(id), passkey.toByteArray())
         }
@@ -193,12 +192,11 @@ class Vault(context: Context) {
         withContext(Dispatchers.IO) { dropped.forEach { secrets.delete(eternalName(it)) } }
     }
 
-    suspend fun eternalPasskey(sessionId: String): String? = withContext(Dispatchers.IO) {
+    override suspend fun eternalPasskey(sessionId: String): String? = withContext(Dispatchers.IO) {
         secrets.get(eternalName(sessionId))?.decodeToString()
     }
 
-    /** Forgets the host's saved workspace, or every saved workspace when [hostId] is null. */
-    suspend fun forgetWorkspaces(hostId: String? = null) {
+    override suspend fun forgetWorkspaces(hostId: String?) {
         var forgotten = emptyList<SavedWorkspace>()
         store.updateData { data ->
             val (gone, kept) = data.savedWorkspaces.partition { hostId == null || it.hostId == hostId }

@@ -87,7 +87,7 @@ class RexStreamTest {
     companion object {
         // stream.bin is the start of a real Rex 1.0.1 terminal stream: a snapshot of 30 styled lines on
         // an 80x24 terminal that has set its title and bracketed paste, then the resize message.
-        private const val REX_NONCE = 7166531971255920949uL
+        const val REX_NONCE = 7166531971255920949uL
         private const val REX_SNAPSHOT_BYTES = 2751
 
         fun rexStream(): ByteArray = RexStreamTest::class.java.getResourceAsStream("stream.bin")!!.readBytes()

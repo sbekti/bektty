@@ -3,8 +3,8 @@ package com.bekti.bektty.session
 import android.net.Network
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.SavedWorkspace
+import com.bekti.bektty.data.SessionStore
 import com.bekti.bektty.data.Settings
-import com.bekti.bektty.data.Vault
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.terminal.Alert
@@ -37,7 +37,7 @@ import org.connectbot.sshlib.SshClient
  */
 internal class TmuxWorkspace(
     host: Host,
-    vault: Vault,
+    vault: SessionStore,
     scope: CoroutineScope,
     network: StateFlow<Network?>,
     settings: () -> Settings,

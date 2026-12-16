@@ -8,8 +8,8 @@ import androidx.compose.runtime.setValue
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.PortForward
 import com.bekti.bektty.data.SavedWorkspace
+import com.bekti.bektty.data.SessionStore
 import com.bekti.bektty.data.Settings
-import com.bekti.bektty.data.Vault
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.terminal.Alert
@@ -98,7 +98,7 @@ sealed interface Status {
  */
 abstract class Workspace internal constructor(
     val host: Host,
-    protected val vault: Vault,
+    protected val vault: SessionStore,
     protected val scope: CoroutineScope,
     private val network: StateFlow<Network?>,
     private val settings: () -> Settings,

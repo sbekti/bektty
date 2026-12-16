@@ -2,7 +2,7 @@ package com.bekti.bektty.session
 
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.KnownHost
-import com.bekti.bektty.data.Vault
+import com.bekti.bektty.data.SessionStore
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import kotlinx.coroutines.CancellationException
@@ -29,7 +29,7 @@ import org.connectbot.sshlib.SshClientConfig
  */
 internal class Connector(
     private val host: Host,
-    private val vault: Vault,
+    private val vault: SessionStore,
     private val prompts: Asker,
     private val through: Set<String> = emptySet()
 ) {

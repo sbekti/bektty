@@ -3,8 +3,8 @@ package com.bekti.bektty.session
 import android.net.Network
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.SavedWorkspace
+import com.bekti.bektty.data.SessionStore
 import com.bekti.bektty.data.Settings
-import com.bekti.bektty.data.Vault
 import com.bekti.bektty.rex.RexControl
 import com.bekti.bektty.rex.RexError
 import com.bekti.bektty.rex.RexOutput
@@ -56,7 +56,6 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import org.connectbot.sshlib.SshClient
 
 /**
  * A Rex session: Rex windows are tabs and blocks are panes. Work keeps running on the server when the
@@ -72,19 +71,20 @@ import org.connectbot.sshlib.SshClient
  */
 internal class RexWorkspace(
     host: Host,
-    vault: Vault,
+    vault: SessionStore,
     scope: CoroutineScope,
     network: StateFlow<Network?>,
     settings: () -> Settings,
     saved: SavedWorkspace?,
     /** BekTTY's version, which Rex shows for this client. */
     private val version: String,
-    onEnd: (Workspace) -> Unit
+    onEnd: (Workspace) -> Unit,
+    private val dial: suspend (Connector, CoroutineScope) -> RexTransport = ::sshTransport
 ) : Workspace(host, vault, scope, network, settings, onEnd) {
     override val keepsRunning = true
 
-    /** One connection to Rex: an SSH connection, the control connection on it, and the work on them. */
-    private inner class Connection(val client: SshClient, val control: RexControl) {
+    /** One connection to Rex: the transport, the control connection on it, and the work on them. */
+    private inner class Connection(val transport: RexTransport, val control: RexControl) {
         // The coroutines that follow events and check that Rex answers, and each block's reader and input.
         val jobs = mutableListOf<Job>()
         val readers = mutableMapOf<String, Job>()
@@ -97,8 +97,7 @@ internal class RexWorkspace(
 
         fun input(blockId: String): Link = inputs.getOrPut(blockId) { link(RexInput(this, blockId)) }
 
-        // Each socket to Rex is a channel of the one SSH connection.
-        suspend fun pipe(): RexPipe = RexPipe.ssh(client, scope)
+        suspend fun pipe(): RexPipe = transport.pipe()
     }
 
     /** A Rex block, shown as a pane, with what outlives a connection: its stream, which resumes. */
@@ -148,14 +147,14 @@ internal class RexWorkspace(
 
     override suspend fun open() {
         close()
-        val client = connector.connect()
+        val transport = dial(connector, scope)
         val control = try {
-            RexControl.open(RexPipe.ssh(client, scope), version, reconnectToken, scope)
+            RexControl.open(transport.pipe(), version, reconnectToken, scope)
         } catch (failure: Exception) {
-            withContext(NonCancellable) { connector.disconnect(client) }
+            withContext(NonCancellable) { transport.close() }
             throw failure
         }
-        val connection = Connection(client, control)
+        val connection = Connection(transport, control)
         try {
             reconnectToken = control.welcome.reconnectToken
             clientId = control.welcome.clientId
@@ -274,10 +273,10 @@ internal class RexWorkspace(
                 }
             }
         } finally {
-            // Each step runs even when one before it fails, so the SSH connection always goes.
+            // Each step runs even when one before it fails, so the transport always closes.
             blocks.values.forEach { bestEffort { it.stream.drop() } }
             bestEffort { connection.control.abandon() }
-            bestEffort { connector.disconnect(connection.client) }
+            bestEffort { connection.transport.close() }
         }
     }
 
@@ -837,5 +836,22 @@ internal class RexWorkspace(
                 start = end
             }
         }
+    }
+}
+
+/** A connection to a Rex server. Each [pipe] is a new byte stream to the server over it. */
+internal interface RexTransport {
+    suspend fun pipe(): RexPipe
+
+    suspend fun close()
+}
+
+/** Rex over SSH, as Rex for iOS reaches it: each pipe is Rex's dial-stdio in a channel of one connection. */
+internal suspend fun sshTransport(connector: Connector, scope: CoroutineScope): RexTransport {
+    val client = connector.connect()
+    return object : RexTransport {
+        override suspend fun pipe() = RexPipe.ssh(client, scope)
+
+        override suspend fun close() = connector.disconnect(client)
     }
 }
