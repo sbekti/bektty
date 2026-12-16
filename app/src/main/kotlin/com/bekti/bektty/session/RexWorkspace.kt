@@ -750,9 +750,8 @@ internal class RexWorkspace(
 
     override fun swapPane(next: Boolean) {
         val tab = selected ?: return
-        val ids = windows[tab.id]?.layout?.panes().orEmpty()
-        if (ids.size < 2) return
-        swapPanes(tab, tab.focusedId, ids[(ids.indexOf(tab.focusedId) + if (next) 1 else -1).mod(ids.size)])
+        val other = windows[tab.id]?.layout?.cycle(tab.focusedId, next) ?: return
+        swapPanes(tab, tab.focusedId, other)
     }
 
     override fun movePane(tab: Tab, paneId: String, target: String, side: Direction) = act("session.move_block") {

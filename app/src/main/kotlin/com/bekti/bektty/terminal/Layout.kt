@@ -127,6 +127,13 @@ sealed interface LocalLayout {
         is Split -> first.firstPane()
     }
 
+    /** The pane after [id] in [panes] order, or before it, going round at either end. Null for a lone pane. */
+    fun cycle(id: String, next: Boolean): String? {
+        val ids = panes()
+        if (ids.size < 2) return null
+        return ids[(ids.indexOf(id) + if (next) 1 else -1).mod(ids.size)]
+    }
+
     fun split(id: String, newId: String, horizontal: Boolean): LocalLayout = when (this) {
         is Pane -> if (this.id == id) Split(horizontal, this, Pane(newId)) else this
         is Split -> copy(first = first.split(id, newId, horizontal), second = second.split(id, newId, horizontal))

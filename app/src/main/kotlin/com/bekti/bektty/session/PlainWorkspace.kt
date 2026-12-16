@@ -275,9 +275,7 @@ internal class PlainWorkspace(
 
     override fun swapPane(next: Boolean) {
         val tab = selected ?: return
-        val ids = layouts.getValue(tab.id).panes()
-        if (ids.size < 2) return
-        val other = ids[(ids.indexOf(tab.focusedId) + if (next) 1 else -1).mod(ids.size)]
+        val other = layouts.getValue(tab.id).cycle(tab.focusedId, next) ?: return
         swapPanes(tab, tab.focusedId, other)
     }
 
