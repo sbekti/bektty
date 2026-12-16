@@ -10,6 +10,7 @@ import io.ktor.utils.io.writeStringUtf8
 import java.security.MessageDigest
 import java.util.Base64
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -125,6 +126,30 @@ class RexControlTest {
         // caller's own cancellation, which would stop the pane's typing for good.
         val failure = runCatching { control.call("block.write") }.exceptionOrNull()
         assertTrue("threw $failure", failure is ConnectFailure)
+    }
+
+    @Test fun givesUpOnAServerThatNeverSaysWelcome() = runTest {
+        val opening =
+            async { runCatching { RexControl.open(pipe, "1.0", null, backgroundScope) }.exceptionOrNull() }
+        answerHandshake()
+        readJson()
+        val failure = opening.await()
+        assertTrue("threw $failure", failure is ConnectFailure)
+        assertEquals(10_000L, currentTime)
+    }
+
+    @Test fun failsACallAtOnceAfterTheConnectionEnded() = runTest {
+        val opening = async { RexControl.open(pipe, "1.0", null, backgroundScope) }
+        answerHandshake()
+        readJson()
+        sendJson("""{"type":"welcome","protocol":"rex.control.v1"}""")
+        val control = opening.await()
+        toClient.close()
+        runCurrent()
+        val failure = runCatching { control.call("server.version") }.exceptionOrNull()
+        assertTrue("threw $failure", failure is ConnectFailure)
+        // No wait for an answer that can't come.
+        assertEquals(0L, currentTime)
     }
 
     @Test fun answersPings() = runTest {

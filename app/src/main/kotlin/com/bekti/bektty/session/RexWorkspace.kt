@@ -35,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -188,7 +189,7 @@ internal class RexWorkspace(
      * them for a resume, as after a dropped connection, and each stream first shows what has arrived, so
      * that its resume counts every byte.
      */
-    private suspend fun stop(ending: Boolean) = withContext(NonCancellable) {
+    private suspend fun stop(ending: Boolean): Unit = withContext(NonCancellable) {
         // Nothing more goes to this connection, typing included, from here on.
         val control = control
         this@RexWorkspace.control = null
@@ -199,19 +200,28 @@ internal class RexWorkspace(
         val stopping = readers.values.toList()
         readers.clear()
         stopping.forEach { it.cancelAndJoin() }
-        if (ending) {
-            streams.values.forEach { it.close() }
-            control?.close()
-            reconnectToken = null
-        } else {
-            val drained = streams.mapValues { (_, stream) -> async { stream.drain() } }
-            // A repaint waits for the next connection: this one is going away.
-            drained.forEach { (paneId, outputs) -> panes[paneId]?.let { apply(it, outputs.await(), repaint = false) } }
+        try {
+            // One time limit for all of it, so the waits of many panes don't add up.
+            withTimeoutOrNull(STOP_TIMEOUT_MS) {
+                if (ending) {
+                    streams.values.map { async { it.close() } }.awaitAll()
+                    control?.close()
+                } else {
+                    val drained = streams.mapValues { (_, stream) -> async { stream.drain() } }
+                    // A repaint waits for the next connection: this one is going away.
+                    drained.forEach { (paneId, outputs) ->
+                        panes[paneId]?.let { apply(it, outputs.await(), repaint = false) }
+                    }
+                }
+            }
+        } finally {
+            // Whatever didn't close is dropped, so the SSH connection always goes.
             streams.values.forEach { it.drop() }
             control?.abandon()
+            if (ending) reconnectToken = null
+            connector.disconnect(client)
+            client = null
         }
-        connector.disconnect(client)
-        client = null
     }
 
     // Each connection to Rex is a channel of one SSH connection.
@@ -709,6 +719,9 @@ internal class RexWorkspace(
         // streams resume.
         const val KEEPALIVE_MS = 30_000L
         const val KEEPALIVE_TIMEOUT_MS = 10_000L
+
+        // How long stopping may wait for streams to drain or close, all of them together.
+        const val STOP_TIMEOUT_MS = 3_000L
 
         // How many failures in a row of a pane stream redo the connection, the first wait between, and how long
         // a stream runs before its next failure counts as a first one again.

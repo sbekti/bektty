@@ -113,7 +113,7 @@ internal class RexStream(private val connect: suspend () -> RexSocket, private v
         val socket = connect()
         try {
             socket.send(message)
-            val answer = welcome(socket.receive() ?: throw ConnectFailure(Reason.Lost, socket.closeReason?.message))
+            val answer = welcome(socket.answer() ?: throw ConnectFailure(Reason.Lost, socket.closeReason?.message))
             if (answer is Welcome.Accepted) {
                 token = answer.token
                 this.socket = socket

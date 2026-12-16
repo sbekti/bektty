@@ -50,8 +50,12 @@ internal class RexControl private constructor(
     /** The server's events in order, each as `{"type": ..., "payload": ...}`. Closes when the connection ends. */
     val events = Channel<JsonObject>(Channel.UNLIMITED)
 
+    // Why the connection ended, once it has. Set before the calls waiting then fail, so a call made after
+    // fails at once instead of waiting for an answer that can't come.
+    @Volatile private var ended: ConnectFailure? = null
+
     private val reader = scope.launch {
-        var ended = ConnectFailure(Reason.Lost)
+        var why = ConnectFailure(Reason.Lost)
         try {
             while (true) {
                 val message = parse(socket.receive() ?: break) ?: continue
@@ -60,29 +64,32 @@ internal class RexControl private constructor(
                     "event" -> message["payload"]?.let { events.send(it.jsonObject) }
                 }
             }
-            socket.closeReason?.message?.ifEmpty { null }?.let { ended = ConnectFailure(Reason.Lost, it) }
+            socket.closeReason?.message?.ifEmpty { null }?.let { why = ConnectFailure(Reason.Lost, it) }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
-            ended = ConnectFailure.from(error)
+            why = ConnectFailure.from(error)
         } finally {
-            pending.values.forEach { it.completeExceptionally(ended) }
+            ended = why
+            pending.values.forEach { it.completeExceptionally(why) }
             pending.clear()
-            events.close(ended)
+            events.close(why)
         }
     }
 
     /**
      * Calls [method] and returns its result. Throws [RexError] when Rex refuses it, and [ConnectFailure]
-     * when the connection ends or no answer comes in time.
+     * when the connection ends or no answer comes in time, sending included.
      */
     suspend fun call(method: String, payload: JsonObject? = null): JsonObject {
         val id = ids.incrementAndGet().toString()
         val answer = CompletableDeferred<JsonObject>()
         pending[id] = answer
         try {
-            socket.send(request(id, method, payload).toString())
-            val response = withTimeoutOrNull(CALL_TIMEOUT_MS) { answer.await() }
-                ?: throw ConnectFailure(Reason.Lost, "Rex didn't answer $method")
+            ended?.let { throw it }
+            val response = withTimeoutOrNull(CALL_TIMEOUT_MS) {
+                socket.send(request(id, method, payload).toString())
+                answer.await()
+            } ?: throw ConnectFailure(Reason.Lost, "Rex didn't answer $method")
             response["error"]?.let { error ->
                 val fields = error.jsonObject
                 throw RexError(fields.string("code") ?: "internal", fields.string("message") ?: method)
@@ -119,7 +126,7 @@ internal class RexControl private constructor(
             val socket = RexSocket.open(pipe, "/api/control", "rex.control.v1", scope)
             try {
                 socket.send(hello(version, reconnectToken).toString())
-                val welcome = parse(socket.receive() ?: throw closed(socket))
+                val welcome = parse(socket.answer() ?: throw closed(socket))
                     ?.takeIf { it.string("type") == "welcome" }
                     ?: throw ConnectFailure(Reason.Rex, "Rex didn't welcome BekTTY")
                 val client = welcome["client"]?.jsonObject

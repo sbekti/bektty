@@ -18,11 +18,13 @@ import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -64,6 +66,13 @@ internal class RexSocket private constructor(private val session: WebSocketSessi
                 }
             }
         }
+    }
+
+    /** The answer to a handshake message: the next message, which must come within the handshake time. */
+    suspend fun answer(): ByteArray? = try {
+        withTimeout(HANDSHAKE_TIMEOUT_MS) { receive() }
+    } catch (silent: TimeoutCancellationException) {
+        throw ConnectFailure(Reason.Lost, "Rex didn't answer")
     }
 
     suspend fun send(text: String) = send(Frame.Text(text))
