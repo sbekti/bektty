@@ -48,6 +48,8 @@ data class Settings(
     val dimInactive: Float = DEFAULT_DIM,
     val cursorStyle: CursorStyle = CursorStyle.Block,
     val cursorBlink: Boolean = false,
+    /** How many lines of history each terminal keeps. */
+    val scrollbackLines: Int = DEFAULT_SCROLLBACK_LINES,
     /** Two fingers swiped sideways switch tabs. */
     val swipeTabs: Boolean = true,
     val doubleTapPaste: Boolean = true,
@@ -108,6 +110,8 @@ data class Settings(
         const val DEFAULT_DIM = 0.35f
         const val DEFAULT_TMUX_PREFIX = "C-b"
         const val DEFAULT_ETERNAL_TIMEOUT_HOURS = 24
+        const val DEFAULT_SCROLLBACK_LINES = 50_000
+        val SCROLLBACK_CHOICES = listOf(10_000, DEFAULT_SCROLLBACK_LINES, 100_000)
         val ETERNAL_TIMEOUT_CHOICES = listOf(1, 24, 168, 0)
         val DEFAULT_EXTRA_KEYS = listOf(
             "shortcuts", "esc", "tab", "shift_tab", "ctrl", "alt", "ctrl_c",

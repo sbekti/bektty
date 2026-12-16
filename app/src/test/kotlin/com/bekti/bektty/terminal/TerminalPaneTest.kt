@@ -61,6 +61,16 @@ class TerminalPaneTest {
         assertFalse(pane.terminal.kittyKeyboard)
     }
 
+    @Test fun trimsHistoryToALowerLimitAtOnce() {
+        pane.receive((1..20_000).joinToString("\r\n").toByteArray())
+        assertTrue(pane.history > 19_000)
+        pane.applyHistoryLimit(5_000)
+        // Ghostty drops history a page at a time, so it keeps a little under the limit.
+        assertTrue(pane.history in 4_000..5_000)
+        pane.receive((1..20_000).joinToString("\r\n").toByteArray())
+        assertTrue(pane.history in 4_000..5_000)
+    }
+
     @Test fun ignoresTheScreenTitleStringThatShellsSendInsideTmux() {
         pane.receive("\u001bkseq\u001b\\1\r\n".toByteArray())
         assertEquals("1", row(0))

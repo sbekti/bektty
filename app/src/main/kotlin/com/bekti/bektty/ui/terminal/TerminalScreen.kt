@@ -640,6 +640,7 @@ private fun TerminalArea(
                 Settings.CursorStyle.Underline -> Ghostty.Cursor.Underline
             }
             view.cursorBlink = settings.cursorBlink
+            view.scrollbackLines = settings.scrollbackLines
             view.swipeTabs = settings.swipeTabs
             view.doubleTapPaste = settings.doubleTapPaste
             view.pinchToZoom = settings.pinchToZoom

@@ -268,6 +268,11 @@ JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeColors(
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cur);
 }
 
+JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeHistoryLimit(
+    JNIEnv *env, jobject owner, jlong handle, jlong rows) {
+  setScrollback(term(handle)->terminal, rows);
+}
+
 // The cursor style programs return to with CSI 0 q: a GhosttyCursorStyle.
 JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeCursorStyle(
     JNIEnv *env, jobject owner, jlong handle, jint style) {

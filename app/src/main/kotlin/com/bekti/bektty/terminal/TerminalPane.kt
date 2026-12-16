@@ -3,6 +3,7 @@ package com.bekti.bektty.terminal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.bekti.bektty.data.Settings
 import java.io.ByteArrayOutputStream
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlinx.coroutines.Dispatchers
@@ -102,10 +103,14 @@ class TerminalPane(
         }
     }
 
+    /** How many rows of history the terminal keeps. */
+    var historyLimit = Settings.DEFAULT_SCROLLBACK_LINES
+        private set
+
     var terminal = newTerminal(columns, rows)
         private set
 
-    private fun newTerminal(columns: Int, rows: Int) = Ghostty.create(columns, rows, HISTORY_ROWS, events).configured()
+    private fun newTerminal(columns: Int, rows: Int) = Ghostty.create(columns, rows, historyLimit, events).configured()
 
     private fun Ghostty.configured() = apply {
         setColors(scheme.foreground, scheme.background, scheme.cursor, scheme.ansi)
@@ -263,6 +268,14 @@ class TerminalPane(
         changed()
     }
 
+    fun applyHistoryLimit(rows: Int) {
+        if (rows == historyLimit) return
+        historyLimit = rows
+        terminal.setHistoryLimit(rows)
+        selection = selection?.takeIf { it.start.row >= -history }
+        changed()
+    }
+
     fun applyScheme(scheme: TerminalScheme) {
         if (scheme === this.scheme) return
         this.scheme = scheme
@@ -317,7 +330,7 @@ class TerminalPane(
     suspend fun load(snapshot: ByteArray): Boolean {
         // Not canceled midway, so the terminal it reads is always freed or kept.
         val next = withContext(Dispatchers.Default + NonCancellable) {
-            Ghostty.decode(snapshot, snapshot.size, HISTORY_ROWS, events)
+            Ghostty.decode(snapshot, snapshot.size, historyLimit, events)
         } ?: return false
         if (terminal.closed) {
             next.close()
@@ -347,7 +360,6 @@ class TerminalPane(
     fun close() = terminal.close()
 
     private companion object {
-        const val HISTORY_ROWS = 10_000L
         const val SYNCHRONIZED_OUTPUT_MS = 150L
         const val MAX_TITLE = 100
         const val MAX_ALERT = 300

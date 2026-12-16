@@ -1,14 +1,39 @@
 package com.bekti.bektty.ui.settings
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
+import com.bekti.bektty.data.Settings
+import java.text.NumberFormat
 
-/** How terminals handle the clipboard, notifications, gestures, and the bell. */
+/** How much history terminals keep, and how they handle the clipboard, notifications, gestures, and the bell. */
 @Composable
 fun TerminalSettingsScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
     val settings = access.settings
     SettingsPage(stringResource(R.string.terminal), onBack) {
+        SectionTitle(stringResource(R.string.scrollback))
+        HelpText(stringResource(R.string.scrollback_summary))
+        val choices = Settings.SCROLLBACK_CHOICES
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
+            choices.forEachIndexed { index, lines ->
+                SegmentedButton(
+                    selected = settings.scrollbackLines == lines,
+                    onClick = { access.update { it.copy(scrollbackLines = lines) } },
+                    shape = SegmentedButtonDefaults.itemShape(index, choices.size)
+                ) {
+                    Text(NumberFormat.getIntegerInstance().format(lines))
+                }
+            }
+        }
+
         SectionTitle(stringResource(R.string.clipboard))
         SwitchRow(
             stringResource(R.string.remote_copy),

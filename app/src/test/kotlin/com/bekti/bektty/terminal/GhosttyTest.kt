@@ -13,7 +13,7 @@ class GhosttyTest {
     private val terminal = Ghostty.create(
         columns = 10,
         rows = 3,
-        scrollback = 1000,
+        historyLimit = 1000,
         events = object : Ghostty.Events {
             override fun reply(bytes: ByteArray) {
                 events += "reply ${bytes.decodeToString()}"

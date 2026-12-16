@@ -138,6 +138,13 @@ class TerminalView(context: Context) : View(context) {
             invalidate()
         }
 
+    /** How many lines of history each terminal keeps. */
+    var scrollbackLines = Settings.DEFAULT_SCROLLBACK_LINES
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     /** Blinks the focused pane's cursor. */
     var cursorBlink = false
         set(value) {
@@ -444,6 +451,7 @@ class TerminalView(context: Context) : View(context) {
             val pane = panes[leaf.id] ?: continue
             pane.applyScheme(scheme)
             pane.applyCursor(cursor)
+            pane.applyHistoryLimit(scrollbackLines)
             val rect = leaf.rect
             val width = rect.columns * cellWidth
             val height = (rect.rows * cellHeight).toFloat()

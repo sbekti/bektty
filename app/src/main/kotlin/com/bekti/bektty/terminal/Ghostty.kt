@@ -160,6 +160,12 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     /** [text] as pasted: control characters made harmless, and bracketed when the program asked for that. */
     fun paste(text: String): ByteArray = if (handle == 0L) ByteArray(0) else nativePaste(handle, text.toByteArray())
 
+    /** Keeps up to [rows] rows of history, dropping the oldest beyond that. */
+    fun setHistoryLimit(rows: Int) {
+        if (handle != 0L) nativeHistoryLimit(handle, rows.toLong())
+        refresh()
+    }
+
     /** The title the program set, or an empty string. */
     val title: String get() = if (handle == 0L) "" else nativeTitle(handle).decodeToString()
 
@@ -280,8 +286,8 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
         const val WHEEL_DOWN = 5
     }
 
-    private external fun nativeNew(columns: Int, rows: Int, scrollback: Long): Long
-    private external fun nativeDecode(snapshot: ByteArray, length: Int, scrollback: Long): Long
+    private external fun nativeNew(columns: Int, rows: Int, historyLimit: Long): Long
+    private external fun nativeDecode(snapshot: ByteArray, length: Int, historyLimit: Long): Long
     private external fun nativeFree(handle: Long)
     private external fun nativeWrite(handle: Long, data: ByteArray, offset: Int, length: Int): Int
     private external fun nativeResize(handle: Long, columns: Int, rows: Int)
@@ -289,6 +295,8 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     private external fun nativeCursorStyle(handle: Long, style: Int)
 
     private external fun nativeTitle(handle: Long): ByteArray
+
+    private external fun nativeHistoryLimit(handle: Long, rows: Long)
     private external fun nativeState(handle: Long, out: IntArray)
     private external fun nativeScrollBack(handle: Long, rows: Int)
     private external fun nativeFrame(handle: Long, frame: ByteBuffer): Int
@@ -334,9 +342,9 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
         const val PRESS = 1
         const val REPEAT = 2
 
-        /** A new terminal of [columns] by [rows] that keeps up to [scrollback] rows of history. */
-        fun create(columns: Int, rows: Int, scrollback: Long, events: Events): Ghostty = Ghostty(events).apply {
-            handle = nativeNew(columns, rows, scrollback)
+        /** A new terminal of [columns] by [rows] that keeps up to [historyLimit] rows of history. */
+        fun create(columns: Int, rows: Int, historyLimit: Int, events: Events): Ghostty = Ghostty(events).apply {
+            handle = nativeNew(columns, rows, historyLimit.toLong())
             check(handle != 0L) { "Ghostty couldn't make a terminal" }
             refresh()
         }
@@ -345,9 +353,9 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
          * The terminal that [length] bytes of [snapshot] describe, as Rex sends when a pane's stream
          * starts, or null when they can't be read. Can run on any thread.
          */
-        fun decode(snapshot: ByteArray, length: Int, scrollback: Long, events: Events): Ghostty? =
+        fun decode(snapshot: ByteArray, length: Int, historyLimit: Int, events: Events): Ghostty? =
             Ghostty(events).takeIf { terminal ->
-                terminal.handle = terminal.nativeDecode(snapshot, length, scrollback)
+                terminal.handle = terminal.nativeDecode(snapshot, length, historyLimit.toLong())
                 terminal.refresh()
                 terminal.handle != 0L
             }

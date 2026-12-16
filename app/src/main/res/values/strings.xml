@@ -155,7 +155,7 @@
     <string name="appearance">Appearance</string>
     <string name="appearance_summary">Theme, colors, font, and text size</string>
     <string name="terminal">Terminal</string>
-    <string name="terminal_summary">Clipboard, notifications, gestures, and bell</string>
+    <string name="terminal_summary">Scrollback, clipboard, notifications, gestures, and bell</string>
     <string name="keyboard">Keyboard</string>
     <string name="keyboard_summary">Extra keys, custom keys, and tmux</string>
     <string name="app_theme">App theme</string>
@@ -184,6 +184,8 @@
     <string name="dim_inactive">Dim inactive panes</string>
     <string name="percent">%1$d%%</string>
     <string name="clipboard">Clipboard</string>
+    <string name="scrollback">Scrollback</string>
+    <string name="scrollback_summary">Lines of history each terminal keeps. More lines use more memory. A lower number trims open terminals at once.</string>
     <string name="remote_copy">Let programs copy</string>
     <string name="remote_copy_summary">Programs such as Neovim can copy to the clipboard with OSC 52. Text copied in tmux goes there too.</string>
     <string name="confirm_paste">Ask before pasting line breaks</string>
