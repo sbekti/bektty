@@ -440,7 +440,8 @@ class TerminalView(context: Context) : View(context) {
                 val focused = leaf.id == focusedId
                 // Only the focused pane's cursor blinks.
                 val cursorOn = blinkOn || !(cursorBlink && focused)
-                painter.draw(this, pane, rect.rows, focused, cursorOn)
+                val cursorShown = painter.draw(this, pane, rect.rows, focused, cursorOn)
+                if (focused) blinkingCursorShown = cursorShown
                 drawUnfilled(this, pane, width, height)
                 if (hovered?.first === pane) drawUnderline(this, pane, hovered.second.cells, rect.rows)
                 if (!focused && leaves.size > 1) drawRect(0f, 0f, width, height, dimPaint)
@@ -1110,19 +1111,24 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private var blinkOn = true
+
+    // Whether the focused pane showed its cursor when last drawn. A hidden cursor needs no drawing to blink.
+    private var blinkingCursorShown = false
     private val blink = object : Runnable {
         override fun run() {
             blinkOn = !blinkOn
-            invalidate()
+            if (blinkingCursorShown) invalidate()
             postDelayed(this, BLINK_MS)
         }
     }
 
     private fun restartBlink() {
         removeCallbacks(blink)
+        // Only a cursor blinked off looks different once shown again.
+        val wasOff = !blinkOn
         blinkOn = true
         if (cursorBlink && isAttachedToWindow) postDelayed(blink, BLINK_MS)
-        invalidate()
+        if (wasOff) invalidate()
     }
 
     // Where two fingers started, and whether this gesture already switched tabs.
