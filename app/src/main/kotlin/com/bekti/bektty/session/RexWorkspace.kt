@@ -176,6 +176,8 @@ internal class RexWorkspace(
 
     override suspend fun close() = stop(ending = false)
 
+    override fun allPanes(): Collection<TerminalPane> = panes.values
+
     /**
      * Stops showing the session. Ending closes the streams and the client for good. Otherwise Rex holds
      * them for a resume, as after a dropped connection, and each stream first shows what has arrived, so
@@ -477,7 +479,7 @@ internal class RexWorkspace(
         readers.remove(paneId)?.cancel()
         links.remove(paneId)?.let { scope.launch { it.close() } }
         streams.remove(paneId)?.let { scope.launch { it.close() } }
-        panes.remove(paneId)
+        panes.remove(paneId)?.close()
         claimed -= paneId
         requested -= paneId
         repainting -= paneId
@@ -500,11 +502,11 @@ internal class RexWorkspace(
         val me = control?.welcome?.clientId
         val smaller = selected?.tree?.leaves()?.firstNotNullOfOrNull { leaf ->
             val owner = owners[leaf.id]
-            panes[leaf.id]?.emulator?.takeIf {
-                owner != null && owner != me && (it.mColumns < leaf.rect.columns || it.mRows < leaf.rect.rows)
+            panes[leaf.id]?.terminal?.takeIf {
+                owner != null && owner != me && (it.columns < leaf.rect.columns || it.rows < leaf.rect.rows)
             }
         }
-        limitedTo = smaller?.let { it.mColumns to it.mRows }
+        limitedTo = smaller?.let { it.columns to it.rows }
     }
 
     /** Calls [method] on the session with [args], and logs a refusal. The view shows what changed. */

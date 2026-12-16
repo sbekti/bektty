@@ -30,8 +30,6 @@ import androidx.core.graphics.withClip
 import androidx.core.graphics.withTranslation
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
-import com.termux.terminal.TerminalEmulator
-import com.termux.view.TerminalRenderer
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -90,7 +88,7 @@ class TerminalView(context: Context) : View(context) {
         set(value) {
             if (value == field) return
             field = value
-            newRenderer()
+            newPainter()
         }
 
     /** The text size in sp. */
@@ -98,7 +96,7 @@ class TerminalView(context: Context) : View(context) {
         set(value) {
             if (value == field) return
             field = value
-            newRenderer()
+            newPainter()
         }
 
     /** The colors panes start from, and of the dividers and handles drawn here. */
@@ -133,8 +131,8 @@ class TerminalView(context: Context) : View(context) {
     /** Vibrates when a program on screen rings the bell. */
     var vibrateOnBell = true
 
-    /** The user's cursor style, one of TerminalEmulator's TERMINAL_CURSOR_STYLE values. */
-    var cursorStyle = TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE
+    /** The user's cursor shape. */
+    var cursor = Ghostty.Cursor.Block
         set(value) {
             field = value
             invalidate()
@@ -161,9 +159,9 @@ class TerminalView(context: Context) : View(context) {
     private var panes: Map<String, TerminalPane> = emptyMap()
     private var focusedId = ""
 
-    private lateinit var renderer: TerminalRenderer
-    private val cellWidth get() = renderer.fontWidth
-    private val cellHeight get() = renderer.fontLineSpacing
+    private lateinit var painter: TerminalPainter
+    private val cellWidth get() = painter.cellWidth
+    private val cellHeight get() = painter.cellHeight
     private val density = resources.displayMetrics.density
     private val inset = (INSET_DP * density).roundToInt()
     private val viewer = object : TerminalPane.Viewer {
@@ -263,7 +261,7 @@ class TerminalView(context: Context) : View(context) {
                 val cell = cellAt(paneId, e.x, e.y) ?: return
                 val pane = panes[paneId] ?: return
                 // A link is selected whole, and the toolbar offers to open it.
-                val word = pane.emulator.linkAt(cell)?.cells ?: pane.emulator.wordAt(cell) ?: Selection(cell, cell)
+                val word = pane.terminal.linkAt(cell)?.cells ?: pane.terminal.wordAt(cell) ?: Selection(cell, cell)
                 focus(paneId)
                 select(pane, word, touch = true)
                 drag = Drag.Select(paneId, word)
@@ -368,10 +366,10 @@ class TerminalView(context: Context) : View(context) {
 
     private fun release(pane: TerminalPane) = pane.detach(viewer)
 
-    private fun newRenderer() {
+    private fun newPainter() {
         if (fontSize == 0) return
         val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, fontSize.toFloat(), resources.displayMetrics)
-        renderer = TerminalRenderer(px.roundToInt(), typeface)
+        painter = TerminalPainter(px.roundToInt(), typeface)
         reportGrid()
         invalidate()
     }
@@ -427,8 +425,8 @@ class TerminalView(context: Context) : View(context) {
      * a pane smaller than its space here.
      */
     private fun drawUnfilled(canvas: Canvas, pane: TerminalPane, width: Float, height: Float) {
-        val right = pane.emulator.mColumns * cellWidth
-        val bottom = (pane.emulator.mRows * cellHeight).toFloat()
+        val right = pane.terminal.columns * cellWidth
+        val bottom = (pane.terminal.rows * cellHeight).toFloat()
         if (right < width) canvas.drawRect(right, 0f, width, minOf(bottom, height), outsidePaint)
         if (bottom < height) canvas.drawRect(0f, bottom, width, height, outsidePaint)
     }
@@ -445,9 +443,7 @@ class TerminalView(context: Context) : View(context) {
         for (leaf in leaves) {
             val pane = panes[leaf.id] ?: continue
             pane.applyScheme(scheme)
-            pane.applyCursorStyle(cursorStyle)
-            // Only the focused pane's cursor blinks.
-            pane.emulator.setCursorBlinkingEnabled(cursorBlink && leaf.id == focusedId)
+            pane.applyCursor(cursor)
             val rect = leaf.rect
             val width = rect.columns * cellWidth
             val height = (rect.rows * cellHeight).toFloat()
@@ -455,16 +451,10 @@ class TerminalView(context: Context) : View(context) {
             canvas.withTranslation(left(rect.x), top(rect.y)) {
                 clipRect(0f, 0f, width, height)
                 val focused = leaf.id == focusedId
-                // The renderer starts its first row a little below the top. Line it up with the cell grid.
-                withTranslation(y = -renderer.fontLineSpacingAndAscent.toFloat()) {
-                    renderer.render(
-                        pane.emulator, this, -pane.scrollback, rect.rows,
-                        selection?.start?.row ?: NO_SELECTION, selection?.end?.row ?: NO_SELECTION,
-                        selection?.start?.column ?: 0, selection?.end?.column ?: -1,
-                        pane.findQuery?.let { query -> findMatches(pane, query) },
-                        false, focused
-                    )
-                }
+                // Only the focused pane's cursor blinks.
+                val cursorOn = blinkOn || !(cursorBlink && focused)
+                val marks = TerminalPainter.Marks(selection, pane.findQuery, pane.scrollback, focused, cursorOn)
+                painter.draw(this, pane.terminal.frame(), rect.rows, marks)
                 drawUnfilled(this, pane, width, height)
                 if (hovered?.first === pane) drawUnderline(this, pane, hovered.second.cells, rect.rows)
                 if (!focused && leaves.size > 1) drawRect(0f, 0f, width, height, dimPaint)
@@ -490,7 +480,7 @@ class TerminalView(context: Context) : View(context) {
             val shown = row + pane.scrollback
             if (shown !in 0 until rows) continue
             val first = if (row == cells.start.row) cells.start.column else 0
-            val last = if (row == cells.end.row) cells.end.column else pane.emulator.mColumns - 1
+            val last = if (row == cells.end.row) cells.end.column else pane.terminal.columns - 1
             val y = (shown + 1) * cellHeight - linkPaint.strokeWidth
             canvas.drawLine(first * cellWidth, y, (last + 1) * cellWidth, y, linkPaint)
         }
@@ -589,15 +579,15 @@ class TerminalView(context: Context) : View(context) {
         tree?.leaves()?.firstOrNull { bounds(it.rect).contains(x, y) }
 
     /**
-     * The cell of pane [paneId] under a point, clamped to the pane. tmux resizes a pane's emulator
-     * before the new layout reaches this view, so clamp to the emulator's screen too.
+     * The cell of pane [paneId] under a point, clamped to the pane. tmux resizes a pane's terminal
+     * before the new layout reaches this view, so clamp to the terminal's screen too.
      */
     private fun cellAt(paneId: String, x: Float, y: Float): Cell? {
         val leaf = tree?.leaves()?.firstOrNull { it.id == paneId } ?: return null
         val pane = panes[paneId] ?: return null
         val r = leaf.rect
-        val columns = minOf(r.columns, pane.emulator.mColumns)
-        val rows = minOf(r.rows, pane.emulator.mRows)
+        val columns = minOf(r.columns, pane.terminal.columns)
+        val rows = minOf(r.rows, pane.terminal.rows)
         val column = ((x - inset) / cellWidth).toInt() - r.x
         val row = ((y - inset) / cellHeight).toInt() - r.y
         return Cell(column.coerceIn(0, columns - 1), row.coerceIn(0, rows - 1) - pane.scrollback)
@@ -810,18 +800,16 @@ class TerminalView(context: Context) : View(context) {
             is Drag.Mouse -> {
                 val pane = panes[current.paneId] ?: return true
                 val cell = cellAt(current.paneId, x, y) ?: return true
-                val row = cell.row + pane.scrollback + 1
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_MOVE ->
-                        pane.emulator.sendMouseEvent(
-                            TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED,
-                            cell.column + 1,
-                            row,
-                            true
-                        )
+                    MotionEvent.ACTION_MOVE -> pane.mouse(
+                        Ghostty.Mouse.MOTION,
+                        Ghostty.Mouse.LEFT,
+                        cell,
+                        pressed = true
+                    )
 
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        pane.emulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, cell.column + 1, row, false)
+                        pane.mouse(Ghostty.Mouse.RELEASE, Ghostty.Mouse.LEFT, cell, pressed = false)
                         drag = null
                     }
                 }
@@ -849,21 +837,21 @@ class TerminalView(context: Context) : View(context) {
         // in programs that track the mouse, as Cmd+click does in iTerm2.
         if (event.metaState and KeyEvent.META_CTRL_ON != 0) {
             clearSelection()
-            return Drag.Pane(paneId, x, y, pane.emulator.linkAt(cell)?.url, moved = false)
+            return Drag.Pane(paneId, x, y, pane.terminal.linkAt(cell)?.url, moved = false)
         }
         // Shift selects even in programs that track the mouse, as in other terminals.
-        if (pane.emulator.isMouseTrackingActive && pane.scrollback == 0 &&
+        if (pane.terminal.mouseTracking && pane.scrollback == 0 &&
             event.metaState and KeyEvent.META_SHIFT_ON == 0
         ) {
             clearSelection()
-            pane.emulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, cell.column + 1, cell.row + 1, true)
+            pane.mouse(Ghostty.Mouse.PRESS, Ghostty.Mouse.LEFT, cell, pressed = true)
             return Drag.Mouse(paneId)
         }
         val now = event.eventTime
         val double = cell == lastClickCell && now - lastClick <= ViewConfiguration.getDoubleTapTimeout()
         lastClick = now
         lastClickCell = cell
-        val anchor = if (double) pane.emulator.wordAt(cell) ?: Selection(cell, cell) else Selection(cell, cell)
+        val anchor = if (double) pane.terminal.wordAt(cell) ?: Selection(cell, cell) else Selection(cell, cell)
         clearSelection()
         if (double) select(pane, anchor, touch = false)
         return Drag.Select(paneId, anchor, keep = double)
@@ -885,7 +873,7 @@ class TerminalView(context: Context) : View(context) {
     private fun linkUnder(x: Float, y: Float): Pair<TerminalPane, Link>? {
         val paneId = paneAt(x, y) ?: return null
         val pane = panes[paneId] ?: return null
-        val link = cellAt(paneId, x, y)?.let(pane.emulator::linkAt) ?: return null
+        val link = cellAt(paneId, x, y)?.let(pane.terminal::linkAt) ?: return null
         return pane to link
     }
 
@@ -956,23 +944,17 @@ class TerminalView(context: Context) : View(context) {
      * events, and full-screen programs without it get arrow keys, as in other terminals.
      */
     private fun scroll(pane: TerminalPane, rows: Int, x: Float, y: Float) {
-        val emulator = pane.emulator
+        val terminal = pane.terminal
         // One report per row, at most 32 at a time as in iTerm2, sent together.
         val steps = abs(rows).coerceAtMost(MAX_WHEEL_REPORTS)
         when {
-            pane.scrollback == 0 && emulator.isMouseTrackingActive -> {
+            pane.scrollback == 0 && terminal.mouseTracking -> {
                 val cell = cellAt(pane.id, x, y) ?: return
-                val button = if (rows <
-                    0
-                ) {
-                    TerminalEmulator.MOUSE_WHEELUP_BUTTON
-                } else {
-                    TerminalEmulator.MOUSE_WHEELDOWN_BUTTON
-                }
-                pane.batched { repeat(steps) { emulator.sendMouseEvent(button, cell.column + 1, cell.row + 1, true) } }
+                val button = if (rows < 0) Ghostty.Mouse.WHEEL_UP else Ghostty.Mouse.WHEEL_DOWN
+                pane.batched { repeat(steps) { pane.mouse(Ghostty.Mouse.PRESS, button, cell, pressed = false) } }
             }
 
-            pane.scrollback == 0 && emulator.isAlternateBufferActive -> {
+            pane.scrollback == 0 && terminal.alternateScreen -> {
                 val key = if (rows < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
                 pane.batched { repeat(steps) { pane.key(key, 0) } }
             }
@@ -982,8 +964,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     /** At the newest line of a plain screen, where dragging up has nothing more to show. */
-    private fun TerminalPane.atNewestLine() =
-        scrollback == 0 && !emulator.isMouseTrackingActive && !emulator.isAlternateBufferActive
+    private fun TerminalPane.atNewestLine() = scrollback == 0 && !terminal.mouseTracking && !terminal.alternateScreen
 
     /** Puts the touch keyboard away, to see more of the screen. */
     private fun hideKeyboard() {
@@ -1000,13 +981,6 @@ class TerminalView(context: Context) : View(context) {
     private fun focus(paneId: String) {
         onFocusPane(paneId)
         requestFocus()
-    }
-
-    /** Where [query] appears in each row [pane] draws, for the renderer to highlight. */
-    private fun findMatches(pane: TerminalPane, query: String) = TerminalRenderer.Highlights { row ->
-        pane.emulator.findInRow(query, row).flatMap {
-            listOf(it.first, it.last)
-        }.toIntArray().takeIf { it.isNotEmpty() }
     }
 
     /** Selects [selection] in [pane], and nothing in the other panes. */
@@ -1072,13 +1046,13 @@ class TerminalView(context: Context) : View(context) {
 
     private fun selected(): TerminalPane? = panes.values.firstOrNull { it.selection != null }
 
-    fun selectedText(): String? = selected()?.let { pane -> pane.selection?.let(pane.emulator::text) }
+    fun selectedText(): String? = selected()?.let { pane -> pane.selection?.let(pane.terminal::text) }
 
     /** The link the selection covers exactly, as after a long press on one. */
     private fun selectedLink(): Link? {
         val pane = selected() ?: return null
         val selection = pane.selection ?: return null
-        return pane.emulator.linkAt(selection.start)?.takeIf { it.cells == selection }
+        return pane.terminal.linkAt(selection.start)?.takeIf { it.cells == selection }
     }
 
     /** Copies the selected text, or the address of a selected link, then clears the selection. */
@@ -1139,7 +1113,6 @@ class TerminalView(context: Context) : View(context) {
     private val blink = object : Runnable {
         override fun run() {
             blinkOn = !blinkOn
-            focused?.emulator?.setCursorBlinkState(blinkOn)
             redraw()
             postDelayed(this, BLINK_MS)
         }
@@ -1148,7 +1121,6 @@ class TerminalView(context: Context) : View(context) {
     private fun restartBlink() {
         removeCallbacks(blink)
         blinkOn = true
-        focused?.emulator?.setCursorBlinkState(true)
         if (cursorBlink && isAttachedToWindow) postDelayed(blink, BLINK_MS)
         redraw()
     }
@@ -1188,13 +1160,9 @@ class TerminalView(context: Context) : View(context) {
         info.className = "android.widget.EditText"
         info.isEditable = true
         val pane = focused ?: return
-        val emulator = pane.emulator
-        info.text = emulator.screen.getSelectedText(
-            0,
-            -pane.scrollback,
-            emulator.mColumns - 1,
-            -pane.scrollback + emulator.mRows - 1
-        )
+        val terminal = pane.terminal
+        val top = -pane.scrollback
+        info.text = terminal.text(Selection(Cell(0, top), Cell(terminal.columns - 1, top + terminal.rows - 1)))
     }
 
     companion object {
@@ -1214,7 +1182,6 @@ class TerminalView(context: Context) : View(context) {
         private const val PINCH_STEP = 1.1f
         private const val BLINK_MS = 500L
         private const val SWIPE_DP = 80
-        private const val NO_SELECTION = Int.MIN_VALUE
         private const val WHEEL_ROWS = 3
         private const val MAX_WHEEL_REPORTS = 32
         private const val COPY = 1

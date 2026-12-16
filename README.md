@@ -231,7 +231,7 @@ To send it, open Settings > About > Share log. Over adb, it is in
 ## Build
 
 You need an x86-64 Linux machine with Docker. The image in `Dockerfile` pins
-the JDK, Android SDK, NDK, CMake, and Go, so the machine needs nothing else. To
+the JDK, Android SDK, NDK, CMake, Go, and Zig, so the machine needs nothing else. To
 install on a device you also need `adb` from Android platform-tools. BekTTY
 runs on Android 12 or later, on arm64.
 
@@ -259,7 +259,7 @@ and `versionCode` to fix one.
 ## Tests
 
 Unit tests run with every build. They cover SSH keys, the tmux control-mode
-client, the Rex protocol, pane layout, the changes to the terminal emulator,
+client, the Rex protocol, pane layout, the terminal and its Ghostty library,
 and which hosts go through Tailscale. Connections are tested by hand on a
 device against SSH, tmux, Rex, and Eternal Terminal hosts.
 
@@ -268,13 +268,12 @@ device against SSH, tmux, Rex, and Eternal Terminal hosts.
 | Path | Contents |
 |---|---|
 | `app/` | The Android app |
-| `termux/` | The Termux terminal emulator, vendored with a few changes (see its README) |
-| `native/` | The Eternal Terminal client build and its JNI bridge, and the Tailscale library in `native/tailscale` |
+| `native/` | The builds of the Eternal Terminal client, Ghostty's terminal library, and the Tailscale library in `native/tailscale`, with their JNI bridges |
 | `scripts/` | Build and deploy scripts |
 
 ## Acknowledgments
 
-BekTTY's terminal emulator comes from [Termux](https://github.com/termux/termux-app),
+BekTTY's terminal emulator is [Ghostty](https://ghostty.org)'s libghostty-vt,
 its SSH client is [sshlib](https://github.com/connectbot/sshlib) from ConnectBot,
 and it embeds the [Eternal Terminal](https://github.com/MisterTea/EternalTerminal)
 client and [Tailscale](https://github.com/tailscale/tailscale)'s tsnet. Its tmux

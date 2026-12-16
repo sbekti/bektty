@@ -1,6 +1,5 @@
 package com.bekti.bektty.terminal
 
-import com.termux.terminal.TerminalEmulator
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -9,7 +8,8 @@ class TerminalPaneTest {
     private var now = 0L
     private val pane = TerminalPane("p", columns = 20, rows = 3, clock = { now }) { sent += it.decodeToString() }
 
-    private fun row(index: Int) = pane.emulator.screen.getSelectedText(0, index, 19, index).trimEnd()
+    private fun row(index: Int, of: TerminalPane = pane) =
+        of.terminal.text(Selection(Cell(0, index), Cell(of.terminal.columns - 1, index)))
 
     @Test fun ignoresTheScreenTitleStringThatShellsSendInsideTmux() {
         pane.receive("\u001bkseq\u001b\\1\r\n".toByteArray())
@@ -51,15 +51,15 @@ class TerminalPaneTest {
     }
 
     @Test fun programsCanChangeTheCursorAndReturnToTheUsersStyle() {
-        pane.applyCursorStyle(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR)
-        assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
+        pane.applyCursor(Ghostty.Cursor.Bar)
+        assertEquals(Ghostty.Cursor.Bar, pane.terminal.frame().cursor)
         pane.receive("\u001b[2 q".toByteArray())
-        assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK, pane.emulator.cursorStyle)
+        assertEquals(Ghostty.Cursor.Block, pane.terminal.frame().cursor)
         pane.receive("\u001b[0 q".toByteArray())
-        assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
-        // tmux reloads start a new emulator, which keeps the user's style.
+        assertEquals(Ghostty.Cursor.Bar, pane.terminal.frame().cursor)
+        // tmux reloads start a new terminal, which keeps the user's style.
         pane.restore(ByteArray(0))
-        assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, pane.emulator.cursorStyle)
+        assertEquals(Ghostty.Cursor.Bar, pane.terminal.frame().cursor)
     }
 
     @Test fun keepsRedrawingTheNewViewWhenTheOldOneLeavesLate() {
@@ -88,12 +88,10 @@ class TerminalPaneTest {
         val wide = TerminalPane("w", columns = 10, rows = 4) {}
         wide.receive("\u001b[?1049h\u001b[H0123456789\r\nsecond\u001b[4;1H".toByteArray())
         wide.resize(5, 3)
-        fun row(index: Int) =
-            wide.emulator.screen.getSelectedText(0, index, wide.emulator.mColumns - 1, index).trimEnd()
         // Lines are cut, not rewrapped, and the row below the cursor goes first. Here there is none,
         // so the top row goes.
-        assertEquals(listOf("secon", "", ""), (0..2).map(::row))
-        assertEquals(2, wide.emulator.cursorRow)
+        assertEquals(listOf("secon", "", ""), (0..2).map { row(it, wide) })
+        assertEquals(2, wide.terminal.frame().cursorRow)
     }
 
     @Test fun typingReturnsToTheLiveScreen() {
@@ -129,7 +127,8 @@ class TerminalPaneTest {
     @Test fun sendsABracketedPasteAsOneWrite() {
         pane.receive("\u001b[?2004h".toByteArray())
         pane.paste("one\ntwo")
-        assertEquals(listOf("\u001b[200~one\rtwo\u001b[201~"), sent)
+        // Inside the brackets the program reads the text as typed, so new lines stay as they are, as Ghostty sends them.
+        assertEquals(listOf("\u001b[200~one\ntwo\u001b[201~"), sent)
     }
 
     @Test fun reloadingKeepsTheViewAsFarBackInHistory() {

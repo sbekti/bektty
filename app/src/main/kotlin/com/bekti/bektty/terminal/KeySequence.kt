@@ -1,7 +1,6 @@
 package com.bekti.bektty.terminal
 
 import android.view.KeyEvent
-import com.termux.terminal.KeyHandler
 
 /**
  * Keys and text to send one after another, written as Moshi and tmux write them: steps separated
@@ -88,9 +87,9 @@ class KeySequence private constructor(val steps: List<Step>) {
             NAMED[rest.lowercase()]?.let { return Step.Key(it, modifiers) }
             if (rest.codePointCount(0, rest.length) == 1) {
                 var codePoint = rest.codePointAt(0)
-                if (modifiers and KeyHandler.KEYMOD_SHIFT != 0) {
+                if (modifiers and Ghostty.Mods.SHIFT != 0) {
                     codePoint = Character.toUpperCase(codePoint)
-                    modifiers = modifiers and KeyHandler.KEYMOD_SHIFT.inv()
+                    modifiers = modifiers and Ghostty.Mods.SHIFT.inv()
                 }
                 return Step.Char(codePoint, modifiers)
             }
@@ -100,13 +99,13 @@ class KeySequence private constructor(val steps: List<Step>) {
         private const val TEXT = "text:"
 
         private val PREFIXES = linkedMapOf(
-            "C-" to KeyHandler.KEYMOD_CTRL,
-            "Ctrl+" to KeyHandler.KEYMOD_CTRL,
-            "M-" to KeyHandler.KEYMOD_ALT,
-            "Alt+" to KeyHandler.KEYMOD_ALT,
-            "Opt+" to KeyHandler.KEYMOD_ALT,
-            "S-" to KeyHandler.KEYMOD_SHIFT,
-            "Shift+" to KeyHandler.KEYMOD_SHIFT
+            "C-" to Ghostty.Mods.CTRL,
+            "Ctrl+" to Ghostty.Mods.CTRL,
+            "M-" to Ghostty.Mods.ALT,
+            "Alt+" to Ghostty.Mods.ALT,
+            "Opt+" to Ghostty.Mods.ALT,
+            "S-" to Ghostty.Mods.SHIFT,
+            "Shift+" to Ghostty.Mods.SHIFT
         )
 
         private val NAMED: Map<String, Int> = buildMap {

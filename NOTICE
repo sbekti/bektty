@@ -3,8 +3,6 @@ Copyright 2026 Samudra Bekti
 
 This product includes software from these projects:
 
-- Termux terminal emulator (https://github.com/termux/termux-app),
-  Apache License 2.0. Vendored in termux/, see termux/README.md.
 - Ghostty's terminal library, libghostty-vt 1.1.0 (https://ghostty.org),
   MIT License, with the code it links: Highway 1.2.0 (Apache License 2.0 or
   BSD 3-Clause License), simdutf 9.0.0 (Apache License 2.0 or MIT License),

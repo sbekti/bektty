@@ -3,16 +3,13 @@ package com.bekti.bektty.terminal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.termux.terminal.KeyHandler
-import com.termux.terminal.TerminalEmulator
-import com.termux.terminal.TerminalOutput
 import java.io.ByteArrayOutputStream
 import kotlin.time.Duration.Companion.nanoseconds
 
 /**
- * One terminal: the emulator that holds its screen and history, and where its input goes.
- * Lives as long as its pane, across screen rotation and window resizing.
- * [paste] sends pasted text, when the server should bracket it rather than this emulator.
+ * One terminal: the [terminal] that holds its screen and history, and where its input goes.
+ * Lives as long as its pane, across screen rotation and window resizing, until [close].
+ * [paste] sends pasted text, when the server should bracket it rather than this terminal.
  */
 class TerminalPane(
     val id: String,
@@ -25,10 +22,6 @@ class TerminalPane(
 ) {
     /** The title the remote program set, if any. */
     var title by mutableStateOf<String?>(null)
-        private set
-
-    /** How many rows the view is scrolled back into history. 0 shows the live screen. */
-    var scrollback = 0
         private set
 
     /** The selected text, which moves with it as new lines arrive. */
@@ -76,55 +69,72 @@ class TerminalPane(
     var scheme: TerminalScheme = TerminalScheme.DEFAULT
         private set
 
-    /** The user's cursor style, one of TerminalEmulator's TERMINAL_CURSOR_STYLE values. Programs may change it. */
-    var cursorStyle = TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE
+    /** The user's cursor shape. Programs may change it. */
+    var cursor = Ghostty.Cursor.Block
         private set
 
     /** Called after the grid size changes, to tell the server. */
     var onResize: ((columns: Int, rows: Int) -> Unit)? = null
 
-    private val output = object : TerminalOutput() {
-        // Replies the emulator generates, such as cursor position reports.
-        override fun write(data: ByteArray, offset: Int, count: Int) = deliver(data.copyOfRange(offset, offset + count))
+    private val events = object : Ghostty.Events {
+        // Answers to the program's queries, such as cursor position reports.
+        override fun reply(bytes: ByteArray) = deliver(bytes)
 
-        override fun titleChanged(oldTitle: String?, newTitle: String?) {
-            title = newTitle?.filterNot(Char::isISOControl)?.take(MAX_TITLE)?.ifBlank { null }
-        }
-
-        override fun onCopyTextToClipboard(text: String?) {
-            if (!text.isNullOrEmpty()) copied(text)
-        }
-
-        override fun onPasteTextFromClipboard() = Unit
-
-        override fun onBell() {
+        override fun bell() {
             viewers.lastOrNull()?.bell()
             onAlert?.invoke(Alert.Bell)
         }
 
-        override fun onNotification(title: String?, body: String?) {
-            fun clean(text: String?) = text?.filterNot(Char::isISOControl)?.take(MAX_ALERT)?.ifBlank { null }
+        override fun title(title: String) {
+            this@TerminalPane.title = title.filterNot(Char::isISOControl).take(MAX_TITLE).ifBlank { null }
+        }
+
+        override fun copy(text: String) {
+            if (text.isNotEmpty()) copied(text)
+        }
+
+        override fun notify(title: String, body: String) {
+            fun clean(text: String) = text.filterNot(Char::isISOControl).take(MAX_ALERT).ifBlank { null }
             onAlert?.invoke(Alert.Notification(clean(title), clean(body)))
         }
-
-        override fun onColorsChanged() = Unit
     }
 
-    var emulator = newEmulator(columns, rows)
+    var terminal = newTerminal(columns, rows)
         private set
 
-    private fun newEmulator(columns: Int, rows: Int) =
-        TerminalEmulator(output, columns, rows, CELL_WIDTH_PX, CELL_HEIGHT_PX, HISTORY_ROWS, null).apply {
-            mColors.setTheme(scheme.ansi, scheme.foreground, scheme.background, scheme.cursor)
-            setDefaultCursorStyle(this@TerminalPane.cursorStyle)
-        }
+    private fun newTerminal(columns: Int, rows: Int) = Ghostty.create(columns, rows, HISTORY_ROWS, events).apply {
+        setColors(scheme.foreground, scheme.background, scheme.cursor, scheme.ansi)
+        setDefaultCursor(cursor)
+    }
 
-    val history: Int get() = emulator.screen.activeTranscriptRows
+    /** How many rows the view is scrolled back into history. 0 shows the live screen. */
+    val scrollback: Int get() = terminal.scrollback
+
+    val history: Int get() = terminal.history
 
     /** Shows what the remote program printed. */
     fun receive(bytes: ByteArray) {
-        append(bytes)
+        append(ignoreScreenTitles(bytes))
         onOutput?.invoke()
+    }
+
+    // Whether the last byte received was ESC, which may start a screen title in the next bytes.
+    private var afterEscape = false
+
+    /**
+     * Shells inside tmux name their window with screen's title string, ESC k title ESC \, which tmux
+     * control mode passes on. It becomes an APC string, ESC _, which terminals ignore.
+     */
+    private fun ignoreScreenTitles(bytes: ByteArray): ByteArray {
+        var out = bytes
+        for (i in bytes.indices) {
+            if (bytes[i] == SCREEN_TITLE && (if (i == 0) afterEscape else bytes[i - 1] == ESC)) {
+                if (out === bytes) out = bytes.copyOf()
+                out[i] = APC
+            }
+        }
+        afterEscape = bytes.lastOrNull() == ESC
+        return out
     }
 
     // When the program began the frame it is drawing with synchronized output, if it is drawing one.
@@ -141,13 +151,10 @@ class TerminalPane(
     }
 
     private fun append(bytes: ByteArray) {
-        emulator.append(bytes, bytes.size)
-        synchronizedSince = if (emulator.isSynchronizedOutput) synchronizedSince ?: clock() else null
-        // Keep the same lines in view while scrolled back.
-        val scrolled = emulator.scrollCounter
-        if (scrollback > 0) scrollback = (scrollback + scrolled).coerceAtMost(history)
+        // The terminal keeps the same lines in view while scrolled back. The selection moves with its text.
+        val scrolled = terminal.write(bytes)
+        synchronizedSince = if (terminal.synchronizedOutput) synchronizedSince ?: clock() else null
         selection = selection?.shifted(scrolled)?.takeIf { it.start.row >= -history }
-        emulator.clearScrollCounter()
         changed()
     }
 
@@ -157,23 +164,20 @@ class TerminalPane(
         deliver(bytes)
     }
 
+    fun type(text: String) = type(text.toByteArray())
+
     private fun toLive() {
         if (scrollback == 0 && selection == null) return
-        scrollback = 0
+        terminal.scrollBack(0)
         selection = null
         changed()
     }
 
-    fun type(text: String) = type(text.toByteArray())
-
-    /**
-     * Sends key [keyCode] with [modifiers], KeyHandler's KEYMOD flags, as the program expects it.
-     * Returns false for keys that type characters.
-     */
     // What the pane sends during batched(), sent there as one write.
     private var batch: ByteArrayOutputStream? = null
 
     private fun deliver(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
         batch?.write(bytes) ?: send(bytes)
     }
 
@@ -189,22 +193,29 @@ class TerminalPane(
         if (bytes.size() > 0) send(bytes.toByteArray())
     }
 
-    fun key(keyCode: Int, modifiers: Int): Boolean {
-        val code = KeyHandler.getCode(
-            keyCode,
-            modifiers,
-            emulator.isCursorKeysApplicationMode,
-            emulator.isKeypadApplicationMode
-        ) ?: return false
-        type(code)
+    /**
+     * Sends the Android key [keyCode] with [mods], [Ghostty.Mods] flags, as the program expects it.
+     * Returns false for keys that type characters, which [type] sends.
+     */
+    fun key(keyCode: Int, mods: Int): Boolean {
+        val key = ghosttyKey(keyCode) ?: return false
+        val bytes = terminal.key(key, mods)
+        if (bytes.isEmpty()) return false
+        type(bytes)
         return true
     }
+
+    /**
+     * Sends a mouse event at [cell] to a program that tracks the mouse: [action] and [button] as in
+     * [Ghostty.Mouse], [pressed] while a button is down.
+     */
+    fun mouse(action: Int, button: Int, cell: Cell, pressed: Boolean) =
+        deliver(terminal.mouse(action, button, 0, cell, pressed))
 
     /** Pastes [text], bracketed when the program asked for that, so a shell doesn't run it line by line. */
     fun paste(text: String) {
         toLive()
-        // The emulator writes bracketed paste's start, the text, and its end separately.
-        paste?.invoke(text) ?: batched { emulator.paste(text) }
+        paste?.invoke(text) ?: deliver(terminal.paste(text))
     }
 
     /** What find looks for, which the view highlights wherever it appears. */
@@ -222,43 +233,43 @@ class TerminalPane(
     }
 
     /** Tells the program whether the user is looking at this pane, if it asked to know. */
-    fun focus(focused: Boolean) = emulator.sendFocusEvent(focused)
+    fun focus(focused: Boolean) {
+        if (terminal.focusEvents) deliver(if (focused) FOCUS_IN else FOCUS_OUT)
+    }
 
-    fun applyCursorStyle(style: Int) {
-        if (style == cursorStyle) return
-        cursorStyle = style
-        emulator.setDefaultCursorStyle(style)
+    fun applyCursor(cursor: Ghostty.Cursor) {
+        if (cursor == this.cursor) return
+        this.cursor = cursor
+        terminal.setDefaultCursor(cursor)
         changed()
     }
 
     fun applyScheme(scheme: TerminalScheme) {
         if (scheme === this.scheme) return
         this.scheme = scheme
-        emulator.mColors.setTheme(scheme.ansi, scheme.foreground, scheme.background, scheme.cursor)
+        terminal.setColors(scheme.foreground, scheme.background, scheme.cursor, scheme.ansi)
         changed()
     }
 
     /** Scrolls so that [row] is in view, near the middle. */
     fun reveal(row: Int) {
-        if (row >= -scrollback && row < -scrollback + emulator.mRows) return
-        scrollback = (emulator.mRows / 2 - row).coerceIn(0, history)
+        if (row >= -scrollback && row < -scrollback + terminal.rows) return
+        terminal.scrollBack(terminal.rows / 2 - row)
         changed()
     }
 
     fun scrollBy(rows: Int) {
-        val next = (scrollback + rows).coerceIn(0, history)
-        if (next == scrollback) return
-        scrollback = next
-        changed()
+        val before = scrollback
+        terminal.scrollBack(before + rows)
+        if (scrollback != before) changed()
     }
 
     fun resize(columns: Int, rows: Int) {
-        if (columns == emulator.mColumns && rows == emulator.mRows) return
-        emulator.resize(columns.coerceAtLeast(MIN_SIZE), rows.coerceAtLeast(MIN_SIZE), CELL_WIDTH_PX, CELL_HEIGHT_PX)
-        scrollback = scrollback.coerceAtMost(history)
+        if (columns == terminal.columns && rows == terminal.rows) return
+        terminal.resize(columns.coerceAtLeast(MIN_SIZE), rows.coerceAtLeast(MIN_SIZE))
         // Lines rewrap, so the cells no longer hold the selected text.
         selection = null
-        onResize?.invoke(emulator.mColumns, emulator.mRows)
+        onResize?.invoke(terminal.columns, terminal.rows)
         changed()
     }
 
@@ -271,15 +282,21 @@ class TerminalPane(
      */
     fun restore(content: ByteArray) {
         val kept = scrollback
-        emulator = newEmulator(emulator.mColumns, emulator.mRows)
-        scrollback = 0
-        selection = null
+        replace(newTerminal(terminal.columns, terminal.rows))
         append(content)
         // Back in history, the view stays as far from the newest line as it was, as far as the new history goes.
         if (kept > 0) {
-            scrollback = kept.coerceAtMost(history)
+            terminal.scrollBack(kept)
             changed()
         }
+    }
+
+    private fun replace(next: Ghostty) {
+        terminal.close()
+        terminal = next
+        selection = null
+        afterEscape = false
+        synchronizedSince = null
     }
 
     /** Sends input and pastes through [send] and [paste] from now on, as a new connection does after reconnecting. */
@@ -288,16 +305,21 @@ class TerminalPane(
         this.send = send
     }
 
+    /** Frees the terminal. The pane then shows nothing and sends nothing. */
+    fun close() = terminal.close()
+
     private companion object {
-        const val HISTORY_ROWS = 10_000
+        const val HISTORY_ROWS = 10_000L
         const val SYNCHRONIZED_OUTPUT_MS = 150L
         const val MAX_TITLE = 100
         const val MAX_ALERT = 300
         const val MIN_SIZE = 2
 
-        // Reported to programs that ask for the cell size in pixels. Few do.
-        const val CELL_WIDTH_PX = 8
-        const val CELL_HEIGHT_PX = 16
+        const val ESC: Byte = 0x1b
+        const val SCREEN_TITLE = 'k'.code.toByte()
+        const val APC = '_'.code.toByte()
+        val FOCUS_IN = "\u001b[I".toByteArray()
+        val FOCUS_OUT = "\u001b[O".toByteArray()
     }
 }
 

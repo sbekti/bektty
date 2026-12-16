@@ -104,14 +104,15 @@ internal class PlainWorkspace(
             pane.resize(leaf.rect.columns, leaf.rect.rows)
             leaf.id to pane
         }
+        (tab.panes - panes.keys).values.forEach(TerminalPane::close)
         tab.tree = tree
         tab.panes = panes
         tab.focusedId = focus
     }
 
     private suspend fun attach(pane: TerminalPane) {
-        val columns = pane.emulator.mColumns
-        val rows = pane.emulator.mRows
+        val columns = pane.terminal.columns
+        val rows = pane.terminal.rows
         val stream = if (host.eternalTerminal) {
             val resume = eternal[pane.id] ?: savedSession(pane.id)
             EternalStream.open(
@@ -135,6 +136,10 @@ internal class PlainWorkspace(
         links[pane.id] = link
         if (droppedPanes.remove(pane.id)) pane.receive("\r\n".toByteArray())
         pane.onResize = link::resize
+        // The view may have resized the pane while the stream opened.
+        if (pane.terminal.columns != columns || pane.terminal.rows != rows) {
+            link.resize(pane.terminal.columns, pane.terminal.rows)
+        }
         readers[pane.id] = scope.launch {
             try {
                 while (true) {
@@ -201,6 +206,7 @@ internal class PlainWorkspace(
         val index = tabs.indexOf(tab)
         tabs.remove(tab)
         layouts.remove(tab.id)
+        tab.panes.values.forEach(TerminalPane::close)
         if (tabs.isEmpty()) {
             end()
         } else {

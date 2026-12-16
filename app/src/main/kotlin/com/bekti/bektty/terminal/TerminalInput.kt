@@ -11,7 +11,6 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
-import com.termux.terminal.KeyHandler
 import kotlinx.coroutines.delay
 
 /**
@@ -47,10 +46,10 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
         connection?.flush()
         val sticky = modifiers.flags
         val mods = sticky or
-            (if (event.isCtrlPressed) KeyHandler.KEYMOD_CTRL else 0) or
-            (if (event.isAltPressed) KeyHandler.KEYMOD_ALT else 0) or
-            (if (event.isShiftPressed) KeyHandler.KEYMOD_SHIFT else 0)
-        if (keyCode == KeyEvent.KEYCODE_ENTER && mods == KeyHandler.KEYMOD_SHIFT) {
+            (if (event.isCtrlPressed) Ghostty.Mods.CTRL else 0) or
+            (if (event.isAltPressed) Ghostty.Mods.ALT else 0) or
+            (if (event.isShiftPressed) Ghostty.Mods.SHIFT else 0)
+        if (keyCode == KeyEvent.KEYCODE_ENTER && mods == Ghostty.Mods.SHIFT) {
             // Shift+Enter adds a line in Claude Code, Codex, and other prompts that read Alt+Enter.
             pane.type("\u001b\r")
             return true
@@ -175,17 +174,17 @@ class TerminalInput(private val focused: () -> TerminalPane?) {
     }
 }
 
-/** [char] typed with KeyHandler [modifiers]: Ctrl makes a control character, and Alt adds Escape before it. */
+/** [char] typed with [Ghostty.Mods] [modifiers]: Ctrl makes a control character, and Alt adds Escape first. */
 internal fun typed(char: Int, modifiers: Int): String {
     var code = char
-    if (modifiers and KeyHandler.KEYMOD_CTRL != 0) {
+    if (modifiers and Ghostty.Mods.CTRL != 0) {
         code = when (char) {
             in CONTROL_RANGE -> char and CONTROL_MASK
             ' '.code -> 0
             else -> char
         }
     }
-    val alt = if (modifiers and KeyHandler.KEYMOD_ALT != 0) "\u001b" else ""
+    val alt = if (modifiers and Ghostty.Mods.ALT != 0) "\u001b" else ""
     return alt + String(Character.toChars(code))
 }
 

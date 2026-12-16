@@ -1,7 +1,9 @@
 package com.bekti.bektty.tmux
 
 import com.bekti.bektty.session.ConnectFailure
+import com.bekti.bektty.terminal.Cell
 import com.bekti.bektty.terminal.Direction
+import com.bekti.bektty.terminal.Selection
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
 import kotlinx.coroutines.test.TestScope
@@ -186,13 +188,13 @@ class TmuxClientTest {
         assertEquals(listOf("@1"), windows.map { it.id })
         assertEquals("claude code", windows[0].name)
         val pane = client.panes.getValue("%3")
-        assertEquals(100, pane.emulator.mColumns)
+        assertEquals(100, pane.terminal.columns)
 
         // tmux captured the output that came before its answer, so it shows once. Output after shows too.
         line("%output %3 early")
         answerLoad("screen early", x = 12, y = 0)
         line("%output %3  live")
-        val screen = pane.emulator.screen.transcriptText
+        val screen = pane.transcript()
         assertEquals("screen early live", screen.trim())
     }
 
@@ -259,10 +261,10 @@ class TmuxClientTest {
         // tmux sends this form instead of %output while pause-after is on.
         line("%extended-output %3 12 : \\033[2J\\033[Hone : two")
         line("%extended-output %3 12")
-        assertEquals("one : two", pane.emulator.screen.transcriptText.trim())
+        assertEquals("one : two", pane.transcript().trim())
         client.ping {}
         reply("%output %3 not output")
-        assertEquals("one : two", pane.emulator.screen.transcriptText.trim())
+        assertEquals("one : two", pane.transcript().trim())
     }
 
     @Test fun showsAFullScreenProgramOverTheShellItSaved() {
@@ -275,9 +277,9 @@ class TmuxClientTest {
         reply("alternate_on=1\thistory_size=1\tcursor_x=0\tcursor_y=0")
         reply("\$ vim")
         val pane = client.panes.getValue("%3")
-        assertEquals("vim screen", pane.emulator.screen.transcriptText.trim())
+        assertEquals("vim screen", pane.transcript().trim())
         line("%output %3 \\033[?1049l")
-        assertEquals("history\n\$ vim", pane.emulator.screen.transcriptText.trim())
+        assertEquals("history\n\$ vim", pane.transcript().trim())
     }
 
     @Test fun pastesThroughABufferSoTmuxCanBracketIt() {
@@ -441,8 +443,8 @@ class TmuxClientTest {
         val pane = client.panes.getValue("%3")
         line("%layout-change @1 ${layout("60x20,0,0,3")} ${layout("60x20,0,0,3")} *")
         // The program's redraw for 60 columns arrives at once, before any refresh.
-        assertEquals(60, pane.emulator.mColumns)
-        assertEquals(20, pane.emulator.mRows)
+        assertEquals(60, pane.terminal.columns)
+        assertEquals(20, pane.terminal.rows)
     }
 
     @Test fun zoomsAPaneAndReadsWhichWindowsAreZoomed() {
@@ -485,7 +487,7 @@ class TmuxClientTest {
         oneWindow("100x3,0,0,3")
         val pane = client.panes.getValue("%3")
         line("%output %3 \\033[H\\033[2Jone\\015\\012two\\015\\012three\\015\\012four")
-        // Growing, the emulator brings "one" back from its history. tmux may not, as for lines that
+        // Growing, the terminal brings "one" back from its history. tmux may not, as for lines that
         // rewrapping pushed up, so the pane's screen is drawn again from tmux's copy.
         line("%layout-change @1 ${layout("100x5,0,0,3")} ${layout("100x5,0,0,3")} *")
         assertEquals("one", row(pane, 0))
@@ -505,7 +507,11 @@ class TmuxClientTest {
     }
 
     private fun row(pane: TerminalPane, index: Int) =
-        pane.emulator.screen.getSelectedText(0, index, pane.emulator.mColumns - 1, index).trimEnd()
+        pane.terminal.text(Selection(Cell(0, index), Cell(pane.terminal.columns - 1, index)))
+
+    /** The pane's history and screen, as text. */
+    private fun TerminalPane.transcript() =
+        terminal.text(Selection(Cell(0, -history), Cell(terminal.columns - 1, terminal.rows - 1)))
 
     @Test fun leavesRepliesToCommandsItDidNotSendToOthers() {
         attach()

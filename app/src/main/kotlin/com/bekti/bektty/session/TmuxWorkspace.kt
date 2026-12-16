@@ -10,6 +10,7 @@ import com.bekti.bektty.session.ConnectFailure.Reason
 import com.bekti.bektty.terminal.Alert
 import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
+import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.leaves
 import com.bekti.bektty.tmux.ControlFraming
 import com.bekti.bektty.tmux.HandOver
@@ -321,6 +322,10 @@ internal class TmuxWorkspace(
             end(stopRemote = true)
         }
     }
+
+    // The panes of the tmux client, and those of the one it replaced that it hasn't taken yet.
+    override fun allPanes(): Collection<TerminalPane> =
+        (tmux?.panes?.values.orEmpty() + handOver?.panes?.values.orEmpty()).distinct()
 
     override suspend fun close() = withContext(NonCancellable) {
         reader?.cancel()

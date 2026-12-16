@@ -100,6 +100,12 @@ class GhosttyTest {
         assertEquals("a", terminal.text(Selection(Cell(0, -2), Cell(9, -2))))
     }
 
+    @Test fun countsNoRowsScrolledWhenSwitchingScreens() {
+        write("1\r\n2\r\n3\r\n4\r\n5")
+        assertEquals(0, write("\u001b[?1049h"))
+        assertEquals(0, write("\u001b[?1049l"))
+    }
+
     @Test fun keepsTheSameLinesInViewWhileScrolledBack() {
         write("a\r\nb\r\nc\r\nd\r\ne")
         terminal.scrollBack(1)
@@ -109,6 +115,9 @@ class GhosttyTest {
         assertEquals(2, terminal.scrollback)
         terminal.scrollBack(0)
         assertEquals("d", shown(0))
+        // Back on the live screen, the view follows new output again.
+        write("\r\ng")
+        assertEquals("g", shown(2))
     }
 
     @Test fun readsRowsAndWhetherTheyWrap() {

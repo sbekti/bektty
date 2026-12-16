@@ -3,8 +3,8 @@ package com.bekti.bektty.ui.terminal
 import android.view.KeyEvent
 import com.bekti.bektty.data.CustomKey
 import com.bekti.bektty.data.Settings
+import com.bekti.bektty.terminal.Ghostty
 import com.bekti.bektty.terminal.KeySequence
-import com.termux.terminal.KeyHandler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -22,7 +22,7 @@ class ShortcutTest {
         val split = shortcuts(ShortcutTab.Tmux, "C-a", emptyList()).first { it.cap == "%" }
         assertEquals(
             listOf(
-                KeySequence.Step.Char('a'.code, KeyHandler.KEYMOD_CTRL),
+                KeySequence.Step.Char('a'.code, Ghostty.Mods.CTRL),
                 KeySequence.Step.Text("%")
             ),
             KeySequence.parse(split.sequence).steps

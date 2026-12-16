@@ -111,7 +111,7 @@
     <string name="share_log_summary">Includes host names, session details and server errors. Review before sharing.</string>
     <string name="clear_log">Clear log</string>
     <string name="log_size">%1$s on this device</string>
-    <string name="licenses_body">BekTTY is licensed under the Apache License 2.0. It includes the Termux terminal emulator, the Ghostty terminal library (MIT license), Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, Abseil, Tailscale with wireguard-go, gVisor, and the Go libraries they use (BSD, MIT, and Apache licenses), ConnectBot sshlib, Material Symbols, JetBrains Mono Nerd Font and Noto Sans Symbols 2 (SIL Open Font License), and the Catppuccin, Dracula, GitHub, Gruvbox, Kanagawa, Nord, One Dark, Rosé Pine, Solarized, and Tokyo Night color schemes.</string>
+    <string name="licenses_body">BekTTY is licensed under the Apache License 2.0. It includes the Ghostty terminal library (MIT license), Eternal Terminal, OpenSSL, libsodium, Protocol Buffers, Abseil, Tailscale with wireguard-go, gVisor, and the Go libraries they use (BSD, MIT, and Apache licenses), ConnectBot sshlib, Material Symbols, JetBrains Mono Nerd Font and Noto Sans Symbols 2 (SIL Open Font License), and the Catppuccin, Dracula, GitHub, Gruvbox, Kanagawa, Nord, One Dark, Rosé Pine, Solarized, and Tokyo Night color schemes.</string>
 
     <!-- Terminal -->
     <string name="new_tab">New tab</string>

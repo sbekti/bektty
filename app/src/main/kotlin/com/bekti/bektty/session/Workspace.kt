@@ -312,6 +312,9 @@ abstract class Workspace internal constructor(
     /** Starts or stops holding back output, as [quiet] now says. */
     protected abstract fun quietChanged()
 
+    /** Every pane this workspace holds, shown or not, to free when it ends. */
+    protected open fun allPanes(): Collection<TerminalPane> = tabs.flatMap { it.panes.values }
+
     /**
      * Disconnects to save battery while the device is locked, keeping the tabs, and stops connecting
      * if it is. [wake] reconnects. Without tmux or Eternal Terminal, the shells end, and new ones start
@@ -431,6 +434,7 @@ abstract class Workspace internal constructor(
         scope.launch {
             withContext(NonCancellable) {
                 close()
+                allPanes().forEach(TerminalPane::close)
                 tools.close()
                 if (stopRemote) stopRemote()
                 connector.release()

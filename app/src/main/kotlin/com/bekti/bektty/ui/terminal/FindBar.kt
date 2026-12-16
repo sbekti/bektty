@@ -38,7 +38,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
 import com.bekti.bektty.terminal.TerminalPane
-import com.bekti.bektty.terminal.find
 import com.bekti.bektty.ui.components.TooltipIconButton
 
 /**
@@ -55,7 +54,7 @@ internal fun FindBar(pane: TerminalPane?, onShortcut: (KeyEvent) -> Boolean, onC
 
     fun step(older: Boolean, restart: Boolean = false) {
         val pane = pane ?: return
-        val matches = pane.emulator.find(query)
+        val matches = pane.terminal.find(query)
         // Search from the selected match, which moves with the text as new lines arrive.
         val from = if (restart) null else pane.selection?.start
         val match = if (older) {

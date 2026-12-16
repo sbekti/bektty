@@ -77,6 +77,7 @@ import com.bekti.bektty.session.Uploads
 import com.bekti.bektty.session.Workspace
 import com.bekti.bektty.session.serverPort
 import com.bekti.bektty.session.withPort
+import com.bekti.bektty.terminal.Ghostty
 import com.bekti.bektty.terminal.KeySequence
 import com.bekti.bektty.terminal.StickyModifiers
 import com.bekti.bektty.terminal.TerminalPane
@@ -89,7 +90,6 @@ import com.bekti.bektty.terminal.terminalTypeface
 import com.bekti.bektty.ui.components.ConfirmDialog
 import com.bekti.bektty.ui.components.DisconnectDialog
 import com.bekti.bektty.ui.components.TooltipIconButton
-import com.termux.terminal.TerminalEmulator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -634,10 +634,10 @@ private fun TerminalArea(
             view.dim = settings.dimInactive
             view.copyOnSelect = settings.copyOnSelect
             view.vibrateOnBell = settings.vibrateOnBell
-            view.cursorStyle = when (settings.cursorStyle) {
-                Settings.CursorStyle.Block -> TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK
-                Settings.CursorStyle.Bar -> TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR
-                Settings.CursorStyle.Underline -> TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE
+            view.cursor = when (settings.cursorStyle) {
+                Settings.CursorStyle.Block -> Ghostty.Cursor.Block
+                Settings.CursorStyle.Bar -> Ghostty.Cursor.Bar
+                Settings.CursorStyle.Underline -> Ghostty.Cursor.Underline
             }
             view.cursorBlink = settings.cursorBlink
             view.swipeTabs = settings.swipeTabs

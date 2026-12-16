@@ -68,7 +68,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":termux"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.annotation)

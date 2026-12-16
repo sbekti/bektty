@@ -1,6 +1,5 @@
 package com.bekti.bektty.terminal
 
-import com.termux.terminal.KeyHandler
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,14 +27,14 @@ class TerminalInputTest {
     }
 
     @Test fun ctrlMakesControlCharacters() {
-        assertEquals("\u0003", typed('c'.code, KeyHandler.KEYMOD_CTRL))
-        assertEquals("\u0003", typed('C'.code, KeyHandler.KEYMOD_CTRL))
-        assertEquals("\u0000", typed(' '.code, KeyHandler.KEYMOD_CTRL))
+        assertEquals("\u0003", typed('c'.code, Ghostty.Mods.CTRL))
+        assertEquals("\u0003", typed('C'.code, Ghostty.Mods.CTRL))
+        assertEquals("\u0000", typed(' '.code, Ghostty.Mods.CTRL))
     }
 
     @Test fun altSendsEscapeFirst() {
-        assertEquals("\u001bb", typed('b'.code, KeyHandler.KEYMOD_ALT))
-        assertEquals("\u001b\u0018", typed('x'.code, KeyHandler.KEYMOD_ALT or KeyHandler.KEYMOD_CTRL))
+        assertEquals("\u001bb", typed('b'.code, Ghostty.Mods.ALT))
+        assertEquals("\u001b\u0018", typed('x'.code, Ghostty.Mods.ALT or Ghostty.Mods.CTRL))
     }
 
     @Test fun stickyCtrlAppliesToTheNextCharacterOnly() {

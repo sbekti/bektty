@@ -217,12 +217,17 @@ JNIEXPORT jint JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeWrite(
   Term *g = term(handle);
   GhosttyPoint origin = {.tag = GHOSTTY_POINT_TAG_ACTIVE};
   ghostty_tracked_grid_ref_set(g->top, g->terminal, origin);
+  GhosttyTerminalScreen before = GHOSTTY_TERMINAL_SCREEN_PRIMARY, after = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  ghostty_terminal_get(g->terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &before);
   uint8_t *copy = malloc((size_t)length);
   if (!copy) return 0;
   (*env)->GetByteArrayRegion(env, data, offset, length, (jbyte *)copy);
   g->env = env;
   ghostty_terminal_vt_write(g->terminal, copy, (size_t)length);
   free(copy);
+  // After a switch to the other screen, the rows of this one didn't move.
+  ghostty_terminal_get(g->terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &after);
+  if (after != before) return 0;
   size_t history = historyRows(g->terminal);
   GhosttyPointCoordinate was;
   if (ghostty_tracked_grid_ref_point(g->top, GHOSTTY_POINT_TAG_SCREEN, &was) != GHOSTTY_SUCCESS) {
@@ -231,7 +236,6 @@ JNIEXPORT jint JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeWrite(
     ghostty_terminal_get(g->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
     return (jint)(history + rows);
   }
-  // After a switch to the other screen, the old top row isn't on this one: nothing scrolled here.
   return was.y < history ? (jint)(history - was.y) : 0;
 }
 
@@ -307,10 +311,14 @@ JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeState(
 JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeScrollBack(
     JNIEnv *env, jobject owner, jlong handle, jint rows) {
   GhosttyTerminal t = term(handle)->terminal;
-  GhosttyTerminalScrollbar bar = scrollbar(t);
-  uint64_t top = bar.total - bar.len;
-  GhosttyTerminalScrollViewport to = {.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW};
-  to.value.row = (uint64_t)rows >= top ? 0 : (size_t)(top - (uint64_t)rows);
+  // The live screen follows new output. A row of history stays in view as output arrives.
+  GhosttyTerminalScrollViewport to = {.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM};
+  if (rows > 0) {
+    GhosttyTerminalScrollbar bar = scrollbar(t);
+    uint64_t top = bar.total - bar.len;
+    to.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
+    to.value.row = (uint64_t)rows >= top ? 0 : (size_t)(top - (uint64_t)rows);
+  }
   ghostty_terminal_scroll_viewport(t, to);
 }
 

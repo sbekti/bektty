@@ -462,14 +462,14 @@ internal class TmuxClient(
 
     private fun resizePane(id: String, columns: Int, rows: Int) {
         val pane = panes[id] ?: return
-        if (pane.emulator.mColumns == columns && pane.emulator.mRows == rows) return
+        if (pane.terminal.columns == columns && pane.terminal.rows == rows) return
         pane.resize(columns, rows)
         resized += id
     }
 
     /**
      * Draws pane [id]'s screen as tmux has it, keeping the history here. After a resize, tmux and the
-     * emulator can differ: tmux brings back only history lines that scrolled off, not lines that
+     * terminal here can differ: tmux brings back only history lines that scrolled off, not lines that
      * rewrapping pushed up. Output before the answer is already applied, and output after it follows.
      */
     private fun repaint(id: String) {
@@ -507,7 +507,7 @@ internal class TmuxClient(
             val parsed = lines.mapNotNull(::parseWindow)
             // tmux answers in order, so the active window's panes, the tab on screen, load first.
             val leaves = parsed.sortedByDescending { it.active }.flatMap { it.tree.leaves() }.associateBy { it.id }
-            panes.keys.retainAll(leaves.keys)
+            (panes.keys - leaves.keys).forEach { panes.remove(it)?.close() }
             paused.retainAll(leaves.keys)
             loading.keys.retainAll(leaves.keys)
             outputBytes.keys.retainAll(leaves.keys)
@@ -527,6 +527,8 @@ internal class TmuxClient(
                     resizePane(id, leaf.rect.columns, leaf.rect.rows)
                 }
             }
+            // The replaced client's panes that this one didn't take are done.
+            replacing?.panes?.values?.forEach { if (it !in panes.values) it.close() }
             resized.filterNot { it in loading }.forEach(::repaint)
             resized.clear()
             resumed = false
@@ -560,7 +562,7 @@ internal class TmuxClient(
     }
 
     /**
-     * Loads pane [id]'s history, screen, and terminal modes into its emulator. The commands go on one
+     * Loads pane [id]'s history, screen, and terminal modes into its terminal. The commands go on one
      * line, so tmux runs them with no output from the pane in between.
      *
      * While a program such as a full-screen editor uses the alternate screen, tmux's screen is the
@@ -630,7 +632,7 @@ internal class TmuxClient(
             screen.append(alternate.joinToString("\r\n"))
         }
         screen.append("\u001b[0m")
-        screen.append(content.state.restore(pane.emulator.mRows))
+        screen.append(content.state.restore(pane.terminal.rows))
         pane.restore(screen.toString().toByteArray())
         held?.let { if (it.isNotEmpty()) pane.receive(it) }
     }
@@ -825,7 +827,7 @@ internal class TmuxClient(
             append("\n  windows=${windows.size}, panes: ")
             append(
                 panes.values.joinToString {
-                    "${it.id} ${it.emulator.mColumns}x${it.emulator.mRows} ${outputBytes[it.id] ?: 0} B"
+                    "${it.id} ${it.terminal.columns}x${it.terminal.rows} ${outputBytes[it.id] ?: 0} B"
                 }
             )
             append("\n  loading: ")

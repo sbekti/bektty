@@ -1,7 +1,6 @@
 package com.bekti.bektty.terminal
 
 import androidx.core.graphics.ColorUtils
-import com.termux.terminal.TerminalColors
 
 /** Terminal colors: the 16 ANSI colors, and the default foreground, background, and cursor. */
 class TerminalScheme(
@@ -24,7 +23,10 @@ class TerminalScheme(
             foreground = color("#e6e8eb"),
             background = color("#1b1f24"),
             cursor = color("#e6e8eb"),
-            ansi = TerminalColors.COLOR_SCHEME.mDefaultColors.copyOfRange(0, 16)
+            ansi = colors(
+                "#000000 #cd0000 #00cd00 #cdcd00 #6495ed #cd00cd #00cdcd #e5e5e5 " +
+                    "#7f7f7f #ff0000 #00ff00 #ffff00 #5c5cff #ff00ff #00ffff #ffffff"
+            )
         )
 
         /** BekTTY's colors, then popular schemes by name, with values from iTerm2-Color-Schemes. */
