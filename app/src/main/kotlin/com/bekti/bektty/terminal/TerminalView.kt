@@ -104,7 +104,7 @@ class TerminalView(context: Context) : View(context) {
     /** The colors panes start from, and of the dividers and handles drawn here. */
     var scheme: TerminalScheme = TerminalScheme.DEFAULT
         set(value) {
-            if (value == field) return
+            val changed = value != field
             field = value
             dividerPaint.color = value.foreground
             dividerPaint.alpha = DIVIDER_ALPHA
@@ -117,16 +117,16 @@ class TerminalView(context: Context) : View(context) {
             dropPaint.alpha = DROP_ALPHA
             dimPaint.color = value.background
             dimPaint.alpha = (dim * OPAQUE).roundToInt()
-            invalidate()
+            if (changed) invalidate()
         }
 
     /** How much inactive panes fade, from 0 to 1. */
     var dim: Float = Settings.DEFAULT_DIM
         set(value) {
-            if (value == field) return
+            val changed = value != field
             field = value
             dimPaint.alpha = (value * OPAQUE).roundToInt()
-            invalidate()
+            if (changed) invalidate()
         }
 
     /** Copies text as soon as it is selected. */
