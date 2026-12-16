@@ -99,7 +99,8 @@ internal class PlainWorkspace(
         val leaves = full.leaves().associateBy { it.id } + tree.leaves().associateBy { it.id }
         val panes = leaves.values.associate { leaf ->
             val pane = tab.panes[leaf.id] ?: TerminalPane(leaf.id, leaf.rect.columns, leaf.rect.rows) { bytes ->
-                links[leaf.id]?.send(bytes)
+                // Typing before the pane's shell is ready can't go anywhere, and the screen says so.
+                links[leaf.id]?.send(bytes) ?: run { inputLost = true }
             }.also(::alertsFrom)
             pane.resize(leaf.rect.columns, leaf.rect.rows)
             leaf.id to pane
@@ -131,6 +132,11 @@ internal class PlainWorkspace(
             }
         } else {
             SshStream.open(sshClient(), columns, rows, null)
+        }
+        // The pane may have closed, or another attach have finished first, while the stream opened.
+        if (tabs.none { it.panes[pane.id] === pane } || pane.id in links) {
+            stream.close()
+            return
         }
         val link = link(stream)
         links[pane.id] = link
