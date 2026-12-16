@@ -62,6 +62,12 @@ import org.connectbot.sshlib.SshClient
  * connection drops, and reconnecting attaches to it again, even after the app restarts. BekTTY
  * takes the panes of the tab it shows, so they take this screen's size, and gives way when another
  * client takes one. Which tab and pane it shows, and its zoom, are its own: the desk's view doesn't move.
+ *
+ * State lives with what it belongs to. The workspace holds the session, the tabs, and this Rex client.
+ * Each [Block] holds what outlives a connection: its pane, its stream, which resumes, and its input.
+ * The current [Connection] holds what ends with it: the SSH connection, the control connection, and the
+ * work running on them. Work started on a connection stays bound to it, so nothing it does lands on the
+ * one replacing it.
  */
 internal class RexWorkspace(
     host: Host,
@@ -76,14 +82,47 @@ internal class RexWorkspace(
 ) : Workspace(host, vault, scope, network, settings, onEnd) {
     override val keepsRunning = true
 
-    private var client: SshClient? = null
+    /** One connection to Rex: an SSH connection, the control connection on it, and the work on them. */
+    private inner class Connection(val client: SshClient, val control: RexControl) {
+        // The coroutines that follow events and check that Rex answers, and each block's reader.
+        val jobs = mutableListOf<Job>()
+        val readers = mutableMapOf<String, Job>()
 
-    @Volatile private var control: RexControl? = null
-    private var events: Job? = null
-    private var keepalive: Job? = null
+        val current: Boolean get() = connection === this
 
-    // Continues this client when connecting again within Rex's minute, with the panes it owned. Never logged.
+        // Each socket to Rex is a channel of the one SSH connection.
+        suspend fun pipe(): RexPipe = RexPipe.ssh(client, scope)
+    }
+
+    /** A Rex block, shown as a pane, with what outlives a connection: its stream, which resumes, and its input. */
+    private inner class Block(leaf: SplitTree.Leaf) {
+        val id = leaf.id
+        val name = id.takeLast(SHORT_ID_CHARS)
+        val stream = RexStream()
+        val link = link(RexInput(id))
+        val pane = TerminalPane(id, leaf.rect.columns, leaf.rect.rows) { bytes -> link.send(bytes) }.also(::alertsFrom)
+
+        // Whether BekTTY couldn't read its snapshot, so it is painted with Rex's format call once the size
+        // that follows the snapshot arrives.
+        var repainting = false
+
+        /** Stops it for good, once its block has left the session. */
+        fun close() {
+            pane.close()
+            scope.launch {
+                link.close()
+                stream.close()
+            }
+        }
+    }
+
+    // Read off the main thread by typing, which goes to the connection current when it is sent.
+    @Volatile private var connection: Connection? = null
+
+    // This Rex client, which a connection within Rex's minute continues with the blocks it took, and the
+    // id Rex knows it by. The token is never logged.
     private var reconnectToken: String? = null
+    private var clientId: String? = null
 
     // The session to attach to, once known: the saved one, then the one with the host's session name.
     @Volatile private var sessionId: String? = saved?.session
@@ -93,60 +132,60 @@ internal class RexWorkspace(
     private var windows: Map<String, RexWindow> = emptyMap()
     private var owners: Map<String, String?> = emptyMap()
 
-    // Every pane by id, so a block keeps its screen when it moves to another window.
-    private val panes = mutableMapOf<String, TerminalPane>()
+    // Every block by id, so a block keeps its screen when it moves to another window.
+    private val blocks = mutableMapOf<String, Block>()
 
-    // Each pane's terminal stream, its input, and the coroutine that shows its output. Streams outlive a
-    // dropped connection, so connecting again resumes them.
-    private val streams = mutableMapOf<String, RexStream>()
-    private val links = mutableMapOf<String, Link>()
-    private val readers = mutableMapOf<String, Job>()
-
-    // The blocks taken since the shown tab was selected, which another client may take back, and the size
-    // asked for each. Both start over with each connection.
+    // The blocks this client took since the shown tab was selected, which another client may take back, and
+    // the size asked for each. Both start over with a new client.
     private val claimed = mutableSetOf<String>()
     private val requested = mutableMapOf<String, Pair<Int, Int>>()
 
     // The pane each tab zooms, if any.
     private val zoomed = mutableMapOf<String, String>()
 
-    // Panes whose snapshot BekTTY couldn't read, to paint with Rex's format call once the size that follows it arrives.
-    private val repainting = mutableSetOf<String>()
-
     override suspend fun open() {
         close()
-        val control = RexControl.open(pipe(), version, reconnectToken, scope)
-        this.control = control
-        reconnectToken = control.welcome.reconnectToken
-        if (control.welcome.resumed) {
-            log.info("Rex continued this client")
-        } else {
-            // A new client owns nothing and has asked for no sizes, so it takes the shown tab again.
-            claimed.clear()
-            requested.clear()
+        val client = connector.connect()
+        val control = try {
+            RexControl.open(RexPipe.ssh(client, scope), version, reconnectToken, scope)
+        } catch (failure: Exception) {
+            withContext(NonCancellable) { connector.disconnect(client) }
+            throw failure
         }
-        // The view attaching returns is the truth, even at a lower revision, as after Rex restarted or for
-        // another session.
-        revision = -1
-        show(attach(control))
-        if (tabs.isEmpty()) newTab()
-        events = scope.launch { follow(control) }
-        keepalive = scope.launch {
-            while (true) {
-                delay(KEEPALIVE_MS)
-                if (withTimeoutOrNull(KEEPALIVE_TIMEOUT_MS) { probe() } != true) {
-                    dropped(ConnectFailure(Reason.Lost, "Rex stopped answering"))
-                    return@launch
-                }
+        val connection = Connection(client, control)
+        try {
+            reconnectToken = control.welcome.reconnectToken
+            clientId = control.welcome.clientId
+            if (control.welcome.resumed) {
+                log.info("Rex continued this client")
+            } else {
+                // A new client owns nothing and has asked for no sizes, so it takes the shown tab again.
+                claimed.clear()
+                requested.clear()
             }
+            val view = attach(control)
+            // The view attaching returns is the truth, even at a lower revision, as after Rex restarted or
+            // for another session.
+            revision = -1
+            this.connection = connection
+            show(connection, view)
+            if (tabs.isEmpty()) newTab()
+            connection.jobs += scope.launch { follow(connection) }
+            connection.jobs += scope.launch { keepAlive(connection) }
+        } catch (failure: Exception) {
+            stop(connection, ending = false)
+            throw failure
         }
     }
 
-    override fun diagnose(): String = super.diagnose() + ", revision=$revision, streams=${readers.size}"
+    override fun diagnose(): String =
+        super.diagnose() + ", revision=$revision, streams=${connection?.readers?.size ?: 0}"
 
-    // A connection that doesn't answer is replaced: reconnecting then resumes the terminal streams.
-    override suspend fun probe(): Boolean = try {
-        control?.call("server.version")
+    override suspend fun probe(): Boolean = connection?.let { answers(it.control) } ?: true
+
+    /** Whether Rex answers on [control]. */
+    private suspend fun answers(control: RexControl): Boolean = try {
+        control.call("server.version")
         true
     } catch (cancel: CancellationException) {
         throw cancel
@@ -154,9 +193,21 @@ internal class RexWorkspace(
         false
     }
 
+    // A connection that doesn't answer is replaced: reconnecting then resumes the terminal streams.
+    private suspend fun keepAlive(connection: Connection) {
+        while (true) {
+            delay(KEEPALIVE_MS)
+            if (withTimeoutOrNull(KEEPALIVE_TIMEOUT_MS) { answers(connection.control) } != true) {
+                if (connection.current) dropped(ConnectFailure(Reason.Lost, "Rex stopped answering"))
+                return
+            }
+        }
+    }
+
     override suspend fun directory(): String? {
+        val connection = connection ?: return null
         val pane = selected?.focusedId ?: return null
-        val reported = perform("com.superlogical.terminal.pwd") {
+        val reported = perform(connection, "com.superlogical.terminal.pwd") {
             put("block_id", pane)
             putJsonObject("args") {}
         }?.string("pwd") ?: return null
@@ -178,59 +229,49 @@ internal class RexWorkspace(
     /** Ends the client, so Rex hands its panes to the other clients at once, and leaves the session running. */
     override fun disconnect() {
         scope.launch {
-            stop(ending = true)
+            connection?.let { stop(it, ending = true) }
+            reconnectToken = null
             end()
         }
     }
 
-    override suspend fun close() = stop(ending = false)
+    override suspend fun close() {
+        connection?.let { stop(it, ending = false) }
+    }
 
-    override fun allPanes(): Collection<TerminalPane> = panes.values
+    override fun allPanes(): Collection<TerminalPane> = blocks.values.map { it.pane }
 
     /**
-     * Stops showing the session. Ending closes the streams and the client for good. Otherwise Rex holds
-     * them for a resume, as after a dropped connection, and each stream first shows what has arrived, so
-     * that its resume counts every byte.
+     * Stops [connection]. Ending closes the streams and the client for good. Otherwise Rex holds them for
+     * a resume, as after a dropped connection, and each stream first shows what has arrived, so that its
+     * resume counts every byte.
      */
-    private suspend fun stop(ending: Boolean): Unit = withContext(NonCancellable) {
+    private suspend fun stop(connection: Connection, ending: Boolean): Unit = withContext(NonCancellable) {
         // Nothing more goes to this connection, typing included, from here on.
-        val control = control
-        this@RexWorkspace.control = null
-        events?.cancel()
-        events = null
-        keepalive?.cancel()
-        keepalive = null
-        val stopping = readers.values.toList()
-        readers.clear()
-        stopping.forEach { it.cancelAndJoin() }
+        if (connection.current) this@RexWorkspace.connection = null
+        connection.jobs.forEach { it.cancel() }
+        val readers = connection.readers.values.toList()
+        connection.readers.clear()
+        readers.forEach { it.cancelAndJoin() }
         try {
             // One time limit for all of it, so the waits of many panes don't add up.
             withTimeoutOrNull(STOP_TIMEOUT_MS) {
                 if (ending) {
-                    streams.values.map { async { it.close() } }.awaitAll()
-                    control?.close()
+                    blocks.values.map { async { it.stream.close() } }.awaitAll()
+                    connection.control.close()
                 } else {
-                    val drained = streams.mapValues { (_, stream) -> async { stream.drain() } }
+                    val drained = blocks.values.map { it to async { it.stream.drain() } }
                     // A repaint waits for the next connection: this one is going away.
-                    drained.forEach { (paneId, outputs) ->
-                        panes[paneId]?.let { apply(it, outputs.await(), repaint = false) }
-                    }
+                    drained.forEach { (block, outputs) -> apply(block, outputs.await(), repaintOn = null) }
                 }
             }
         } finally {
             // Whatever didn't close is dropped, so the SSH connection always goes.
-            streams.values.forEach { it.drop() }
-            control?.abandon()
-            if (ending) reconnectToken = null
-            connector.disconnect(client)
-            client = null
+            blocks.values.forEach { it.stream.drop() }
+            connection.control.abandon()
+            connector.disconnect(connection.client)
         }
     }
-
-    // Each connection to Rex is a channel of one SSH connection.
-    private suspend fun pipe(): RexPipe = RexPipe.ssh(client ?: connector.connect().also { client = it }, scope)
-
-    private fun control() = control ?: throw ConnectFailure(Reason.Lost)
 
     /** Attaches to the saved session, or else to the host's session, which is chosen or made if needed. */
     private suspend fun attach(control: RexControl): RexView {
@@ -281,10 +322,10 @@ internal class RexWorkspace(
         ).string("session_id") ?: throw ConnectFailure(Reason.Rex, "Rex didn't make a session")
     }
 
-    /** Follows the session's events until the connection ends. */
-    private suspend fun follow(control: RexControl) {
+    /** Follows the session's events until [connection] ends. */
+    private suspend fun follow(connection: Connection) {
         try {
-            for (message in control.events) {
+            for (message in connection.control.events) {
                 // An event in a session arrives inside a session_event, which names the session.
                 val inSession = (message["payload"] as? JsonObject)?.takeIf {
                     message.string("type") == "session_event"
@@ -294,7 +335,7 @@ internal class RexWorkspace(
                 when (event.string("type")) {
                     "session_view_changed" -> {
                         val changed = payload?.get("revision")?.jsonPrimitive?.longOrNull ?: Long.MAX_VALUE
-                        if (changed > revision) show(view(control))
+                        if (changed > revision) show(connection, view(connection.control))
                     }
 
                     "session_destroyed" -> if (payload?.string("session_id") == sessionId) {
@@ -306,16 +347,19 @@ internal class RexWorkspace(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            dropped(ConnectFailure.from(failure))
+            if (connection.current) dropped(ConnectFailure.from(failure))
         }
     }
 
     private suspend fun view(control: RexControl): RexView =
         parseView(control.call("session.view", buildJsonObject { put("session_id", sessionId) }))
 
-    /** Shows Rex's windows as tabs, keeping each tab and pane, and the selected tab while it's there. */
-    private fun show(view: RexView) {
-        if (view.revision < revision) return
+    /**
+     * Shows Rex's windows as tabs, keeping each tab and pane, and the selected tab while it's there. A view
+     * read on a connection that has since been replaced is ignored.
+     */
+    private fun show(connection: Connection, view: RexView) {
+        if (!connection.current || view.revision < revision) return
         revision = view.revision
         windows = view.windows.associateBy { it.id }
         owners = view.windows.flatMap { it.owners.entries }.associate { it.key to it.value }
@@ -329,10 +373,10 @@ internal class RexWorkspace(
         tabs.clear()
         tabs.addAll(next)
         next.forEach(::place)
-        // Streams for new panes, and none for the panes that left.
+        // Streams for new blocks, and none for the blocks that left.
         val shown = next.flatMap { it.panes.keys }.toSet()
-        (panes.keys - shown).forEach(::forget)
-        shown.filter { it !in readers }.forEach { start(panes.getValue(it)) }
+        (blocks.keys - shown).forEach(::forget)
+        shown.filter { it !in connection.readers }.forEach { start(connection, blocks.getValue(it)) }
         val current = selected?.takeIf { it in next } ?: next.firstOrNull()
         if (current != null && current !== selected) select(current)
         selected?.let(::claim)
@@ -340,8 +384,8 @@ internal class RexWorkspace(
     }
 
     /**
-     * Lays out [tab] in the terminal area, making panes for new blocks. In the shown tab, asks Rex for each
-     * pane's size, which applies when BekTTY owns the pane, and resizes the panes it owns at once.
+     * Lays out [tab] in the terminal area, making blocks for new ids. In the shown tab, asks Rex for each
+     * pane's size, which applies when this client owns the pane, and resizes the panes it owns at once.
      */
     private fun place(tab: Tab) {
         val window = windows[tab.id] ?: return
@@ -351,37 +395,20 @@ internal class RexWorkspace(
         tab.zoomed = zoom != null
         tab.tree = if (zoom != null) SplitTree.Leaf(area, zoom) else full
         val leaves = full.leaves().associateBy { it.id } + tab.tree.leaves().associateBy { it.id }
-        tab.panes = leaves.mapValues { (id, leaf) -> panes[id] ?: newPane(leaf) }
+        tab.panes = leaves.mapValues { (id, leaf) -> blocks.getOrPut(id) { Block(leaf) }.pane }
         tab.focusedId = zoom ?: tab.focusedId.takeIf { it in tab.panes } ?: window.focused?.takeIf { it in tab.panes }
             ?: window.layout.firstPane()
         if (tab !== selected || !measured) return
         for (leaf in leaves.values) {
             val size = leaf.rect.columns to leaf.rect.rows
-            if (owners[leaf.id].let { it == null || it == control?.welcome?.clientId }) {
-                panes[leaf.id]?.resize(size.first, size.second)
-            }
-            if (requested.put(leaf.id, size) != size) links[leaf.id]?.resize(size.first, size.second)
+            val block = blocks[leaf.id] ?: continue
+            if (owners[leaf.id].let { it == null || it == clientId }) block.pane.resize(size.first, size.second)
+            if (requested.put(leaf.id, size) != size) block.link.resize(size.first, size.second)
         }
     }
 
-    private fun newPane(leaf: SplitTree.Leaf): TerminalPane {
-        val link = link(RexInput(leaf.id))
-        links[leaf.id] = link
-        return TerminalPane(leaf.id, leaf.rect.columns, leaf.rect.rows) { bytes -> link.send(bytes) }.also {
-            alertsFrom(it)
-            panes[leaf.id] = it
-        }
-    }
-
-    /** Opens [pane]'s terminal stream, resuming it if it had one, and shows what it carries. */
-    private fun start(pane: TerminalPane) {
-        val stream = streams.getOrPut(pane.id) {
-            RexStream(
-                connect = { RexSocket.open(pipe(), "/api/data", RexStream.PROTOCOL, scope) },
-                ticket = { ticket(pane.id) }
-            )
-        }
-        val name = pane.id.takeLast(SHORT_ID_CHARS)
+    /** Opens [block]'s stream on [connection], resuming it if it had one, and shows what it carries. */
+    private fun start(connection: Connection, block: Block) {
         val reader = scope.launch {
             // A stream that fails while the rest of the connection works opens again on its own, up to twice in
             // a row. Its third failure redoes the whole connection, which also starts it afresh.
@@ -389,43 +416,46 @@ internal class RexWorkspace(
             while (true) {
                 var opened: TimeMark? = null
                 try {
-                    val resumed = stream.open()
+                    val resumed = block.stream.open(
+                        connect = { RexSocket.open(connection.pipe(), "/api/data", RexStream.PROTOCOL, scope) },
+                        ticket = { ticket(connection.control, block.id) }
+                    )
                     opened = TimeSource.Monotonic.markNow()
-                    log.info("stream $name " + if (resumed) "resumed" else "started")
+                    log.info("stream ${block.name} " + if (resumed) "resumed" else "started")
                     // A stream that started just before the last drop still needs its first paint.
-                    if (resumed && pane.id in repainting) repaint(pane)
-                    show(pane, stream)
-                    // Rex ends a stream when its block closes. The view, read again, then takes the pane away,
+                    if (resumed && block.repainting) repaint(connection.control, block)
+                    show(connection, block)
+                    // Rex ends a stream when its block closes. The view, read again, then takes the block away,
                     // and this reader with it. A block that is still there gets its stream again.
-                    refreshView()
+                    refreshView(connection)
                     ensureActive()
                     throw ConnectFailure(Reason.Lost, "Rex ended the stream")
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (failure: Exception) {
                     // Rex refuses a ticket for a block that has just closed: the same.
-                    if (failure is RexError) refreshView()
+                    if (failure is RexError) refreshView(connection)
                     ensureActive()
-                    log.warn("stream $name failed: ${failure.message}")
+                    log.warn("stream ${block.name} failed: ${failure.message}")
                     // A drop after a long while of output is a first failure again.
                     if (opened != null && opened.elapsedNow() >= STREAM_HEALTHY) failures = 0
                     if (++failures == STREAM_ATTEMPTS) {
-                        dropped(ConnectFailure.from(failure))
+                        if (connection.current) dropped(ConnectFailure.from(failure))
                         return@launch
                     }
                     delay(STREAM_RETRY_MS shl (failures - 1))
                 }
             }
         }
-        readers[pane.id] = reader
-        // A reader that ends takes only itself away, so the next view starts the pane's stream again.
-        reader.invokeOnCompletion { if (readers[pane.id] === reader) readers.remove(pane.id) }
+        connection.readers[block.id] = reader
+        // A reader that ends takes only itself away, so the next view starts the block's stream again.
+        reader.invokeOnCompletion { if (connection.readers[block.id] === reader) connection.readers.remove(block.id) }
     }
 
-    /** Reads the view again, as when a pane's stream suggests that its block closed. */
-    private suspend fun refreshView() {
+    /** Reads the view again on [connection], as when a stream suggests that its block closed. */
+    private suspend fun refreshView(connection: Connection) {
         try {
-            control?.let { show(view(it)) }
+            show(connection, view(connection.control))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
@@ -435,52 +465,53 @@ internal class RexWorkspace(
     }
 
     /**
-     * Paints [pane] with Rex's copy of its screen, for a snapshot BekTTY couldn't read. When Rex refuses,
+     * Paints [block] with Rex's copy of its screen, for a snapshot BekTTY couldn't read. When Rex refuses,
      * the pane goes on with its output, and the next size or resume tries again.
      */
-    private suspend fun repaint(pane: TerminalPane) {
+    private suspend fun repaint(control: RexControl, block: Block) {
         try {
-            pane.restore(screen(pane.id))
-            repainting -= pane.id
+            block.pane.restore(screen(control, block.id))
+            block.repainting = false
         } catch (refused: RexError) {
-            log.warn("stream ${pane.id.takeLast(SHORT_ID_CHARS)} repaint refused: ${refused.code}")
+            log.warn("stream ${block.name} repaint refused: ${refused.code}")
         }
     }
 
     /**
-     * Shows the stream's output in [pane] until the pane closes. The view then takes it away. What a read
-     * returns is shown in full, even when the reader is canceled meanwhile, as the stream counts it as
-     * read when it resumes.
+     * Shows [block]'s output until its stream ends. What a read returns is shown in full, even when the
+     * reader is canceled meanwhile, as the stream counts it as read when it resumes.
      */
-    private suspend fun show(pane: TerminalPane, stream: RexStream) {
+    private suspend fun show(connection: Connection, block: Block) {
         while (true) {
-            val outputs = stream.read() ?: return
-            withContext(NonCancellable) { apply(pane, outputs) }
+            val outputs = block.stream.read() ?: return
+            withContext(NonCancellable) { apply(block, outputs, repaintOn = connection.control) }
         }
     }
 
-    private suspend fun apply(pane: TerminalPane, outputs: List<RexOutput>, repaint: Boolean = true) {
+    /** Shows [outputs] in [block]'s pane. A pane to repaint is repainted on [repaintOn], if given. */
+    private suspend fun apply(block: Block, outputs: List<RexOutput>, repaintOn: RexControl?) {
+        val pane = block.pane
         for (output in outputs) {
             when (output) {
                 is RexOutput.Bytes -> pane.receive(output.bytes)
 
                 is RexOutput.Snapshot -> {
-                    val name = pane.id.takeLast(SHORT_ID_CHARS)
                     val (loaded, time) = measureTimedValue { pane.load(output.bytes) }
                     if (loaded) {
                         log.info(
-                            "stream $name loaded ${output.bytes.size / KB} KB snapshot, ${time.inWholeMilliseconds} ms"
+                            "stream ${block.name} loaded ${output.bytes.size / KB} KB snapshot, " +
+                                "${time.inWholeMilliseconds} ms"
                         )
                     } else {
-                        log.warn("stream $name sent a snapshot BekTTY can't read, repainting")
-                        repainting += pane.id
+                        log.warn("stream ${block.name} sent a snapshot BekTTY can't read, repainting")
+                        block.repainting = true
                     }
                 }
 
                 // The size comes right after a new stream's snapshot, so a repaint draws at that size.
                 is RexOutput.Size -> {
                     pane.resize(output.columns, output.rows)
-                    if (repaint && pane.id in repainting) repaint(pane)
+                    if (repaintOn != null && block.repainting) repaint(repaintOn, block)
                     limit()
                 }
             }
@@ -488,8 +519,8 @@ internal class RexWorkspace(
     }
 
     /** The terminal's screen and history as escape sequences that draw them, read in parts if large. */
-    private suspend fun screen(paneId: String): ByteArray {
-        val first = blockCall(paneId, "format") {
+    private suspend fun screen(control: RexControl, blockId: String): ByteArray {
+        val first = blockCall(control, blockId, "format") {
             put("format", "vt")
             put("max_bytes", MAX_REPLY_BYTES)
             listOf("cursor", "modes", "style", "scrolling_region", "tabstops", "charsets", "keyboard", "hyperlink")
@@ -499,7 +530,7 @@ internal class RexWorkspace(
         content.write(first.string("content").orEmpty().toByteArray())
         val id = first["id"]?.jsonPrimitive?.longOrNull ?: return content.toByteArray()
         while (true) {
-            val part = blockCall(paneId, "blob_read") {
+            val part = blockCall(control, blockId, "blob_read") {
                 put("id", id)
                 put("offset", content.size())
                 put("max_bytes", MAX_REPLY_BYTES)
@@ -510,49 +541,54 @@ internal class RexWorkspace(
         }
     }
 
-    private suspend fun ticket(paneId: String): String = control().call(
+    private suspend fun ticket(control: RexControl, blockId: String): String = control.call(
         "data.connect",
         buildJsonObject {
             put("session_id", sessionId)
-            put("block_id", paneId)
+            put("block_id", blockId)
             put("data_ref_id", "terminal")
             put("subprotocol", RexStream.PROTOCOL)
         }
     ).string("ticket") ?: throw ConnectFailure(Reason.Rex, "Rex didn't give a terminal ticket")
 
-    /** Calls the terminal method [method] of block [paneId], with [args], on [control]. */
+    /** Calls the terminal method [method] of block [blockId] on [control], with [args]. */
     private suspend fun blockCall(
-        paneId: String,
+        control: RexControl,
+        blockId: String,
         method: String,
-        control: RexControl = control(),
         args: JsonObjectBuilder.() -> Unit = {}
     ): JsonObject = control.call(
         "com.superlogical.terminal.$method",
         buildJsonObject {
             put("session_id", sessionId)
-            put("block_id", paneId)
+            put("block_id", blockId)
             putJsonObject("args", args)
         }
     )
 
+    /** The control connection to send to now: input goes to whichever connection is current. */
+    private fun control(): RexControl = connection?.control ?: throw ConnectFailure(Reason.Lost)
+
     /** What is typed in a pane, and the size it asks for, sent to its block. */
-    private inner class RexInput(private val paneId: String) : TerminalInput {
+    private inner class RexInput(private val blockId: String) : TerminalInput {
         // Each write waits for Rex's answer: Rex runs block methods side by side, so writes must not overlap.
         // All of a paste goes to one connection: the rest of it fails rather than go to the one replacing it.
         override suspend fun write(bytes: ByteArray) {
             val control = control()
-            for (part in writeParts(bytes.decodeToString())) blockCall(paneId, "write", control) { put("data", part) }
+            for (part in writeParts(bytes.decodeToString())) {
+                blockCall(control, blockId, "write") { put("data", part) }
+            }
         }
 
         override suspend fun resize(columns: Int, rows: Int) {
             try {
-                blockCall(paneId, "resize") {
+                blockCall(control(), blockId, "resize") {
                     put("columns", columns)
                     put("rows", rows)
                 }
             } catch (failure: Exception) {
                 // Not resized, so the next layout asks again, even for the same size.
-                if (requested[paneId] == columns to rows) requested -= paneId
+                if (requested[blockId] == columns to rows) requested -= blockId
                 throw failure
             }
         }
@@ -560,25 +596,23 @@ internal class RexWorkspace(
         override suspend fun close() = Unit
     }
 
-    /** Stops [paneId]'s stream for good, once its block has left the session. */
-    private fun forget(paneId: String) {
-        readers.remove(paneId)?.cancel()
-        links.remove(paneId)?.let { scope.launch { it.close() } }
-        streams.remove(paneId)?.let { scope.launch { it.close() } }
-        panes.remove(paneId)?.close()
-        claimed -= paneId
-        requested -= paneId
-        repainting -= paneId
-        zoomed.values.remove(paneId)
+    /** Lets go of [blockId] for good, once its block has left the session. */
+    private fun forget(blockId: String) {
+        connection?.readers?.remove(blockId)?.cancel()
+        blocks.remove(blockId)?.close()
+        claimed -= blockId
+        requested -= blockId
+        zoomed.values.remove(blockId)
     }
 
     /** Takes the panes of [tab] not taken yet, so they take this screen's size. */
     private fun claim(tab: Tab) {
+        val connection = connection ?: return
         val ids = tab.panes.keys - claimed
-        if (ids.isEmpty() || control == null) return
+        if (ids.isEmpty()) return
         claimed += ids
         scope.launch {
-            val taken = perform("session.own_block") {
+            val taken = perform(connection, "session.own_block") {
                 putJsonArray("block_ids") { ids.forEach { add(JsonPrimitive(it)) } }
                 put("mode", "take")
             }
@@ -589,23 +623,28 @@ internal class RexWorkspace(
 
     /** Says when another client keeps a pane of the shown tab smaller than its space, as tmux mode does. */
     private fun limit() {
-        val me = control?.welcome?.clientId
         val smaller = selected?.tree?.leaves()?.firstNotNullOfOrNull { leaf ->
             val owner = owners[leaf.id]
-            panes[leaf.id]?.terminal?.takeIf {
-                owner != null && owner != me && (it.columns < leaf.rect.columns || it.rows < leaf.rect.rows)
+            blocks[leaf.id]?.pane?.terminal?.takeIf {
+                owner != null && owner != clientId && (it.columns < leaf.rect.columns || it.rows < leaf.rect.rows)
             }
         }
         limitedTo = smaller?.let { it.columns to it.rows }
     }
 
-    /** Calls [method] on the session with [args], and logs a refusal. The view shows what changed. */
+    /** Calls [method] on the session with [args] on the current connection. The view shows what changed. */
     private fun act(method: String, args: JsonObjectBuilder.() -> Unit) {
-        scope.launch { perform(method, args) }
+        val connection = connection ?: return
+        scope.launch { perform(connection, method, args) }
     }
 
-    private suspend fun perform(method: String, args: JsonObjectBuilder.() -> Unit): JsonObject? = try {
-        control().call(
+    /** Calls [method] on the session with [args] on [connection], and logs a failure. */
+    private suspend fun perform(
+        connection: Connection,
+        method: String,
+        args: JsonObjectBuilder.() -> Unit
+    ): JsonObject? = try {
+        connection.control.call(
             method,
             buildJsonObject {
                 put("session_id", sessionId)
@@ -629,9 +668,9 @@ internal class RexWorkspace(
         super.select(tab)
         if (previous === tab) return
         // The panes the desk may want back, as BekTTY holds only those it shows.
-        val released = previous?.panes?.keys.orEmpty().filter { it in panes && it !in tab.panes }
+        val released = previous?.panes?.keys.orEmpty().filter { it in blocks && it !in tab.panes }
         claimed.clear()
-        if (released.isNotEmpty() && control != null) {
+        if (released.isNotEmpty()) {
             act("session.disown_block") { putJsonArray("block_ids") { released.forEach { add(JsonPrimitive(it)) } } }
         }
         claim(tab)
@@ -640,12 +679,13 @@ internal class RexWorkspace(
     }
 
     override fun newTab() {
+        val connection = connection ?: return
         scope.launch {
-            val window = perform("session.new_window") {
+            val window = perform(connection, "session.new_window") {
                 put("layout", SHELL)
                 put("focus", false)
             }?.string("window_id") ?: return@launch
-            refreshView()
+            refreshView(connection)
             tabs.firstOrNull { it.id == window }?.let(::select)
         }
     }
@@ -653,17 +693,18 @@ internal class RexWorkspace(
     override fun closeTab(tab: Tab) = act("session.close_window") { put("window_id", tab.id) }
 
     override fun split(horizontal: Boolean) {
+        val connection = connection ?: return
         val tab = selected ?: return
         val anchor = tab.focusedId
         scope.launch {
-            val created = perform("session.new_split") {
+            val created = perform(connection, "session.new_split") {
                 put("anchor_id", anchor)
                 put("direction", if (horizontal) "horizontal" else "vertical")
                 put("side", "after")
                 put("layout", SHELL)
             }?.get("block_ids") as? JsonArray ?: return@launch
             zoomed.remove(tab.id)
-            refreshView()
+            refreshView(connection)
             created.firstOrNull()?.jsonPrimitive?.content?.let { focus(tab, it) }
         }
     }
@@ -761,16 +802,14 @@ internal class RexWorkspace(
         val SHELL = buildJsonObject { putJsonObject("block") { put("flavor", "com.superlogical.terminal.shell") } }
 
         /** [text] in parts small enough for one write, without splitting a surrogate pair. */
-        fun writeParts(text: String): List<String> {
-            val parts = mutableListOf<String>()
+        fun writeParts(text: String): Sequence<String> = sequence {
             var start = 0
             while (start < text.length) {
                 var end = minOf(start + MAX_WRITE_CHARS, text.length)
                 if (end < text.length && text[end - 1].isHighSurrogate()) end--
-                parts += text.substring(start, end)
+                yield(text.substring(start, end))
                 start = end
             }
-            return parts
         }
     }
 }

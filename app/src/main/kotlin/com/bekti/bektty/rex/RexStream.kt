@@ -27,10 +27,10 @@ internal sealed interface RexOutput {
 /**
  * One pane's terminal stream, on a data connection of its own, as the server's `/llms.txt` describes
  * under "Data Connections". A dropped connection resumes from the last byte read, so nothing is lost
- * or shown twice. When Rex can't resume it, the stream starts over. [connect] opens a WebSocket at
- * `/api/data` with [PROTOCOL], and [ticket] asks the control connection for a ticket to start one.
+ * or shown twice. When Rex can't resume it, the stream starts over. The stream outlives a connection:
+ * each [open] says how to reach Rex on the connection in use.
  */
-internal class RexStream(private val connect: suspend () -> RexSocket, private val ticket: suspend () -> String) {
+internal class RexStream {
     private var socket: RexSocket? = null
     private var decoder: RexStreamDecoder? = null
     private var token: ByteArray? = null
@@ -40,14 +40,15 @@ internal class RexStream(private val connect: suspend () -> RexSocket, private v
 
     /**
      * Connects, resuming the stream when Rex still holds it, and starting a new one otherwise. Returns
-     * true when it resumed, with nothing lost or shown twice.
+     * true when it resumed, with nothing lost or shown twice. [connect] opens a WebSocket at `/api/data`
+     * with [PROTOCOL], and [ticket] asks the control connection for a ticket to start a stream.
      */
-    suspend fun open(): Boolean {
+    suspend fun open(connect: suspend () -> RexSocket, ticket: suspend () -> String): Boolean {
         drop()
         token?.let { held ->
-            if (handshake(resume(held, received)) is Welcome.Accepted) return true
+            if (handshake(connect, resume(held, received)) is Welcome.Accepted) return true
         }
-        when (val answer = handshake(hello(Base64.getUrlDecoder().decode(ticket())))) {
+        when (val answer = handshake(connect, hello(Base64.getUrlDecoder().decode(ticket())))) {
             is Welcome.Accepted -> {
                 received = 0
                 decoder = RexStreamDecoder(answer.nonce)
@@ -109,7 +110,7 @@ internal class RexStream(private val connect: suspend () -> RexSocket, private v
         socket = null
     }
 
-    private suspend fun handshake(message: ByteArray): Welcome {
+    private suspend fun handshake(connect: suspend () -> RexSocket, message: ByteArray): Welcome {
         val socket = connect()
         try {
             socket.send(message)
