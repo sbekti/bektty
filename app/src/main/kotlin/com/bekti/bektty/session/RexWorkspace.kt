@@ -165,7 +165,13 @@ internal class RexWorkspace(
                 claimed.clear()
                 requested.clear()
             }
-            val view = attach(control)
+            val view = attach(control) ?: run {
+                // The session ended while away, so this one ends too rather than start a new one.
+                log.info("the session is gone")
+                stop(connection, ending = true)
+                end()
+                return
+            }
             // The view attaching returns is the truth, even at a lower revision, as after Rex restarted or
             // for another session.
             revision = -1
@@ -275,16 +281,18 @@ internal class RexWorkspace(
         }
     }
 
-    /** Attaches to the saved session, or else to the host's session, which is chosen or made if needed. */
-    private suspend fun attach(control: RexControl): RexView {
-        sessionId?.let { id ->
-            try {
-                return attachTo(control, id)
-            } catch (gone: RexError) {
-                if (gone.code != "session_not_found") throw gone
-            }
+    /**
+     * Attaches to the saved session, or null when it no longer exists. Without one, attaches to the host's
+     * session, which is chosen or made if needed.
+     */
+    private suspend fun attach(control: RexControl): RexView? {
+        val id = sessionId ?: return attachTo(control, findSession(control))
+        return try {
+            attachTo(control, id)
+        } catch (gone: RexError) {
+            if (gone.code != "session_not_found") throw gone
+            null
         }
-        return attachTo(control, findSession(control))
     }
 
     private suspend fun attachTo(control: RexControl, id: String): RexView {

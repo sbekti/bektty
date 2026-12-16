@@ -399,6 +399,8 @@ abstract class Workspace internal constructor(
                             (if (host.multiplexer != Host.Multiplexer.None) ", ${host.multiplexer}" else "")
                     )
                     open()
+                    // Opening can find the workspace over, as when its session ended while away.
+                    if (ended) return@launch
                     started = true
                     status = Status.Connected
                     log.info("connected")
