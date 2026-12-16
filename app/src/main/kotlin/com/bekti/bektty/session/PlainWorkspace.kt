@@ -101,7 +101,7 @@ internal class PlainWorkspace(
             val pane = tab.panes[leaf.id] ?: TerminalPane(leaf.id, leaf.rect.columns, leaf.rect.rows) { bytes ->
                 // Typing before the pane's shell is ready can't go anywhere, and the screen says so.
                 send(links[leaf.id], bytes)
-            }.also(::alertsFrom)
+            }.also(::adopt)
             pane.resize(leaf.rect.columns, leaf.rect.rows)
             leaf.id to pane
         }

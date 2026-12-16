@@ -107,7 +107,7 @@ internal class RexWorkspace(
         val stream = RexStream()
         val pane = TerminalPane(id, leaf.rect.columns, leaf.rect.rows, answersQueries = false) { bytes ->
             send(connection?.input(id), bytes)
-        }.also(::alertsFrom)
+        }.also(::adopt)
 
         // Whether BekTTY couldn't read its snapshot, so it is painted with Rex's format call once the size
         // that follows the snapshot arrives.

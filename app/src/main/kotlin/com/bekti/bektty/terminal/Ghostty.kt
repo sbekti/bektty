@@ -180,6 +180,18 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     /** [text] as pasted: control characters made harmless, and bracketed when the program asked for that. */
     fun paste(text: String): ByteArray = if (handle == 0L) ByteArray(0) else nativePaste(handle, text.toByteArray())
 
+    /**
+     * Compresses part of the history, as much as one short step allows. True while more remains. History
+     * read back later, as when scrolling, is restored transparently.
+     */
+    fun compress(): Boolean = handle != 0L && nativeCompress(handle)
+
+    /** Changes whenever output or other changes give [compress] new work. */
+    val activity: Long get() = if (handle == 0L) 0 else nativeActivity(handle)
+
+    /** The physical memory the screens and history use, compressed pages at their compressed size. */
+    val residentBytes: Long get() = if (handle == 0L) 0 else nativeResidentBytes(handle)
+
     /** Keeps up to [rows] rows of history, dropping the oldest beyond that. */
     fun setHistoryLimit(rows: Int) {
         if (handle != 0L) nativeHistoryLimit(handle, rows.toLong())
@@ -313,6 +325,9 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     private external fun nativeNew(columns: Int, rows: Int, historyLimit: Long): Long
     private external fun nativeDecode(snapshot: ByteArray, length: Int, historyLimit: Long): Long
     private external fun nativeFree(handle: Long)
+    private external fun nativeCompress(handle: Long): Boolean
+    private external fun nativeActivity(handle: Long): Long
+    private external fun nativeResidentBytes(handle: Long): Long
     private external fun nativeWrite(handle: Long, data: ByteArray, offset: Int, length: Int): Int
     private external fun nativeResize(handle: Long, columns: Int, rows: Int)
     private external fun nativeColors(handle: Long, foreground: Int, background: Int, cursor: Int, ansi: IntArray)

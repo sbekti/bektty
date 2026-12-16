@@ -288,6 +288,30 @@ JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeHistoryLimit
   setScrollback(term(handle)->terminal, rows);
 }
 
+// One bounded step of compressing history: true while more remains for this idle spell.
+JNIEXPORT jboolean JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeCompress(
+    JNIEnv *env, jobject owner, jlong handle) {
+  GhosttyTerminalCompressionResult result = GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED;
+  ghostty_terminal_compress(term(handle)->terminal, GHOSTTY_TERMINAL_COMPRESSION_MODE_INCREMENTAL, &result);
+  return result == GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING;
+}
+
+// Changes whenever what compressing would act on changes.
+JNIEXPORT jlong JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeActivity(
+    JNIEnv *env, jobject owner, jlong handle) {
+  uint64_t activity = 0;
+  ghostty_terminal_compression_activity(term(handle)->terminal, &activity);
+  return (jlong)activity;
+}
+
+// The physical memory both screens' pages use.
+JNIEXPORT jlong JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeResidentBytes(
+    JNIEnv *env, jobject owner, jlong handle) {
+  GhosttyTerminalMemoryUsage usage = GHOSTTY_INIT_SIZED(GhosttyTerminalMemoryUsage);
+  ghostty_terminal_get(term(handle)->terminal, GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, &usage);
+  return (jlong)(usage.primary_resident_bytes + usage.alternate_resident_bytes);
+}
+
 // The cursor style programs return to with CSI 0 q: a GhosttyCursorStyle.
 JNIEXPORT void JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeCursorStyle(
     JNIEnv *env, jobject owner, jlong handle, jint style) {

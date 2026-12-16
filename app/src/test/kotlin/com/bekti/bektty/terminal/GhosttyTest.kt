@@ -9,40 +9,49 @@ import org.junit.Test
 
 class GhosttyTest {
     private val events = mutableListOf<String>()
-    private val terminal = Ghostty.create(
-        columns = 10,
-        rows = 3,
-        historyLimit = 1000,
-        events = object : Ghostty.Events {
-            override fun reply(bytes: ByteArray) {
-                events += "reply ${bytes.decodeToString()}"
-            }
-
-            override fun bell() {
-                events += "bell"
-            }
-
-            override fun title(title: String) {
-                events += "title $title"
-            }
-
-            override fun copy(text: String) {
-                events += "copy $text"
-            }
-
-            override fun notify(title: String, body: String) {
-                events += "notify $title|$body"
-            }
-
-            override fun hold(held: Boolean) {
-                events += "hold $held"
-            }
+    private val recorder = object : Ghostty.Events {
+        override fun reply(bytes: ByteArray) {
+            events += "reply ${bytes.decodeToString()}"
         }
-    )
+
+        override fun bell() {
+            events += "bell"
+        }
+
+        override fun title(title: String) {
+            events += "title $title"
+        }
+
+        override fun copy(text: String) {
+            events += "copy $text"
+        }
+
+        override fun notify(title: String, body: String) {
+            events += "notify $title|$body"
+        }
+
+        override fun hold(held: Boolean) {
+            events += "hold $held"
+        }
+    }
+    private val terminal = Ghostty.create(columns = 10, rows = 3, historyLimit = 1000, events = recorder)
 
     @After fun close() = terminal.close()
 
     private fun write(text: String) = terminal.write(text.toByteArray())
+
+    @Test fun compressesHistoryWithoutChangingIt() {
+        val line = "x".repeat(90)
+        val wide = Ghostty.create(100, 24, historyLimit = 50_000, recorder)
+        repeat(20_000) { wide.write("$it $line\r\n".toByteArray()) }
+        val first = Selection(Cell(0, -wide.history), Cell(wide.columns - 1, -wide.history))
+        val before = wide.residentBytes
+        while (wide.compress()) Unit
+        val after = wide.residentBytes
+        assertTrue("$before bytes before, $after after", after < before / 4)
+        assertEquals("0 $line", wide.text(first))
+        wide.close()
+    }
 
     @Test fun resolvesColorsAndBrightensBoldBasicColors() {
         val ansi = IntArray(16) { 0xFF000000.toInt() or it }

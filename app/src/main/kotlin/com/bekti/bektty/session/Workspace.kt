@@ -39,6 +39,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 /** A tab: terminal panes laid out in a grid of character cells. */
 class Tab internal constructor(val id: String) {
@@ -360,13 +361,37 @@ abstract class Workspace internal constructor(
         layout()
     }
 
-    /** Passes on [pane]'s alerts, with the tab it is in. */
-    protected fun alertsFrom(pane: TerminalPane) {
+    /**
+     * Follows [pane]: passes on its alerts with the tab it is in, marks that tab when it prints in the
+     * background, and compresses its history once its output pauses.
+     */
+    protected fun adopt(pane: TerminalPane) {
         fun tab() = tabs.firstOrNull { pane.id in it.panes }
         pane.onAlert = { alert -> alert(tab(), alert) }
         pane.onOutput = {
             val tab = tab()
             if (tab != null && tab !== selected && tab.activity == Activity.None) tab.activity = Activity.Output
+            compressWhenIdle(pane)
+        }
+    }
+
+    // The panes waiting for their output to pause, or compressing their history.
+    private val compressing = mutableMapOf<TerminalPane, Job>()
+
+    /**
+     * Compresses [pane]'s history once nothing has changed it for [COMPRESS_IDLE_MS], a short step at a
+     * time so drawing and input go on between steps. History scrolled back to is restored transparently.
+     */
+    private fun compressWhenIdle(pane: TerminalPane) {
+        if (compressing[pane]?.isActive == true) return
+        compressing[pane] = scope.launch {
+            var activity = pane.terminal.activity
+            while (true) {
+                delay(COMPRESS_IDLE_MS)
+                activity = pane.terminal.activity.takeIf { it != activity } ?: break
+            }
+            while (pane.terminal.compress()) yield()
+            compressing -= pane
         }
     }
 
@@ -478,6 +503,7 @@ abstract class Workspace internal constructor(
         const val DEFAULT_COLUMNS = 80
         const val DEFAULT_ROWS = 24
         const val PROBE_TIMEOUT_MS = 10_000L
+        const val COMPRESS_IDLE_MS = 5_000L
         const val MINUTES_PER_HOUR = 60
         val BACKOFF_SECONDS = listOf(0L, 1, 2, 4, 8, 15, 30)
 

@@ -190,7 +190,7 @@ internal class TmuxWorkspace(
                 tree = window.tree
                 zoomed = window.zoomed
                 panes = window.tree.leaves().mapNotNull { tmux.panes[it.id] }.associateBy { it.id }
-                panes.values.forEach(::alertsFrom)
+                panes.values.forEach(::adopt)
                 focusedId = window.activePane
             }
         }
