@@ -3,6 +3,7 @@ package com.bekti.bektty.terminal
 import android.view.KeyEvent
 import com.bekti.bektty.rex.RexStreamTest
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -36,12 +37,13 @@ class TerminalPaneTest {
         assertEquals(Ghostty.Cursor.Bar, pane.terminal.frame().cursor)
     }
 
-    @Test fun keepsTheNewerScreenWhenTheCallerOfALoadWasReplacedMeanwhile() = runTest {
-        val loading = launch(start = CoroutineStart.UNDISPATCHED) { pane.load(RexStreamTest.rexSnapshot()) }
-        // The reader that asked for the load is canceled, and its replacement shows a newer screen.
-        loading.cancel()
+    @Test fun keepsTheScreenWhenTheCallerOfALoadIsCanceled() = runTest {
         pane.receive("NEW".toByteArray())
-        loading.join()
+        launch {
+            // As a reader that a newer one replaced while it was decoding.
+            cancel()
+            pane.load(RexStreamTest.rexSnapshot())
+        }.join()
         assertEquals("NEW", row(0))
     }
 
