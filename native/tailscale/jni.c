@@ -30,9 +30,9 @@ JNIEXPORT jstring JNICALL TAILNET(nativeStatus)(JNIEnv *env, jobject self) { ret
 JNIEXPORT jstring JNICALL TAILNET(nativeLogin)(JNIEnv *env, jobject self) { return take(env, bekttyLogin()); }
 
 JNIEXPORT jboolean JNICALL TAILNET(nativeConfigure)(JNIEnv *env, jobject self, jstring hostname,
-                                                    jboolean subnetRoutes, jboolean dns) {
+                                                    jboolean subnetRoutes, jboolean dns, jboolean online) {
     const char *chars = (*env)->GetStringUTFChars(env, hostname, NULL);
-    const int configured = bekttyConfigure((char *)chars, subnetRoutes, dns);
+    const int configured = bekttyConfigure((char *)chars, subnetRoutes, dns, online);
     (*env)->ReleaseStringUTFChars(env, hostname, chars);
     return configured ? JNI_TRUE : JNI_FALSE;
 }

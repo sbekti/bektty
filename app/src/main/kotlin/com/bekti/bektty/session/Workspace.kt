@@ -345,6 +345,7 @@ abstract class Workspace internal constructor(
         sleeping = scope.launch {
             close()
             tools.pause()
+            connector.release()
         }
     }
 

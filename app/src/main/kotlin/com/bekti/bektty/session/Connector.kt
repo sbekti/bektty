@@ -93,7 +93,7 @@ internal class Connector(
         return tunnel.boundHost to tunnel.boundPort
     }
 
-    /** Closes the tunnels to the host, when the workspace ends. */
+    /** Closes the tunnels to the host, when the workspace ends or sleeps. Connecting opens them again. */
     suspend fun release() {
         synchronized(tailnetPorts) { tailnetPorts.values.toList().also { tailnetPorts.clear() } }
             .forEach(Tailnet::closeForward)

@@ -113,6 +113,7 @@ class Sessions(private val context: Context, private val vault: Vault) {
         ContextCompat.registerReceiver(context, receiver, screen, ContextCompat.RECEIVER_EXPORTED)
         scope.launch {
             locked.collectLatest { locked ->
+                Tailnet.setLocked(locked)
                 disconnectDue = false
                 open.value.forEach { it.quiet = quiet() }
                 if (!locked) {

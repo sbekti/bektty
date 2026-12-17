@@ -8,17 +8,20 @@ import com.bekti.bektty.data.Settings
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,14 +45,38 @@ object Tailnet {
     private val ready = CompletableDeferred<Unit>()
 
     // The loopback ports open now. Stopping the node closes them all.
-    private val forwards = ConcurrentHashMap.newKeySet<Int>()
+    private val forwards = MutableStateFlow(emptySet<Int>())
+
+    // Calls to forward() still waiting for the node.
+    private val opening = MutableStateFlow(0)
+
+    // True while the screen is off or the device is locked.
+    private val locked = MutableStateFlow(false)
+
+    // Once the device has been locked for OFFLINE_DELAY_MS with nothing using the tailnet, the node goes
+    // offline and stops waking the device, keeping its sign-in. The delay lets connections that just
+    // closed tell their servers. The node comes back on unlock, or when a connection needs it.
+    private val online = combine(locked, forwards, opening) { locked, forwards, opening ->
+        !locked || forwards.isNotEmpty() || opening > 0
+    }
+        .distinctUntilChanged()
+        .transformLatest { needed ->
+            if (!needed) delay(OFFLINE_DELAY_MS)
+            emit(needed)
+        }
 
     /** The node's name when the setting has none: the device's name with "-bektty". */
     var defaultHostname = ""
         private set
 
-    /** The settings the node runs with, as Settings > Tailscale sets them. */
-    private data class Config(val on: Boolean, val hostname: String, val subnetRoutes: Boolean, val dns: Boolean)
+    /** The settings the node runs with, as Settings > Tailscale sets them, and whether it is online. */
+    private data class Config(
+        val on: Boolean,
+        val hostname: String,
+        val subnetRoutes: Boolean,
+        val dns: Boolean,
+        val online: Boolean
+    )
 
     /** Starts and stops the node, and applies its settings as they change. Called once, when the app starts. */
     fun start(context: Context, settings: Flow<Settings>) {
@@ -58,12 +85,13 @@ object Tailnet {
         defaultHostname = hostname(Global.getString(context.contentResolver, Global.DEVICE_NAME) ?: Build.MODEL) +
             "-bektty"
         scope.launch {
-            settings.map {
+            combine(settings, online) { settings, online ->
                 Config(
-                    it.tailscaleEnabled,
-                    it.tailscaleHostname.ifBlank { defaultHostname },
-                    it.tailscaleSubnetRoutes,
-                    it.tailscaleDns
+                    settings.tailscaleEnabled,
+                    settings.tailscaleHostname.ifBlank { defaultHostname },
+                    settings.tailscaleSubnetRoutes,
+                    settings.tailscaleDns,
+                    online
                 )
             }
                 .distinctUntilChanged()
@@ -77,7 +105,9 @@ object Tailnet {
                                 started = nativeStart(dir.path, config.hostname)
                                 log.info(if (started) "started" else "failed to start")
                             }
-                            if (started && !nativeConfigure(config.hostname, config.subnetRoutes, config.dns)) {
+                            if (started &&
+                                !nativeConfigure(config.hostname, config.subnetRoutes, config.dns, config.online)
+                            ) {
                                 log.warn("failed to apply the settings")
                             }
                         }
@@ -85,7 +115,7 @@ object Tailnet {
                         started -> {
                             started = false
                             nativeStop()
-                            forwards.clear()
+                            forwards.value = emptySet()
                             log.info("stopped")
                         }
                     }
@@ -122,11 +152,21 @@ object Tailnet {
      * connecting, as just after the app starts, this waits for it. Close the port with [closeForward].
      */
     internal suspend fun forward(address: String, port: Int): Int? = withContext(Dispatchers.IO) {
+        opening.update { it + 1 }
+        try {
+            open(address, port)
+        } finally {
+            opening.update { it - 1 }
+        }
+    }
+
+    private suspend fun open(address: String, port: Int): Int? {
         ready.await()
-        if (!started) return@withContext null
+        if (!started) return null
         var state = state()
         withTimeoutOrNull(CONNECT_WAIT_MS) {
-            while (state in TailnetStatus.CONNECTING) {
+            // Stopped means offline while the device was locked, until the node sees it is needed.
+            while (state in TailnetStatus.CONNECTING || state == TailnetStatus.STOPPED) {
                 delay(POLL_MS / 4)
                 state = state()
             }
@@ -137,16 +177,16 @@ object Tailnet {
             // Otherwise a tailnet address would time out on the normal network, with no hint why.
             state in TailnetStatus.WAITING && looksLikeTailnet(address) -> throw ConnectFailure(Reason.TailscaleSignIn)
 
-            else -> return@withContext null
+            else -> return null
         }
-        val ip = nativeRoute(address, localRoutes()) ?: return@withContext null
-        nativeForward(ip, port).takeIf { it > 0 }?.also { forwards += it }
+        val ip = nativeRoute(address, localRoutes()) ?: return null
+        return nativeForward(ip, port).takeIf { it > 0 }?.also { local -> forwards.update { it + local } }
     }
 
     private fun state() = TailnetStatus.parse(nativeStatus()).state
 
     /** True while [port], from [forward], still reaches the tailnet. */
-    internal fun isOpen(port: Int): Boolean = port in forwards
+    internal fun isOpen(port: Int): Boolean = port in forwards.value
 
     // The routes of the network the device uses, such as its Wi-Fi subnet, except the default route.
     private fun localRoutes(): String {
@@ -155,14 +195,24 @@ object Tailnet {
     }
 
     internal fun closeForward(port: Int) {
-        if (forwards.remove(port)) nativeCloseForward(port)
+        if (port in forwards.getAndUpdate { it - port }) nativeCloseForward(port)
+    }
+
+    /** Called as the device locks and unlocks. */
+    internal fun setLocked(locked: Boolean) {
+        this.locked.value = locked
     }
 
     private external fun nativeStart(dir: String, hostname: String): Boolean
     private external fun nativeStop()
     private external fun nativeStatus(): String
     private external fun nativeLogin(): String?
-    private external fun nativeConfigure(hostname: String, subnetRoutes: Boolean, dns: Boolean): Boolean
+    private external fun nativeConfigure(
+        hostname: String,
+        subnetRoutes: Boolean,
+        dns: Boolean,
+        online: Boolean
+    ): Boolean
     private external fun nativeLogout(): Boolean
 
     /** The IP to dial for [address] when the tailnet reaches it, resolved through the tailnet's DNS first. */
@@ -172,6 +222,7 @@ object Tailnet {
 
     private const val POLL_MS = 2_000L
     private const val CONNECT_WAIT_MS = 10_000L
+    private const val OFFLINE_DELAY_MS = 30_000L
 }
 
 /**
@@ -201,8 +252,8 @@ private const val CGNAT_SECOND = 64
 /** What the node reports, as native/tailscale writes it. */
 @Serializable
 data class TailnetStatus(
-    /** Tailscale's backend state, such as NeedsLogin or [RUNNING], or Stopped when the node is off. */
-    val state: String = "Stopped",
+    /** Tailscale's backend state, such as NeedsLogin or [RUNNING], or [STOPPED] when the node is off. */
+    val state: String = STOPPED,
     /** The signed-in user's login name. */
     val user: String? = null,
     /** This node's tailnet IPv4 address. */
@@ -221,6 +272,7 @@ data class TailnetStatus(
     companion object {
         // Tailscale's backend states that BekTTY acts on.
         const val RUNNING = "Running"
+        const val STOPPED = "Stopped"
         const val NEEDS_LOGIN = "NeedsLogin"
         const val NEEDS_APPROVAL = "NeedsMachineAuth"
 

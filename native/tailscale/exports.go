@@ -28,8 +28,8 @@ func bekttyLogin() *C.char {
 }
 
 //export bekttyConfigure
-func bekttyConfigure(hostname *C.char, subnetRoutes, dns C.int) C.int {
-	return result(configure(C.GoString(hostname), subnetRoutes != 0, dns != 0))
+func bekttyConfigure(hostname *C.char, subnetRoutes, dns, online C.int) C.int {
+	return result(configure(C.GoString(hostname), subnetRoutes != 0, dns != 0, online != 0))
 }
 
 //export bekttyLogout

@@ -186,8 +186,9 @@ func login() (string, error) {
 
 // configure sets the node's name in the tailnet, which its MagicDNS name comes from, and whether it
 // uses the subnet routes peers serve and the tailnet's DNS, as "tailscale set" does with
-// --hostname, --accept-routes, and --accept-dns.
-func configure(hostname string, subnetRoutes, dns bool) error {
+// --hostname, --accept-routes, and --accept-dns. With online false, the node leaves the tailnet but
+// stays signed in, as with "tailscale down".
+func configure(hostname string, subnetRoutes, dns, online bool) error {
 	client, err := localClient()
 	if err != nil {
 		return err
@@ -195,10 +196,11 @@ func configure(hostname string, subnetRoutes, dns bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
 	_, err = client.EditPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs:       ipn.Prefs{Hostname: hostname, RouteAll: subnetRoutes, CorpDNS: dns},
-		HostnameSet: true,
-		RouteAllSet: true,
-		CorpDNSSet:  true,
+		Prefs:          ipn.Prefs{Hostname: hostname, RouteAll: subnetRoutes, CorpDNS: dns, WantRunning: online},
+		HostnameSet:    true,
+		RouteAllSet:    true,
+		CorpDNSSet:     true,
+		WantRunningSet: true,
 	})
 	return err
 }
