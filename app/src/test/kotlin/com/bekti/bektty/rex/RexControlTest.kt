@@ -9,6 +9,7 @@ import io.ktor.utils.io.writeByteArray
 import io.ktor.utils.io.writeStringUtf8
 import java.security.MessageDigest
 import java.util.Base64
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -24,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The control connection against a fake Rex server on in-memory channels. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RexControlTest {
     private val toServer = ByteChannel()
     private val toClient = ByteChannel()

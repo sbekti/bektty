@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -188,6 +189,7 @@ abstract class Workspace internal constructor(
         checking = scope.launch {
             val started = TimeSource.Monotonic.markNow()
             val answered = answersProbe()
+            ensureActive()
             if (answered) {
                 log.info("connection check answered in ${started.elapsedNow().inWholeMilliseconds} ms")
             } else {
@@ -230,8 +232,9 @@ abstract class Workspace internal constructor(
     private val prompts = Mutex()
     private val saving = Mutex()
     private var connecting: Job? = null
-    private var sleeping: Job? = null
-    private var ended = false
+    private val lifecycle = Mutex()
+    protected var ended = false
+        private set
 
     /** Opens the terminals, or reopens those whose connection dropped. Panes keep their screens. */
     protected abstract suspend fun open()
@@ -350,10 +353,12 @@ abstract class Workspace internal constructor(
         checking?.cancel()
         connecting?.cancel()
         status = Status.Asleep
-        sleeping = scope.launch {
-            close()
-            tools.pause()
-            connector.release()
+        scope.launch {
+            lifecycle.withLock {
+                close()
+                tools.pause()
+                connector.release()
+            }
         }
     }
 
@@ -423,10 +428,10 @@ abstract class Workspace internal constructor(
     }
 
     private fun reconnect(attempts: Int) {
+        if (ended) return
+        checking?.cancel()
         connecting?.cancel()
         connecting = scope.launch {
-            // Disconnecting for sleep closes the streams that connecting replaces.
-            sleeping?.join()
             val first = !started
             var failure: ConnectFailure? = null
             for (attempt in 0 until attempts) {
@@ -439,7 +444,8 @@ abstract class Workspace internal constructor(
                             (if (host.eternalTerminal) "Eternal Terminal" else "SSH") +
                             (if (host.multiplexer != Host.Multiplexer.None) ", ${host.multiplexer}" else "")
                     )
-                    open()
+                    lifecycle.withLock { open() }
+                    ensureActive()
                     // Opening can find the workspace over, as when its session ended while away.
                     if (ended) return@launch
                     started = true
@@ -451,6 +457,7 @@ abstract class Workspace internal constructor(
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (error: Exception) {
+                    ensureActive()
                     failure = ConnectFailure.from(error)
                     log.warn("connect failed: ${failure.reason} ${failure.detail.orEmpty()}", failure.cause)
                     if (failure.reason == Reason.Canceled && first) {
@@ -481,11 +488,13 @@ abstract class Workspace internal constructor(
     protected fun end(stopRemote: Boolean = false) {
         if (ended) return
         ended = true
+        checking?.cancel()
+        connecting?.cancel()
         log.info(if (stopRemote) "ended, stopping remote programs" else "ended")
         prompt?.reply(null)
         scope.launch {
             withContext(NonCancellable) {
-                close()
+                lifecycle.withLock { close() }
                 allPanes().forEach(TerminalPane::close)
                 tools.close()
                 if (stopRemote) stopRemote()

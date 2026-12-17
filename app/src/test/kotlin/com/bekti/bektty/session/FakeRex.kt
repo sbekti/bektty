@@ -28,6 +28,10 @@ import kotlinx.serialization.json.jsonPrimitive
 internal class FakeRex(private val scope: CoroutineScope) {
     /** Whether the saved session still exists. Without it, attaching fails as Rex's does. */
     var sessionExists = true
+    var holdAttach: CompletableDeferred<Unit>? = null
+    var failFirstClose = false
+    var pipeCloses = 0
+    val resumes = mutableListOf<Boolean>()
     var rejectNextWrite = false
 
     /** Holds the answer to every write until completed, as a slow or dropping connection does. */
@@ -75,6 +79,11 @@ internal class FakeRex(private val scope: CoroutineScope) {
                 return RexPipe(toClient, toServer) {
                     toServer.cancel(IOException("closed"))
                     toClient.cancel(IOException("closed"))
+                    if (++pipeCloses == 1 &&
+                        failFirstClose
+                    ) {
+                        throw kotlinx.coroutines.CancellationException("pipe stopped")
+                    }
                 }
             }
 
@@ -121,7 +130,10 @@ internal class FakeRex(private val scope: CoroutineScope) {
             val method = call.getValue("method").jsonPrimitive.content
             methods += method
             val payload = when (method) {
-                "session.attach" -> if (sessionExists) """{"view":$VIEW}""" else null
+                "session.attach" -> {
+                    holdAttach?.await()
+                    if (sessionExists) """{"view":$VIEW}""" else null
+                }
 
                 "session.view" -> VIEW
 
@@ -154,10 +166,12 @@ internal class FakeRex(private val scope: CoroutineScope) {
 
     // Accepts the stream, then sends the terminal stream Rex recorded: a snapshot, its size and output.
     private suspend fun data(input: ByteChannel, output: ByteChannel) {
-        readFrame(input)
+        val resume = readFrame(input).second.first() == 0x02.toByte()
+        resumes += resume
         val welcome = ByteArray(WELCOME_BYTES).also { it[0] = WELCOME }
         for (i in 0 until Long.SIZE_BYTES) welcome[NONCE_AT + i] = (RexStreamTest.REX_NONCE shr (8 * i)).toByte()
         sendBinary(output, welcome)
+        if (resume) awaitCancellation()
         RexStreamTest.rexStream().asList().chunked(CHUNK_BYTES).forEach { sendBinary(output, it.toByteArray()) }
         awaitCancellation()
     }

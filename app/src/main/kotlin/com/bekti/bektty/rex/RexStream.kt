@@ -5,7 +5,8 @@ import com.bekti.bektty.session.ConnectFailure.Reason
 import io.ktor.websocket.CloseReason
 import java.io.ByteArrayOutputStream
 import java.util.Base64
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +28,7 @@ internal sealed interface RexOutput {
 
 /**
  * One pane's terminal stream, on a data connection of its own, as the server's `/llms.txt` describes
- * under "Data Connections". A dropped connection resumes from the last byte read, so nothing is lost
+ * under "Data Connections". A dropped connection resumes from the last byte applied, so nothing is lost
  * or shown twice. When Rex can't resume it, the stream starts over. The stream outlives a connection:
  * each [open] says how to reach Rex on the connection in use.
  */
@@ -36,7 +37,7 @@ internal class RexStream {
     private var decoder: RexStreamDecoder? = null
     private var token: ByteArray? = null
 
-    // Every stream byte read so far, across connections: what a resume tells Rex it doesn't need again.
+    // Every stream byte applied so far, across connections: what a resume tells Rex it doesn't need again.
     private var received = 0L
 
     /**
@@ -64,67 +65,62 @@ internal class RexStream {
     }
 
     /**
-     * Returns what the stream carried next, or null when it ended for good, as when its pane closed.
-     * Throws [ConnectFailure] with [Reason.Lost] when the connection dropped. [open] then resumes it.
-     * A caller that doesn't show all of what it read calls [forgetResume].
+     * A resume is valid only after the pane has consumed the whole batch. Decoding advances the
+     * parser, so interruption at any point must force a snapshot, even if the reader is still joining.
      */
-    suspend fun read(): List<RexOutput>? {
+    suspend fun read(draining: Boolean = false, consume: suspend (List<RexOutput>) -> Unit): Boolean {
+        currentCoroutineContext().ensureActive()
         val socket = socket ?: throw ConnectFailure(Reason.Lost)
         val bytes = socket.receive()
+        currentCoroutineContext().ensureActive()
+        if (this.socket !== socket) return false
         if (bytes == null) {
             val code = socket.closeReason?.code
-            if (code == CLOSE_BLOCK_CLOSED || code == CloseReason.Codes.NORMAL.code) return null
-            // Too much output piled up while away, or the server ended the stream: a new one starts.
+            if (code == CLOSE_BLOCK_CLOSED || code == CloseReason.Codes.NORMAL.code) return false
             if (code == CloseReason.Codes.TRY_AGAIN_LATER.code) token = null
             throw ConnectFailure(Reason.Lost, socket.closeReason?.message)
         }
-        val outputs = try {
-            checkNotNull(decoder).feed(bytes)
-        } catch (failure: Exception) {
-            // The decoder lost its place, so only a new stream can follow.
-            token = null
-            throw failure
-        }
-        received += bytes.size
-        return outputs
-    }
-
-    /** Makes the next [open] start a new stream, with a snapshot, as a resume would skip output read and not shown. */
-    fun forgetResume() {
+        val held = token
         token = null
+        val outputs = checkNotNull(decoder).feed(bytes)
+        if (draining && outputs.any { it is RexOutput.Snapshot }) return false
+        if (outputs.isNotEmpty()) consume(outputs)
+        currentCoroutineContext().ensureActive()
+        if (this.socket !== socket) return false
+        received += bytes.size
+        token = held
+        return true
     }
 
-    /**
-     * Reads what has already arrived, until nothing more comes for a moment, before a deliberate [drop].
-     * Rex refuses to resume a stream that counts fewer bytes than it sent, so every byte on the way must
-     * be read first. Stops early on a busy stream, which then starts over instead of resuming.
-     */
-    suspend fun drain(): List<RexOutput> {
-        val out = mutableListOf<RexOutput>()
+    /** Drain live bytes only. A snapshot arriving during shutdown is fetched again on the next open. */
+    suspend fun drain(consume: suspend (List<RexOutput>) -> Unit) {
+        if (token == null) return
         try {
             withTimeoutOrNull(DRAIN_LIMIT_MS) {
-                while (true) out += withTimeoutOrNull(DRAIN_QUIET_MS) { read() } ?: break
+                while (true) {
+                    val more = withTimeoutOrNull(DRAIN_QUIET_MS) {
+                        read(draining = true, consume)
+                    }
+                    if (more != true) break
+                }
             }
         } catch (dropped: ConnectFailure) {
-            // Nothing more can arrive, and what did is in [out].
-        } catch (cancel: CancellationException) {
-            forgetResume()
-            throw cancel
+            // The old transport can no longer supply output.
         }
-        return out
     }
 
-    /** Ends the stream. Rex stops holding its output. */
     suspend fun close() {
-        socket?.close()
-        socket = null
         token = null
+        val previous = socket
+        socket = null
+        previous?.close()
     }
 
-    /** Drops the connection and keeps the stream, which [open] resumes within Rex's resume window. */
+    /** Drops the socket and keeps a committed stream for the resume window. */
     suspend fun drop() {
-        socket?.abandon()
+        val previous = socket
         socket = null
+        previous?.abandon()
     }
 
     private suspend fun handshake(connect: suspend () -> RexSocket, message: ByteArray): Welcome {
@@ -132,6 +128,7 @@ internal class RexStream {
         try {
             socket.send(message)
             val answer = welcome(socket.answer() ?: throw ConnectFailure(Reason.Lost, socket.closeReason?.message))
+            currentCoroutineContext().ensureActive()
             if (answer is Welcome.Accepted) {
                 token = answer.token
                 this.socket = socket

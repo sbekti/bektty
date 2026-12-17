@@ -3,15 +3,21 @@ package com.bekti.bektty.session
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.SavedWorkspace
 import com.bekti.bektty.data.Settings
+import com.bekti.bektty.rex.RexOutput
+import com.bekti.bektty.rex.RexSocket
+import com.bekti.bektty.rex.RexStream
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -70,6 +76,8 @@ class RexWorkspaceTest {
         pane.type("pwd")
         until { rex.written.isNotEmpty() }
         assertEquals(listOf(2 to "pwd"), rex.written)
+        workspace.disconnect()
+        until { ended == 1 }
     }
 
     @Test fun aWriteFailureRecoversEvenWhenTheControlSocketStillAnswers() = test {
@@ -84,6 +92,64 @@ class RexWorkspaceTest {
         pane.type("second")
         until { rex.written.isNotEmpty() }
         assertEquals(listOf(2 to "second"), rex.written)
+        workspace.disconnect()
+        until { ended == 1 }
+    }
+
+    @Test fun interruptedSnapshotCannotCommitOrInvalidateTheNextStream() = test {
+        val stream = RexStream()
+        val transport = rex.transport()
+        suspend fun open() = stream.open(
+            connect = { RexSocket.open(transport.pipe(), "/api/data", RexStream.PROTOCOL, server) },
+            ticket = { "AAAAAAAAAAAAAAAAAAAAAA" }
+        )
+        assertFalse(open())
+        val decoding = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val reader = server.launch {
+            while (!decoding.isCompleted) {
+                val more = stream.read { outputs ->
+                    if (outputs.any { it is RexOutput.Snapshot }) {
+                        decoding.complete(Unit)
+                        withContext(NonCancellable) { finish.await() }
+                    }
+                }
+                check(more)
+            }
+        }
+        decoding.await()
+        reader.cancel()
+        assertFalse(open())
+        finish.complete(Unit)
+        reader.join()
+        open()
+        assertEquals(listOf(false, false, true), rex.resumes)
+        stream.drop()
+        transport.close()
+    }
+
+    @Test fun sleepDuringAttachReleasesTheUnpublishedConnectionBeforeWaking() = test {
+        val workspace = workspace(SavedWorkspace(host.id, session = "session:1"))
+        rex.holdAttach = CompletableDeferred()
+        workspace.start()
+        until { "session.attach" in rex.methods }
+        workspace.sleep()
+        rex.holdAttach = null
+        workspace.wake()
+        until { workspace.status == Status.Connected && rex.connections == 2 }
+        assertEquals(1, rex.closed)
+        workspace.disconnect()
+        until { ended == 1 }
+    }
+
+    @Test fun oneCancelledPipeStillClosesTheControlAndTransport() = test {
+        val workspace = workspace(SavedWorkspace(host.id, session = "session:1"))
+        rex.failFirstClose = true
+        workspace.start()
+        until { rex.resumes.isNotEmpty() }
+        workspace.sleep()
+        until { rex.closed == 1 }
+        assertEquals(2, rex.pipeCloses)
         workspace.disconnect()
         until { ended == 1 }
     }

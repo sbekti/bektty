@@ -145,7 +145,7 @@ internal class RexWorkspace(
 
     // The blocks this client took since the shown tab was selected, which another client may take back.
     // A new client starts over.
-    private val claimed = mutableSetOf<String>()
+    private var claimed = mutableSetOf<String>()
 
     // The pane each tab zooms, if any.
     private val zoomed = mutableMapOf<String, String>()
@@ -167,7 +167,7 @@ internal class RexWorkspace(
                 log.info("Rex continued this client")
             } else {
                 // A new client owns nothing, so it takes the shown tab again.
-                claimed.clear()
+                claimed = mutableSetOf()
             }
             val view = attach(control) ?: run {
                 // The session ended while away, so this one ends too rather than start a new one.
@@ -176,6 +176,7 @@ internal class RexWorkspace(
                 end()
                 return
             }
+            currentCoroutineContext().ensureActive()
             // The view attaching returns is the truth, even at a lower revision, as after Rex restarted or
             // for another session.
             revision = -1
@@ -229,7 +230,7 @@ internal class RexWorkspace(
     /** Takes the shown tab's panes back from the client that took them. */
     override fun takeOver() {
         val tab = selected ?: return
-        claimed.clear()
+        claimed = mutableSetOf()
         claim(tab)
     }
 
@@ -238,16 +239,10 @@ internal class RexWorkspace(
     }
 
     /** Ends the client, so Rex hands its panes to the other clients at once, and leaves the session running. */
-    override fun disconnect() {
-        scope.launch {
-            connection?.let { stop(it, ending = true) }
-            reconnectToken = null
-            end()
-        }
-    }
+    override fun disconnect() = end()
 
     override suspend fun close() {
-        connection?.let { stop(it, ending = false) }
+        connection?.let { stop(it, ending = ended) }
     }
 
     override fun allPanes(): Collection<TerminalPane> = blocks.values.map { it.pane }
@@ -259,6 +254,7 @@ internal class RexWorkspace(
      */
     private suspend fun stop(connection: Connection, ending: Boolean): Unit = withContext(NonCancellable) {
         // Nothing more goes to this connection from here on. Typing has nowhere to go until the next one.
+        val owned = if (connection.current) blocks.values.toList() else emptyList()
         if (connection.current) this@RexWorkspace.connection = null
         connection.inputs.values.forEach { it.close() }
         connection.jobs.forEach { it.cancel() }
@@ -270,18 +266,29 @@ internal class RexWorkspace(
             // doesn't reach its pane in time starts afresh with a snapshot instead of resuming.
             withTimeoutOrNull(STOP_TIMEOUT_MS) {
                 readers.joinAll()
-                if (ending) {
-                    blocks.values.map { async { it.stream.close() } }.awaitAll()
-                    connection.control.close()
-                } else {
-                    blocks.values.map { block -> async { apply(block, block.stream.drain()) } }.awaitAll()
-                }
+                owned.map { block ->
+                    async {
+                        cleanup {
+                            if (ending) block.stream.close() else block.stream.drain { apply(block, it) }
+                        }
+                    }
+                }.awaitAll()
+                if (ending) cleanup { connection.control.close() }
             }
         } finally {
-            // Each step runs even when one before it fails, so the transport always closes.
-            blocks.values.forEach { bestEffort { it.stream.drop() } }
-            bestEffort { connection.control.abandon() }
-            bestEffort { connection.transport.close() }
+            owned.forEach { cleanup { it.stream.drop() } }
+            cleanup { connection.control.abandon() }
+            cleanup { connection.transport.close() }
+        }
+    }
+
+    private suspend fun cleanup(action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (failure: Exception) {
+            // A pipe may itself be cancelled. Only cancellation of this job stops the other closes.
+            currentCoroutineContext().ensureActive()
+            log.warn("Rex cleanup failed: ${failure.javaClass.simpleName}")
         }
     }
 
@@ -487,7 +494,9 @@ internal class RexWorkspace(
      */
     private suspend fun repaint(control: RexControl, block: Block) {
         try {
-            block.pane.restore(screen(control, block.id))
+            val bytes = screen(control, block.id)
+            currentCoroutineContext().ensureActive()
+            block.pane.restore(bytes)
             block.repainting = false
         } catch (refused: RexError) {
             log.warn("stream ${block.name} repaint refused: ${refused.code}")
@@ -500,26 +509,18 @@ internal class RexWorkspace(
      */
     private suspend fun show(connection: Connection, block: Block) {
         while (true) {
-            currentCoroutineContext().ensureActive()
-            val outputs = block.stream.read() ?: return
-            apply(block, outputs)
-            if (block.repainting && outputs.any { it is RexOutput.Size }) repaint(connection.control, block)
+            val more = block.stream.read { outputs ->
+                apply(block, outputs)
+                if (block.repainting && outputs.any { it is RexOutput.Size }) repaint(connection.control, block)
+            }
+            if (!more) return
         }
     }
 
-    /**
-     * Shows [outputs] in [block]'s pane. A reader canceled meanwhile stops, as another has taken its place,
-     * and the stream then starts afresh instead of resuming past what wasn't shown.
-     */
     private suspend fun apply(block: Block, outputs: List<RexOutput>) {
-        try {
-            outputs.forEach { output ->
-                currentCoroutineContext().ensureActive()
-                apply(block, output)
-            }
-        } catch (cancel: CancellationException) {
-            block.stream.forgetResume()
-            throw cancel
+        for (output in outputs) {
+            currentCoroutineContext().ensureActive()
+            apply(block, output)
         }
     }
 
@@ -615,6 +616,7 @@ internal class RexWorkspace(
                     put("rows", rows)
                 }
             } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
                 // Not resized, so the next layout asks again, even for the same size.
                 if (connection.requested[blockId] == columns to rows) connection.requested -= blockId
                 throw failure
@@ -641,14 +643,15 @@ internal class RexWorkspace(
         val connection = connection ?: return
         val ids = tab.panes.keys - claimed
         if (ids.isEmpty()) return
-        claimed += ids
+        val claims = claimed
+        claims += ids
         scope.launch {
             val taken = perform(connection, "session.own_block") {
                 putJsonArray("block_ids") { ids.forEach { add(JsonPrimitive(it)) } }
                 put("mode", "take")
             }
             // Not taken, so the next time the tab shows tries again.
-            if (taken == null) claimed -= ids
+            if (taken == null && connection.current) claims -= ids
         }
     }
 
@@ -700,7 +703,7 @@ internal class RexWorkspace(
         if (previous === tab) return
         // The panes the desk may want back, as BekTTY holds only those it shows.
         val released = previous?.panes?.keys.orEmpty().filter { it in blocks && it !in tab.panes }
-        claimed.clear()
+        claimed = mutableSetOf()
         if (released.isNotEmpty()) {
             act("session.disown_block") { putJsonArray("block_ids") { released.forEach { add(JsonPrimitive(it)) } } }
         }
@@ -712,12 +715,13 @@ internal class RexWorkspace(
     override fun newTab() {
         val connection = connection ?: return
         scope.launch {
+            val previous = selected
             val window = perform(connection, "session.new_window") {
                 put("layout", SHELL)
                 put("focus", false)
             }?.string("window_id") ?: return@launch
             refreshView(connection)
-            tabs.firstOrNull { it.id == window }?.let(::select)
+            if (connection.current && selected === previous) tabs.firstOrNull { it.id == window }?.let(::select)
         }
     }
 
@@ -734,8 +738,9 @@ internal class RexWorkspace(
                 put("side", "after")
                 put("layout", SHELL)
             }?.get("block_ids") as? JsonArray ?: return@launch
-            zoomed.remove(tab.id)
             refreshView(connection)
+            if (!connection.current || selected !== tab || tab.focusedId != anchor) return@launch
+            zoomed.remove(tab.id)
             created.firstOrNull()?.jsonPrimitive?.content?.let { focus(tab, it) }
         }
     }

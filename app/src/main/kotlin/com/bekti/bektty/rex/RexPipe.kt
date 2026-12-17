@@ -9,12 +9,14 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.reader
 import io.ktor.utils.io.writeByteArray
 import io.ktor.utils.io.writer
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.connectbot.sshlib.SshClient
+import org.connectbot.sshlib.SshSession
 
 /**
  * A byte stream to a Rex server's HTTP endpoint: Rex's own `rex __internal dial-stdio` on an SSH
@@ -27,8 +29,12 @@ internal class RexPipe(
     val problem: () -> String? = { null },
     private val onClose: suspend () -> Unit
 ) {
+    private val closed = AtomicBoolean()
+
     /** Closes the stream. Safe to call more than once. */
-    suspend fun close() = withContext(NonCancellable) { onClose() }
+    suspend fun close() {
+        if (closed.compareAndSet(false, true)) withContext(NonCancellable) { onClose() }
+    }
 
     companion object {
         private const val STDERR_CHARS = 4_096
@@ -49,13 +55,22 @@ internal class RexPipe(
         /** Runs `rex __internal dial-stdio` on [client]. The pipe's work runs in [scope]. */
         suspend fun ssh(client: SshClient, scope: CoroutineScope): RexPipe {
             // sshlib does socket work on the calling thread.
-            val session = withContext(Dispatchers.IO) {
-                val session = client.openSession() ?: throw ConnectFailure(Reason.Lost)
-                if (!session.requestExec(DIAL_STDIO)) {
-                    session.close()
-                    throw ConnectFailure(Reason.Rex, "The server refused to run rex")
+            var opened: SshSession? = null
+            val session = try {
+                withContext(Dispatchers.IO) {
+                    val session = client.openSession() ?: throw ConnectFailure(Reason.Lost)
+                    opened = session
+                    if (!session.requestExec(
+                            DIAL_STDIO
+                        )
+                    ) {
+                        throw ConnectFailure(Reason.Rex, "The server refused to run rex")
+                    }
+                    session
                 }
-                session
+            } catch (failure: Exception) {
+                withContext(NonCancellable + Dispatchers.IO) { opened?.close() }
+                throw failure
             }
             val stderr = StringBuilder()
             val errors = scope.launch(Dispatchers.IO) {

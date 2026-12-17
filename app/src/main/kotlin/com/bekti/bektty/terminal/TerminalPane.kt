@@ -356,7 +356,10 @@ class TerminalPane(
         return withContext(NonCancellable) {
             val next = withContext(Dispatchers.Default) {
                 Ghostty.decode(snapshot, snapshot.size, historyLimit, events)
-            } ?: return@withContext false
+            } ?: run {
+                caller.ensureActive()
+                return@withContext false
+            }
             if (!caller.isActive || terminal.closed) {
                 next.close()
                 caller.ensureActive()
