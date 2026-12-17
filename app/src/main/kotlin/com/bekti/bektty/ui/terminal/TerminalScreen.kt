@@ -70,6 +70,7 @@ import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.session.InputIssue
 import com.bekti.bektty.session.RemoteFile
 import com.bekti.bektty.session.Status
 import com.bekti.bektty.session.Tab
@@ -390,11 +391,15 @@ private fun TerminalContent(
     BackHandler(enabled = moving) { movingIn = null }
     val fullScreenHint = stringResource(R.string.full_screen_hint)
     LaunchedEffect(fullScreen) { if (fullScreen) snackbar.showSnackbar(fullScreenHint) }
-    val inputLostMessage = stringResource(R.string.input_lost, hostName)
-    LaunchedEffect(workspace.inputLost) {
-        if (workspace.inputLost) {
-            snackbar.showSnackbar(inputLostMessage)
-            workspace.inputLost = false
+    workspace.inputIssue?.let { issue ->
+        val message = when (issue) {
+            InputIssue.Uncertain -> stringResource(R.string.input_lost, hostName)
+            InputIssue.Disconnected -> stringResource(R.string.input_disconnected, hostName)
+            InputIssue.Full -> stringResource(R.string.input_full)
+        }
+        LaunchedEffect(issue) {
+            snackbar.showSnackbar(message)
+            workspace.inputIssue = null
         }
     }
     KeepScreenOn(settings.keepScreenOn && workspace.status == Status.Connected)

@@ -16,7 +16,6 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A Rex workspace against [FakeRex], on one thread as on the main thread. */
@@ -61,16 +60,32 @@ class RexWorkspaceTest {
         until { "com.superlogical.terminal.write" in rex.methods }
         workspace.sleep()
         until { rex.closed == 1 }
-        workspace.inputLost = false
+        workspace.inputIssue = null
         // An Enter while disconnected would run the command if it reached the next connection.
         pane.type("\r")
-        assertTrue(workspace.inputLost)
+        assertEquals(InputIssue.Disconnected, workspace.inputIssue)
         rex.holdWrites = null
         workspace.wake()
         until { workspace.status == Status.Connected && rex.connections == 2 }
         pane.type("pwd")
         until { rex.written.isNotEmpty() }
         assertEquals(listOf(2 to "pwd"), rex.written)
+    }
+
+    @Test fun aWriteFailureRecoversEvenWhenTheControlSocketStillAnswers() = test {
+        val workspace = workspace(SavedWorkspace(host.id, session = "session:1"))
+        workspace.start()
+        until { workspace.status == Status.Connected }
+        val pane = workspace.tabs.single().panes.getValue("b1")
+        rex.rejectNextWrite = true
+        pane.type("first")
+        until { workspace.status == Status.Connected && rex.connections == 2 }
+        assertEquals(InputIssue.Uncertain, workspace.inputIssue)
+        pane.type("second")
+        until { rex.written.isNotEmpty() }
+        assertEquals(listOf(2 to "second"), rex.written)
+        workspace.disconnect()
+        until { ended == 1 }
     }
 
     @Test fun endsOnceWithoutMakingASessionWhenTheSavedOneIsGone() = test {

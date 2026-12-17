@@ -375,6 +375,8 @@
     <string name="paste_title">Paste text with line breaks?</string>
     <string name="paste_body">Each line might run as a command.</string>
     <string name="remote_copied">%1$s copied text to the clipboard</string>
+    <string name="input_disconnected">%1$s is disconnected. Input was not sent.</string>
+    <string name="input_full">Input refused. Up to 1 MiB can be pending at once. Wait or paste less text.</string>
     <string name="input_lost">What you typed may not have reached %1$s. Check the terminal before you type it again.</string>
     <string name="key_left">Left arrow</string>
     <string name="key_up">Up arrow</string>

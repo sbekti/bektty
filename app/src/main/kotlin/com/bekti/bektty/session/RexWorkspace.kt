@@ -95,7 +95,12 @@ internal class RexWorkspace(
 
         val current: Boolean get() = connection === this
 
-        fun input(blockId: String): Link = inputs.getOrPut(blockId) { link(RexInput(this, blockId)) }
+        fun input(blockId: String): Link = inputs.getOrPut(blockId) {
+            link(RexInput(this, blockId)) { failed ->
+                if (current && inputs[blockId] === failed) dropped(ConnectFailure(Reason.Lost, "Rex write failed"))
+                false
+            }
+        }
 
         suspend fun pipe(): RexPipe = transport.pipe()
     }

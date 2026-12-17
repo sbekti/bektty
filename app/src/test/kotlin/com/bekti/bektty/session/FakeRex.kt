@@ -28,6 +28,7 @@ import kotlinx.serialization.json.jsonPrimitive
 internal class FakeRex(private val scope: CoroutineScope) {
     /** Whether the saved session still exists. Without it, attaching fails as Rex's does. */
     var sessionExists = true
+    var rejectNextWrite = false
 
     /** Holds the answer to every write until completed, as a slow or dropping connection does. */
     var holdWrites: CompletableDeferred<Unit>? = null
@@ -127,6 +128,11 @@ internal class FakeRex(private val scope: CoroutineScope) {
                 "data.connect" -> """{"ticket":"${Base64.getUrlEncoder().encodeToString(ByteArray(TICKET_BYTES))}"}"""
 
                 "com.superlogical.terminal.write" -> {
+                    if (rejectNextWrite) {
+                        rejectNextWrite = false
+                        sendText(output, """{"type":"response","id":"$id","error":{"code":"internal"}}""")
+                        continue
+                    }
                     holdWrites?.await()
                     val args = (call["payload"] as JsonObject).getValue("args").jsonObject
                     written += number to args.getValue("data").jsonPrimitive.content

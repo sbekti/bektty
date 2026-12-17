@@ -14,6 +14,7 @@ import org.junit.Test
 
 class TmuxClientTest {
     private val sent = mutableListOf<String>()
+    private var accept = true
     private var windows = emptyList<TmuxWindow>()
     private var sessionName: String? = null
     private var limitedTo: Pair<Int, Int>? = null
@@ -24,7 +25,7 @@ class TmuxClientTest {
     private val scope = TestScope()
     private val client = TmuxClient(
         scope,
-        write = { sent += it.decodeToString().trim() },
+        write = { accept && sent.addAll(it.decodeToString().trim().lines()) },
         onWindows = { windows = it },
         onLimited = { limitedTo = it },
         onSession = { sessionName = it },
@@ -219,7 +220,9 @@ class TmuxClientTest {
         fun reconnect(version: String): Pair<TmuxClient, List<String>> {
             val written = mutableListOf<String>()
             val next =
-                TmuxClient(scope, { written += it.decodeToString().trim() }, {}, clock = { now }, replacing = handOver)
+                TmuxClient(scope, {
+                    written.add(it.decodeToString().trim())
+                }, {}, clock = { now }, replacing = handOver)
             attach(next)
             started(version = version, to = next)
             reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh", to = next)
@@ -280,6 +283,20 @@ class TmuxClientTest {
         assertEquals("vim screen", pane.transcript().trim())
         line("%output %3 \\033[?1049l")
         assertEquals("history\n\$ vim", pane.transcript().trim())
+    }
+
+    @Test fun rejectedPasteLeavesNoPendingReplies() {
+        oneWindow()
+        val pane = client.panes.getValue("%3")
+        sent.clear()
+        accept = false
+        pane.paste("x".repeat(20_000))
+        assertTrue(sent.isEmpty())
+        accept = true
+        var answered = false
+        client.ping { answered = true }
+        reply()
+        assertTrue(answered)
     }
 
     @Test fun pastesThroughABufferSoTmuxCanBracketIt() {
@@ -395,7 +412,7 @@ class TmuxClientTest {
 
     @Test fun aClientStartedQuietStaysQuiet() {
         val written = mutableListOf<String>()
-        val next = TmuxClient(scope, { written += it.decodeToString().trim() }, {}, clock = { now }, quiet = true)
+        val next = TmuxClient(scope, { written.add(it.decodeToString().trim()) }, {}, clock = { now }, quiet = true)
         attach(next)
         started(to = next)
         reply("@1 1 0 %3 ${layout("100x30,0,0,3")} zsh", to = next)

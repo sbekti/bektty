@@ -2,6 +2,7 @@ package com.bekti.bektty.tmux
 
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure
+import com.bekti.bektty.session.Link
 import com.bekti.bektty.session.shellQuote
 import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
@@ -39,8 +40,9 @@ internal class HandOver(val server: String, val panes: Map<String, TerminalPane>
  */
 internal class TmuxClient(
     private val scope: CoroutineScope,
-    private val write: (ByteArray) -> Unit,
+    private val write: (ByteArray) -> Boolean,
     private val onWindows: (List<TmuxWindow>) -> Unit,
+    private val onFull: () -> Unit = {},
     /** Reports the window's size while another client holds it smaller than this one, and null after. */
     private val onLimited: (size: Pair<Int, Int>?) -> Unit = {},
     private val onSession: (name: String) -> Unit = {},
@@ -354,7 +356,7 @@ internal class TmuxClient(
         syncMarker = marker
         resumed = true
         log.info("taking over a running client")
-        write("display-message -p '$marker'\n".toByteArray())
+        if (!write("display-message -p '$marker'\n".toByteArray())) throw ConnectFailure(ConnectFailure.Reason.Lost)
     }
 
     private fun start() {
@@ -648,9 +650,22 @@ internal class TmuxClient(
         claimSize()
         keyCommands++
         lastKeysAt = clock()
-        for (chunk in bytes.asIterable().chunked(KEYS_PER_COMMAND)) {
-            command("send-keys -H -t $id " + chunk.joinToString(" ") { "%02x".format(it.toInt() and BYTE_MASK) })
+        if (bytes.size > Link.MAX_PENDING_BYTES || bytes.size > (MAX_WAITING - waiting.size) * KEYS_PER_COMMAND) {
+            return onFull()
         }
+        val lines = bytes.indices.step(KEYS_PER_COMMAND).map { start ->
+            val end = minOf(start + KEYS_PER_COMMAND, bytes.size)
+            Command(
+                buildString {
+                    append("send-keys -H -t ").append(id)
+                    for (i in start until end) {
+                        val key = bytes[i].toInt() and BYTE_MASK
+                        append(' ').append(HEX[key shr 4]).append(HEX[key and 15])
+                    }
+                }
+            )
+        }
+        if (lines.isNotEmpty()) send(lines, separateLines = true)
     }
 
     /**
@@ -676,13 +691,15 @@ internal class TmuxClient(
      * for that. Sent in parts, as one command line has a size limit.
      */
     private fun paste(id: String, text: String) {
+        if (text.isEmpty()) return
+        if (text.length > Link.MAX_PENDING_BYTES) return onFull()
         claimSize()
         val name = PASTE_BUFFER
-        // One line ending each, so a part never ends between the two characters of a CRLF.
-        text.replace("\r\n", "\n").chunkedByCodePoint(PASTE_CHUNK).forEachIndexed { index, part ->
-            command("set-buffer ${if (index > 0) "-a " else ""}-b $name -- ${quoteTmuxBuffer(part)}")
+        val lines = text.replace("\r\n", "\n").chunkedByCodePoint(PASTE_CHUNK).mapIndexed { index, part ->
+            Command("set-buffer ${if (index > 0) "-a " else ""}-b $name -- ${quoteTmuxBuffer(part)}")
         }
-        command("paste-buffer -d -p -b $name -t $id")
+        // Admit the whole paste at once. A rejected suffix must never paste a partial buffer.
+        send(lines + Command("paste-buffer -d -p -b $name -t $id"), separateLines = true)
     }
 
     private fun String.chunkedByCodePoint(size: Int): List<String> {
@@ -787,17 +804,20 @@ internal class TmuxClient(
         send(line)
     }
 
-    private fun send(line: List<Command>) {
-        check(waiting.size < MAX_WAITING) { "tmux stopped answering" }
+    private fun send(line: List<Command>, separateLines: Boolean = false) {
+        if (waiting.size + line.size > MAX_WAITING) return onFull()
+        val separator = if (separateLines) "\n" else " ; "
+        val bytes = line.joinToString(separator, postfix = "\n") { it.text }.toByteArray()
+        if (!write(bytes)) return
         val now = clock()
-        line.forEach { it.sentAt = now }
-        line.first().startsLine = true
+        line.forEach {
+            it.sentAt = now
+            it.startsLine = separateLines || it === line.first()
+        }
         waiting += line
-        // Keys are counted, not logged: there are many, and they are what the user typed.
         if (line.any { !it.text.startsWith("send-keys ") }) {
             log.info("> " + line.joinToString(" ; ") { describeCommand(it.text) })
         }
-        write((line.joinToString(" ; ") { it.text } + "\n").toByteArray())
     }
 
     /**
@@ -850,6 +870,7 @@ internal class TmuxClient(
     private companion object {
         const val SPACE: Byte = 32
         const val BYTE_MASK = 0xFF
+        const val HEX = "0123456789abcdef"
         const val KEYS_PER_COMMAND = 128
         const val PASTE_CHUNK = 8_192
         const val HISTORY_LINES = 5_000

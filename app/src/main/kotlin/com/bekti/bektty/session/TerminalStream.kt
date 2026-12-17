@@ -30,6 +30,8 @@ internal interface TerminalStream : TerminalInput {
 
 /** A terminal on an SSH session channel. Several can share one [SshClient]. */
 internal class SshStream @VisibleForTesting constructor(private val session: SshSession) : TerminalStream {
+    val isOpen: Boolean get() = session.isOpen
+
     override suspend fun read(): ByteArray? {
         val bytes = try {
             session.read()

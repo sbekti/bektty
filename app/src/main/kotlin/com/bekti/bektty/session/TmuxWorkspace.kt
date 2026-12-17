@@ -86,11 +86,15 @@ internal class TmuxWorkspace(
         } else {
             SshStream.open(sshClient(), columns, rows, command)
         }
-        val link = link(stream)
+        val link = link(stream) { failed ->
+            if (this.link === failed) dropped(ConnectFailure(Reason.Lost, "tmux write failed"))
+            false
+        }
         val tmux = TmuxClient(
             scope,
             link::send,
-            ::show,
+            onFull = { reportInput(InputIssue.Full) },
+            onWindows = ::show,
             onLimited = { limitedTo = it },
             onSession = { attachedTo ->
                 session = attachedTo

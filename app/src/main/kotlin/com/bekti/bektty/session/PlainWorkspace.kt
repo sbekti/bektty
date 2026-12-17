@@ -138,7 +138,18 @@ internal class PlainWorkspace(
             stream.close()
             return
         }
-        val link = link(stream)
+        val link = link(stream) { failed ->
+            // A live SSH session may still be running a program. Never replace it on a write error alone.
+            val healthy = stream is SshStream && stream.isOpen && client != null && answersProbe() && stream.isOpen
+            if (links[pane.id] !== failed) return@link false
+            if (!healthy) {
+                detach(pane.id)
+                droppedPanes += pane.id
+                if (!host.eternalTerminal) client = null
+                dropped(ConnectFailure(ConnectFailure.Reason.Lost, "Terminal write failed"))
+            }
+            healthy
+        }
         links[pane.id] = link
         if (droppedPanes.remove(pane.id)) pane.receive("\r\n".toByteArray())
         pane.onResize = link::resize

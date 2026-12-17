@@ -17,8 +17,6 @@ import com.bekti.bektty.terminal.CellRect
 import com.bekti.bektty.terminal.Direction
 import com.bekti.bektty.terminal.SplitTree
 import com.bekti.bektty.terminal.TerminalPane
-import java.io.ByteArrayOutputStream
-import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -27,10 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -120,17 +115,22 @@ abstract class Workspace internal constructor(
     /** Called when a program in a pane wants attention, with the pane's tab if it has one. */
     internal var onAlert: ((Workspace, Tab?, Alert) -> Unit)? = null
 
-    /** True when typing didn't reach the server. The screen sets it back once it has said so. */
-    var inputLost by mutableStateOf(false)
+    internal var inputIssue by mutableStateOf<InputIssue?>(null)
 
-    /** Input for a terminal over one connection, which reports typing that may not have reached the server. */
-    internal fun link(stream: TerminalInput) = Link(stream, scope, onLost = ::lostInput)
+    internal fun link(stream: TerminalInput, recover: suspend (Link) -> Boolean) =
+        Link(stream, scope, ::reportInput, recover = { failed ->
+            // Initial resize and attach commands can fail before open() has returned.
+            connecting?.join()
+            recover(failed)
+        })
 
-    /** Sends what was typed over [link], or reports it lost when there is no connection to send it over. */
-    internal fun send(link: Link?, bytes: ByteArray) = link?.send(bytes) ?: lostInput()
+    internal fun send(link: Link?, bytes: ByteArray) {
+        if (link == null) reportInput(InputIssue.Disconnected) else link.send(bytes)
+    }
 
-    private fun lostInput() {
-        inputLost = true
+    internal fun reportInput(issue: InputIssue) {
+        // A rejected keystroke must not hide an earlier uncertain delivery.
+        if (inputIssue != InputIssue.Uncertain) inputIssue = issue
     }
 
     /** The columns and rows another tmux client holds the window to, while smaller than this screen. */
@@ -187,7 +187,7 @@ abstract class Workspace internal constructor(
         if (status != Status.Connected || checking?.isActive == true) return
         checking = scope.launch {
             val started = TimeSource.Monotonic.markNow()
-            val answered = withTimeoutOrNull(PROBE_TIMEOUT_MS) { probe() } ?: false
+            val answered = answersProbe()
             if (answered) {
                 log.info("connection check answered in ${started.elapsedNow().inWholeMilliseconds} ms")
             } else {
@@ -195,6 +195,14 @@ abstract class Workspace internal constructor(
                 reset()
             }
         }
+    }
+
+    protected suspend fun answersProbe(): Boolean = try {
+        withTimeoutOrNull(PROBE_TIMEOUT_MS) { probe() } ?: false
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (failure: Exception) {
+        false
     }
 
     /** Asks the server for an answer. False when the connection is broken. */
@@ -519,86 +527,5 @@ abstract class Workspace internal constructor(
             Reason.Rex,
             Reason.TailscaleSignIn
         )
-    }
-}
-
-/**
- * One connection's input to a terminal, written in order off the main thread. Writes that queue up while
- * one goes out, as behind a slow link, go out together.
- *
- * Input belongs to the connection it was typed on and is never carried over to another. After a failed
- * write the link takes nothing more, and the workspace makes a new link once it has reconnected. Input
- * that may not have arrived, whether its write failed, was cut short or never went out, is reported
- * with [onLost]. Sent later it could run where the user no longer expects, as a repeated Enter would.
- */
-internal class Link(
-    private val stream: TerminalInput,
-    private val scope: CoroutineScope,
-    private val onLost: () -> Unit,
-    writeContext: CoroutineContext = Dispatchers.IO
-) {
-    private val writes = Channel<ByteArray>(Channel.UNLIMITED)
-
-    // Whether a write is on its way, which closing cuts short.
-    @Volatile private var writing = false
-
-    private val writer = scope.launch(writeContext) {
-        for (first in writes) {
-            writing = true
-            try {
-                stream.write(withQueued(first))
-            } catch (failure: Exception) {
-                // Only this writer's own cancellation ends it quietly, never a failure that looks like one.
-                currentCoroutineContext().ensureActive()
-                writes.close()
-                scope.launch { onLost() }
-                return@launch
-            } finally {
-                writing = false
-            }
-        }
-    }
-
-    /** [first] and what queued up behind it, up to [MAX_BATCH_BYTES], as one write. */
-    private fun withQueued(first: ByteArray): ByteArray {
-        var next = writes.tryReceive().getOrNull() ?: return first
-        val batch = ByteArrayOutputStream().apply { write(first) }
-        while (true) {
-            batch.write(next)
-            if (batch.size() >= MAX_BATCH_BYTES) return batch.toByteArray()
-            next = writes.tryReceive().getOrNull() ?: return batch.toByteArray()
-        }
-    }
-
-    private var resizing: Job? = null
-
-    fun send(bytes: ByteArray) {
-        if (writes.trySend(bytes).isFailure) onLost()
-    }
-
-    fun resize(columns: Int, rows: Int) {
-        resizing?.cancel()
-        resizing = scope.launch {
-            delay(RESIZE_DELAY_MS)
-            bestEffort { stream.resize(columns, rows) }
-        }
-    }
-
-    /** Stops the link, and reports input it hadn't finished sending. */
-    suspend fun close() {
-        writer.cancel()
-        resizing?.cancel()
-        val unsent = writing || writes.tryReceive().isSuccess
-        writes.cancel()
-        if (unsent) onLost()
-        withContext(NonCancellable) { bestEffort { stream.close() } }
-    }
-
-    private companion object {
-        // Window drags resize many times a second. The server needs only the last size.
-        const val RESIZE_DELAY_MS = 100L
-
-        // Enough for typing that queued behind a slow write, without holding up the next keys for long.
-        const val MAX_BATCH_BYTES = 16 * 1024
     }
 }
