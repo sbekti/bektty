@@ -3,6 +3,7 @@ package com.bekti.bektty.terminal
 import android.view.KeyEvent
 import com.bekti.bektty.rex.RexStreamTest
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -21,6 +22,30 @@ class TerminalPaneTest {
 
     private fun row(index: Int, of: TerminalPane = pane) =
         of.terminal.text(Selection(Cell(0, index), Cell(of.terminal.columns - 1, index)))
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun compressesRestoredHistoryAfterOutputPausesWithoutReportingNewActivity() = runTest {
+        pane.compressionScope = this
+        pane.applyHistoryLimit(30_000)
+        pane.resize(100, 24)
+        var outputs = 0
+        pane.onOutput = { outputs++ }
+        val history = "history\r\n".repeat(20_000).toByteArray()
+        pane.restore(history)
+        val before = pane.terminal.residentBytes
+        testScheduler.advanceUntilIdle()
+        assertTrue(pane.terminal.residentBytes < before / 2)
+        pane.restore(history)
+        testScheduler.advanceTimeBy(4_000)
+        pane.receive("live".toByteArray())
+        testScheduler.advanceTimeBy(2_000)
+        assertEquals(before, pane.terminal.residentBytes)
+        testScheduler.advanceUntilIdle()
+        assertTrue(pane.terminal.residentBytes < before / 2)
+        assertEquals(1, outputs)
+        assertEquals("history", row(-pane.history))
+    }
 
     @Test fun loadsTheScreenHistoryAndModesFromARexSnapshot() = runTest {
         pane.applyCursor(Ghostty.Cursor.Bar)

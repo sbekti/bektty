@@ -186,9 +186,6 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
      */
     fun compress(): Boolean = handle != 0L && nativeCompress(handle)
 
-    /** Changes whenever output or other changes give [compress] new work. */
-    val activity: Long get() = if (handle == 0L) 0 else nativeActivity(handle)
-
     /** The physical memory the screens and history use, compressed pages at their compressed size. */
     val residentBytes: Long get() = if (handle == 0L) 0 else nativeResidentBytes(handle)
 
@@ -326,7 +323,6 @@ class Ghostty private constructor(private val events: Events) : AutoCloseable {
     private external fun nativeDecode(snapshot: ByteArray, length: Int, historyLimit: Long): Long
     private external fun nativeFree(handle: Long)
     private external fun nativeCompress(handle: Long): Boolean
-    private external fun nativeActivity(handle: Long): Long
     private external fun nativeResidentBytes(handle: Long): Long
     private external fun nativeWrite(handle: Long, data: ByteArray, offset: Int, length: Int): Int
     private external fun nativeResize(handle: Long, columns: Int, rows: Int)

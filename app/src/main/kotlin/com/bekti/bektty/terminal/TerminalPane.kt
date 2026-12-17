@@ -6,12 +6,17 @@ import androidx.compose.runtime.setValue
 import com.bekti.bektty.data.Settings
 import java.io.ByteArrayOutputStream
 import kotlin.time.Duration.Companion.nanoseconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 /**
  * One terminal: the [terminal] that holds its screen and history, and where its input goes.
@@ -78,6 +83,10 @@ class TerminalPane(
 
     /** Called when the remote program prints, for activity on tabs in the background. */
     var onOutput: (() -> Unit)? = null
+
+    internal var compressionScope: CoroutineScope? = null
+    private var compression: Job? = null
+    private var activity = 0L
 
     /** Called when the remote program wants attention: a notification it sent, or the bell. */
     var onAlert: ((Alert) -> Unit)? = null
@@ -185,8 +194,26 @@ class TerminalPane(
     private fun append(bytes: ByteArray) {
         // The terminal keeps the same lines in view while scrolled back. The selection moves with its text.
         val scrolled = terminal.write(bytes)
+        compressWhenIdle()
         selection = selection?.shifted(scrolled)?.takeIf { it.start.row >= -history }
         changed()
+    }
+
+    // Ghostty is confined to the pane's thread. Yield between pages and pause again if output resumes.
+    private fun compressWhenIdle() {
+        val scope = compressionScope ?: return
+        activity++
+        if (compression?.isActive == true || terminal.closed) return
+        compression = scope.launch {
+            while (true) {
+                val before = activity
+                delay(COMPRESS_IDLE_MS)
+                while (activity == before) {
+                    if (!terminal.compress()) return@launch
+                    yield()
+                }
+            }
+        }
     }
 
     /** Sends what the user typed and returns to the live screen. */
@@ -320,6 +347,7 @@ class TerminalPane(
     fun resize(columns: Int, rows: Int) {
         if (columns == terminal.columns && rows == terminal.rows) return
         terminal.resize(columns.coerceAtLeast(MIN_SIZE), rows.coerceAtLeast(MIN_SIZE))
+        compressWhenIdle()
         // Lines rewrap, so the cells no longer hold the selected text.
         selection = null
         onResize?.invoke(terminal.columns, terminal.rows)
@@ -366,6 +394,7 @@ class TerminalPane(
                 return@withContext true
             }
             replace(next.configured())
+            compressWhenIdle()
             events.title(next.title)
             changed()
             true
@@ -373,6 +402,7 @@ class TerminalPane(
     }
 
     private fun replace(next: Ghostty) {
+        compression?.cancel()
         terminal.close()
         terminal = next
         selection = null
@@ -387,9 +417,13 @@ class TerminalPane(
     }
 
     /** Frees the terminal. The pane then shows nothing and sends nothing. */
-    fun close() = terminal.close()
+    fun close() {
+        compression?.cancel()
+        terminal.close()
+    }
 
     private companion object {
+        const val COMPRESS_IDLE_MS = 5_000L
         const val SYNCHRONIZED_OUTPUT_MS = 150L
         const val MAX_TITLE = 100
         const val MAX_ALERT = 300

@@ -296,14 +296,6 @@ JNIEXPORT jboolean JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeCompress
   return result == GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING;
 }
 
-// Changes whenever what compressing would act on changes.
-JNIEXPORT jlong JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeActivity(
-    JNIEnv *env, jobject owner, jlong handle) {
-  uint64_t activity = 0;
-  ghostty_terminal_compression_activity(term(handle)->terminal, &activity);
-  return (jlong)activity;
-}
-
 // The physical memory both screens' pages use.
 JNIEXPORT jlong JNICALL Java_com_bekti_bektty_terminal_Ghostty_nativeResidentBytes(
     JNIEnv *env, jobject owner, jlong handle) {
