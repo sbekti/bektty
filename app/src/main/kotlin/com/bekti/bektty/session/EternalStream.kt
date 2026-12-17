@@ -7,6 +7,8 @@ import androidx.annotation.Keep
 import com.bekti.bektty.diag.Logger
 import com.bekti.bektty.session.ConnectFailure.Reason
 import java.io.ByteArrayOutputStream
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.security.SecureRandom
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
@@ -104,8 +106,8 @@ internal class EternalStream private constructor(
     /** True when this continues a session that was running, rather than starting one. */
     val resumed: Boolean
 ) : TerminalStream {
-    private val input = ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(socket.fileDescriptor))
-    private val output = ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(socket.fileDescriptor))
+    private val input = FileInputStream(socket.fileDescriptor)
+    private val output = FileOutputStream(socket.fileDescriptor)
     private val buffer = ByteArray(BUFFER_BYTES)
 
     override suspend fun read(): ByteArray? {
@@ -193,25 +195,51 @@ internal class EternalStream private constructor(
             resume: Boolean
         ): EternalStream? {
             val (app, native) = ParcelFileDescriptor.createSocketPair()
-            val (waker, wakee) = ParcelFileDescriptor.createSocketPair()
+            val (waker, wakee) = try {
+                ParcelFileDescriptor.createSocketPair()
+            } catch (failure: Throwable) {
+                bestEffort { app.close() }
+                bestEffort { native.close() }
+                throw failure
+            }
             val bridge = EternalBridge(columns, rows, waker)
             val exit = CompletableDeferred<Int>()
-            val fd = native.detachFd()
-            val wake = wakee.detachFd()
-            thread(name = "eternal-terminal", isDaemon = true) {
-                exit.complete(
-                    bridge.run(fd, wake, address, port, session.id, session.passkey, command, resume, timeoutMinutes)
-                )
+            var started = false
+            var connected = false
+            try {
+                thread(name = "eternal-terminal", isDaemon = true) {
+                    try {
+                        val code = native.use {
+                            wakee.use {
+                                bridge.run(
+                                    native.fd, wakee.fd, address, port, session.id, session.passkey,
+                                    command, resume, timeoutMinutes
+                                )
+                            }
+                        }
+                        exit.complete(code)
+                    } catch (failure: Throwable) {
+                        exit.completeExceptionally(failure)
+                    }
+                }
+                started = true
+                val code = select {
+                    bridge.reached.onAwait { null }
+                    exit.onAwait { it }
+                }
+                if (code == null) return EternalStream(app, bridge, exit, session, resume).also { connected = true }
+                if (code == EternalBridge.INVALID_SESSION) return null
+                throw ConnectFailure(Reason.Unreachable)
+            } finally {
+                if (!started) {
+                    bestEffort { native.close() }
+                    bestEffort { wakee.close() }
+                }
+                if (!connected) {
+                    bestEffort { app.close() }
+                    bestEffort { bridge.close() }
+                }
             }
-            val code = select {
-                bridge.reached.onAwait { null }
-                exit.onAwait { it }
-            }
-            if (code == null) return EternalStream(app, bridge, exit, session, resume)
-            bestEffort { app.close() }
-            bestEffort { bridge.close() }
-            if (code == EternalBridge.INVALID_SESSION) return null
-            throw ConnectFailure(Reason.Unreachable)
         }
 
         /** Runs `etterminal` over SSH, the way the `et` command does, and returns the session id and key. */

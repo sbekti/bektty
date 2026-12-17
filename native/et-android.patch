@@ -70,13 +70,20 @@ Builds the Eternal Terminal 7.1.1 client as an Android JNI library.
      break;
    }
    // The client id is half of the reconnect credential.
-@@ -553,7 +555,8 @@
+@@ -553,7 +555,9 @@
      for (int fd : pfFds) {
        pollSet.watch(fd, true, false);
      }
 -    const set<int> readyFds = pollSet.waitReadable(10);
-+    const set<int> readyFds =
-+        pollSet.waitReadable(watchClient && connection->hasData() ? 0 : 1000);
- 
++    // Reconnect can leave packets in BackedReader without a readable socket.
++    const bool buffered = watchClient && connection->hasData();
++    const set<int> readyFds = pollSet.waitReadable(buffered ? 0 : 1000);
+
      try {
        bool skipServerRead = false;
+@@ -593,4 +597,4 @@
+-      if (!skipServerRead && clientFd > 0 && readyFds.count(clientFd) != 0) {
++      if (!skipServerRead && watchClient && (buffered || readyFds.count(clientFd) != 0)) {
+         VLOG(4) << "Clientfd is selected";
+         // Cap how much we pull from the server so Ctrl+C can be handled
+         // before megabytes of flood are painted. Sequence numbers are

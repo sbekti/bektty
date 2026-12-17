@@ -71,7 +71,6 @@ internal class TmuxWorkspace(
         val command = "tmux -u -CC new-session" + (name?.let { " -A -s ${shellQuote(it)}" } ?: "")
         val stream = if (host.eternalTerminal) {
             val resume = eternal ?: restoring?.let { id -> vault.eternalPasskey(id)?.let { EternalSession(id, it) } }
-            restoring = null
             EternalStream.open(
                 connector,
                 host.eternalTerminalPort,
@@ -81,8 +80,10 @@ internal class TmuxWorkspace(
                 eternalTimeoutMinutes,
                 resume,
                 log
-            )
-                .also { eternal = it.session }
+            ).also {
+                eternal = it.session
+                restoring = null
+            }
         } else {
             SshStream.open(sshClient(), columns, rows, command)
         }

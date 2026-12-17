@@ -8,6 +8,8 @@ import com.bekti.bektty.session.ConnectFailure.Reason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.connectbot.sshlib.AuthResult
@@ -42,9 +44,11 @@ internal class Connector(
 
     // A tunnel through the jump host to the Eternal Terminal port, and the connection it runs on.
     private var eternalTunnel: Pair<SshClient, PortForwarder>? = null
+    private val tunnelLock = Mutex()
 
     // Loopback ports that reach the host's ports over Tailscale, by host port.
     private val tailnetPorts = mutableMapOf<Int, Int>()
+    private var generation = 0L
     private val log = Logger("connect")
 
     /**
@@ -52,7 +56,7 @@ internal class Connector(
      * A server key seen for the first time ends the connection, so the timeouts don't run while the user
      * decides. Once trusted, it connects again.
      */
-    suspend fun connect(): SshClient = withContext(Dispatchers.IO) {
+    suspend fun connect(): SshClient = acquireOnIo(::disconnect) {
         try {
             connectNow()
         } catch (untrusted: UntrustedKey) {
@@ -77,38 +81,53 @@ internal class Connector(
      * Tailscale, or a local tunnel through the jump host, which stays open for reconnecting until the
      * jump connection drops.
      */
-    suspend fun eternalEndpoint(port: Int): Pair<String, Int> {
+    suspend fun eternalEndpoint(port: Int): Pair<String, Int> = tunnelLock.withLock {
         val jumpHost = jumpHost() ?: return tailnetPort(port)?.let { LOOPBACK to it } ?: (host.address to port)
         eternalTunnel?.let { (client, tunnel) ->
             if (client.isAuthenticated && tunnel.isActive) return tunnel.boundHost to tunnel.boundPort
+            eternalTunnel = null
             jump?.disconnect(client)
         }
         val via = jumpConnector(jumpHost).connect()
-        val tunnel = withContext(Dispatchers.IO) { via.localPortForward(0, host.address, port) }
-        if (tunnel == null) {
+        val tunnel = try {
+            withContext(Dispatchers.IO) { via.localPortForward(0, host.address, port) }
+                ?: throw ConnectFailure(Reason.Lost)
+        } catch (failure: Throwable) {
             jump?.disconnect(via)
-            throw ConnectFailure(Reason.Lost)
+            throw failure
         }
         eternalTunnel = via to tunnel
-        return tunnel.boundHost to tunnel.boundPort
+        tunnel.boundHost to tunnel.boundPort
     }
 
     /** Closes the tunnels to the host, when the workspace ends or sleeps. Connecting opens them again. */
     suspend fun release() {
-        synchronized(tailnetPorts) { tailnetPorts.values.toList().also { tailnetPorts.clear() } }
+        synchronized(tailnetPorts) {
+            generation++
+            tailnetPorts.values.toList().also { tailnetPorts.clear() }
+        }
             .forEach(Tailnet::closeForward)
-        jump?.release()
-        val (client, _) = eternalTunnel ?: return
-        eternalTunnel = null
-        jump?.disconnect(client)
+        tunnelLock.withLock {
+            val via = eternalTunnel?.first
+            eternalTunnel = null
+            jump?.disconnect(via)
+            jump?.release()
+        }
     }
 
     /** A loopback port that reaches [port] on the host over Tailscale, or null when the tailnet doesn't. */
     private suspend fun tailnetPort(port: Int): Int? {
-        synchronized(tailnetPorts) { tailnetPorts[port] }?.takeIf(Tailnet::isOpen)?.let { return it }
+        val expected = synchronized(tailnetPorts) {
+            tailnetPorts[port]?.takeIf(Tailnet::isOpen)?.let { return it }
+            generation
+        }
         val local = Tailnet.forward(host.address, port) ?: return null
         // Another connection may have opened one meanwhile. Keep the first.
         val first = synchronized(tailnetPorts) {
+            if (generation != expected) {
+                Tailnet.closeForward(local)
+                throw ConnectFailure(Reason.Lost)
+            }
             tailnetPorts[port]?.takeIf(Tailnet::isOpen).also { if (it == null) tailnetPorts[port] = local }
         }
         if (first != null) {
@@ -126,6 +145,7 @@ internal class Connector(
         return jumpHost
     }
 
+    @Synchronized
     private fun jumpConnector(jumpHost: Host): Connector =
         jump ?: Connector(jumpHost, vault, prompts, through + host.id).also { jump = it }
 

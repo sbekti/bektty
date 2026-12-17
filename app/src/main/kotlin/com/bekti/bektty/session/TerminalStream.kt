@@ -61,23 +61,38 @@ internal class SshStream @VisibleForTesting constructor(private val session: Ssh
         private const val EXIT_STATUS_WAIT_MS = 2_000L
 
         /** Opens a terminal running the login shell, or [command] when given. */
-        suspend fun open(client: SshClient, columns: Int, rows: Int, command: String?): SshStream =
-            withContext(Dispatchers.IO) { openNow(client, columns, rows, command) }
-
-        private suspend fun openNow(client: SshClient, columns: Int, rows: Int, command: String?): SshStream {
-            val session = client.openSession() ?: throw ConnectFailure(ConnectFailure.Reason.Lost)
-            try {
+        suspend fun open(client: SshClient, columns: Int, rows: Int, command: String?): SshStream = SshStream(
+            client.openChannel { session ->
                 check(session.requestPty(TERM, columns, rows)) { "The server refused a terminal" }
                 check(if (command == null) session.requestShell() else session.requestExec(command)) {
                     "The server refused to start the shell"
                 }
-            } catch (failure: Throwable) {
-                session.close()
-                if (failure is CancellationException) throw failure
-                throw ConnectFailure.from(failure)
             }
-            return SshStream(session)
+        )
+    }
+}
+
+internal suspend fun SshClient.openChannel(start: suspend (SshSession) -> Unit): SshSession =
+    acquireOnIo({ it.close() }) {
+        val session = openSession() ?: throw ConnectFailure(ConnectFailure.Reason.Lost)
+        try {
+            start(session)
+            session
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) { bestEffort { session.close() } }
+            throw failure
         }
+    }
+
+/** IO may finish just before cancellation discards its result on the way back to the caller. */
+internal suspend fun <T> acquireOnIo(close: suspend (T) -> Unit, open: suspend () -> T): T {
+    var pending: T? = null
+    try {
+        val result = withContext(Dispatchers.IO) { open().also { pending = it } }
+        pending = null
+        return result
+    } finally {
+        pending?.let { withContext(NonCancellable + Dispatchers.IO) { close(it) } }
     }
 }
 

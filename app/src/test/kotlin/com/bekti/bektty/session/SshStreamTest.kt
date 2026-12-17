@@ -1,8 +1,10 @@
 package com.bekti.bektty.session
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.connectbot.sshlib.SessionExit
 import org.connectbot.sshlib.SshSession
@@ -12,6 +14,19 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class SshStreamTest {
+    @Test fun closesAnIoResourceWhenCancellationWinsTheHandoff() = runTest {
+        val closed = mutableListOf<Int>()
+        val job = launch {
+            acquireOnIo({ value: Int -> closed += value }) {
+                this@launch.cancel()
+                42
+            }
+            fail("A cancelled caller received the resource")
+        }
+        job.join()
+        assertEquals(listOf(42), closed)
+    }
+
     @Test fun endsWhenTheProgramExits() = runTest {
         assertNull(SshStream(EndedSession(SessionExit.Status(0))).read())
     }

@@ -2,6 +2,7 @@ package com.bekti.bektty.rex
 
 import com.bekti.bektty.session.ConnectFailure
 import com.bekti.bektty.session.ConnectFailure.Reason
+import com.bekti.bektty.session.openChannel
 import com.bekti.bektty.session.shellQuote
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
@@ -16,7 +17,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.connectbot.sshlib.SshClient
-import org.connectbot.sshlib.SshSession
 
 /**
  * A byte stream to a Rex server's HTTP endpoint: Rex's own `rex __internal dial-stdio` on an SSH
@@ -54,23 +54,8 @@ internal class RexPipe(
 
         /** Runs `rex __internal dial-stdio` on [client]. The pipe's work runs in [scope]. */
         suspend fun ssh(client: SshClient, scope: CoroutineScope): RexPipe {
-            // sshlib does socket work on the calling thread.
-            var opened: SshSession? = null
-            val session = try {
-                withContext(Dispatchers.IO) {
-                    val session = client.openSession() ?: throw ConnectFailure(Reason.Lost)
-                    opened = session
-                    if (!session.requestExec(
-                            DIAL_STDIO
-                        )
-                    ) {
-                        throw ConnectFailure(Reason.Rex, "The server refused to run rex")
-                    }
-                    session
-                }
-            } catch (failure: Exception) {
-                withContext(NonCancellable + Dispatchers.IO) { opened?.close() }
-                throw failure
+            val session = client.openChannel {
+                if (!it.requestExec(DIAL_STDIO)) throw ConnectFailure(Reason.Rex, "The server refused to run rex")
             }
             val stderr = StringBuilder()
             val errors = scope.launch(Dispatchers.IO) {

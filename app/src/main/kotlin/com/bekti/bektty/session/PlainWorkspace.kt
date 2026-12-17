@@ -13,12 +13,17 @@ import com.bekti.bektty.terminal.TerminalPane
 import com.bekti.bektty.terminal.leaves
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +50,7 @@ internal class PlainWorkspace(
     private var client: SshClient? = null
     private val clientLock = Mutex()
     private val links = mutableMapOf<String, Link>()
+    private val attaching = mutableMapOf<String, Job>()
     private val readers = mutableMapOf<String, Job>()
     private val layouts = mutableMapOf<String, LocalLayout>()
 
@@ -76,7 +82,10 @@ internal class PlainWorkspace(
         if (tabs.isEmpty()) select(addTab(LocalLayout.Pane(id())))
         // Every pane without a stream: all of them the first time, the dropped ones after that.
         for (tab in tabs.toList()) {
-            for (pane in tab.panes.values) if (pane.id !in links) attach(pane)
+            for (pane in tab.panes.values) {
+                attaching[pane.id]?.join()
+                if (pane.id !in links && !pane.terminal.closed) attach(pane)
+            }
         }
     }
 
@@ -125,18 +134,23 @@ internal class PlainWorkspace(
                 eternalTimeoutMinutes,
                 resume,
                 log
-            ).also {
-                eternal[pane.id] = it.session
-                restoring -= pane.id
-                save()
-            }
+            )
         } else {
             SshStream.open(sshClient(), columns, rows, null)
         }
         // The pane may have closed, or another attach have finished first, while the stream opened.
-        if (tabs.none { it.panes[pane.id] === pane } || pane.id in links) {
+        if (!currentCoroutineContext().isActive || ended || pane.terminal.closed || pane.id in links) {
             stream.close()
+            if (stream is EternalStream && !stream.resumed) {
+                EternalStream.kill(connector, host.eternalTerminalPort, stream.session)
+            }
+            currentCoroutineContext().ensureActive()
             return
+        }
+        if (stream is EternalStream) {
+            eternal[pane.id] = stream.session
+            restoring -= pane.id
+            save()
         }
         val link = link(stream) { failed ->
             // A live SSH session may still be running a program. Never replace it on a write error alone.
@@ -161,12 +175,16 @@ internal class PlainWorkspace(
             try {
                 while (true) {
                     if (holding.value) holding.first { !it }
-                    pane.receive(stream.read() ?: break)
+                    val bytes = stream.read() ?: break
+                    ensureActive()
+                    pane.receive(bytes)
                 }
+                ensureActive()
                 exited(pane.id)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
+                ensureActive()
                 detach(pane.id, byReader = true)
                 droppedPanes += pane.id
                 if (!host.eternalTerminal) client = null
@@ -202,6 +220,7 @@ internal class PlainWorkspace(
 
     /** Closes pane [paneId] and stops its shell, which an Eternal Terminal session would otherwise keep. */
     private suspend fun stop(paneId: String) {
+        attaching[paneId]?.cancel()
         detach(paneId)
         eternal.remove(paneId)?.let { EternalStream.kill(connector, host.eternalTerminalPort, it) }
     }
@@ -250,16 +269,22 @@ internal class PlainWorkspace(
     }
 
     private fun attachLater(paneId: String) {
-        scope.launch {
-            val pane = tabs.firstNotNullOfOrNull { it.panes[paneId] } ?: return@launch
+        if (ended || status == Status.Asleep) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                val pane = tabs.firstNotNullOfOrNull { it.panes[paneId] } ?: return@launch
                 attach(pane)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
+                ensureActive()
                 dropped(ConnectFailure.from(error))
+            } finally {
+                attaching.remove(paneId)
             }
         }
+        attaching[paneId] = job
+        job.start()
     }
 
     override fun closeTab(tab: Tab) {
@@ -348,6 +373,9 @@ internal class PlainWorkspace(
     }
 
     override suspend fun close() = withContext(NonCancellable) {
+        val pending = attaching.values.toList()
+        pending.forEach { it.cancel() }
+        pending.joinAll()
         // Shells end with the connection, so each pane gets a new one, below the old one's screen.
         if (!host.eternalTerminal) droppedPanes += links.keys
         links.keys.toList().forEach { detach(it) }

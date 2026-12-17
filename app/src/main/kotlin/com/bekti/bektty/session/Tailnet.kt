@@ -11,6 +11,7 @@ import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +57,7 @@ object Tailnet {
     // Once the device has been locked for OFFLINE_DELAY_MS with nothing using the tailnet, the node goes
     // offline and stops waking the device, keeping its sign-in. The delay lets connections that just
     // closed tell their servers. The node comes back on unlock, or when a connection needs it.
+    @OptIn(ExperimentalCoroutinesApi::class)
     private val online = combine(locked, forwards, opening) { locked, forwards, opening ->
         !locked || forwards.isNotEmpty() || opening > 0
     }
@@ -151,10 +153,10 @@ object Tailnet {
      * the tailnet doesn't reach [address] (see native/tailscale/routing). While the node is still
      * connecting, as just after the app starts, this waits for it. Close the port with [closeForward].
      */
-    internal suspend fun forward(address: String, port: Int): Int? = withContext(Dispatchers.IO) {
+    internal suspend fun forward(address: String, port: Int): Int? {
         opening.update { it + 1 }
         try {
-            open(address, port)
+            return acquireOnIo({ it?.let(::closeForward) }) { open(address, port) }
         } finally {
             opening.update { it - 1 }
         }

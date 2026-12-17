@@ -2,11 +2,10 @@ Fixes in sshlib 0.6.11 that BekTTY builds with (third_party/sshlib/fetch).
 
 - Local and SOCKS forwards made a socket selector and never closed it, even when binding failed. Each
   one left a coroutine polling twice a second for as long as the app ran. The forwarder now closes it
-  when it stops.
+  even if stopping a channel fails.
 - A transport whose connection had already failed skipped closing its socket and selector, because
-  flushing threw first. The rest of the close now runs anyway.
+  flushing threw first. Failed connects and closes now release all three resources.
 
-diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt b/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt
 --- a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt
 +++ b/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt
 @@ -40,6 +40,7 @@
@@ -29,7 +28,7 @@ diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwar
 +                throw e
 +            }
              val actualAddress = serverSocket.localAddress.toJavaAddress() as InetSocketAddress
- 
+
              val handler = Socks5Handler(authenticator)
 @@ -62,6 +68,7 @@
                  connection,
@@ -39,14 +38,31 @@ diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwar
                  actualAddress.hostString,
                  actualAddress.port,
              )
-@@ -145,5 +152,6 @@
+@@ -137,13 +144,17 @@
+         if (!_isActive) return
+         _isActive = false
+
+-        acceptJob?.cancelAndJoin()
+-        synchronized(dataForwarders) {
+-            dataForwarders.toList()
+-        }.forEach { it.stop() }
+-
          try {
-             serverSocket.close()
-         } catch (_: Exception) {}
-+        selectorManager.close()
+-            serverSocket.close()
+-        } catch (_: Exception) {}
++            acceptJob?.cancelAndJoin()
++            synchronized(dataForwarders) {
++                dataForwarders.toList()
++            }.forEach { it.stop() }
++        } finally {
++            try {
++                serverSocket.close()
++            } finally {
++                selectorManager.close()
++            }
++        }
      }
  }
-diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt b/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt
 --- a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt
 +++ b/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt
 @@ -40,6 +40,7 @@
@@ -69,7 +85,7 @@ diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarde
 +                throw e
 +            }
              val actualAddress = serverSocket.localAddress.toJavaAddress() as InetSocketAddress
- 
+
              val forwarder = LocalPortForwarder(
 @@ -63,6 +69,7 @@
                  remoteHost,
@@ -79,25 +95,82 @@ diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarde
                  actualAddress.hostString,
                  actualAddress.port,
              )
-@@ -132,5 +139,6 @@
+@@ -124,13 +131,17 @@
+         if (!_isActive) return
+         _isActive = false
+
+-        acceptJob?.cancelAndJoin()
+-        synchronized(dataForwarders) {
+-            dataForwarders.toList()
+-        }.forEach { it.stop() }
+-
          try {
-             serverSocket.close()
-         } catch (_: Exception) {}
-+        selectorManager.close()
+-            serverSocket.close()
+-        } catch (_: Exception) {}
++            acceptJob?.cancelAndJoin()
++            synchronized(dataForwarders) {
++                dataForwarders.toList()
++            }.forEach { it.stop() }
++        } finally {
++            try {
++                serverSocket.close()
++            } finally {
++                selectorManager.close()
++            }
++        }
      }
  }
-diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt b/sshlib/src/main/kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt
 --- a/sshlib/src/main/kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt
 +++ b/sshlib/src/main/kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt
-@@ -246,10 +246,10 @@
+@@ -148,12 +148,10 @@
+             readChannel = socket!!.openReadChannel()
+             writeChannel = socket!!.openWriteChannel(autoFlush = false)
+         } catch (e: TransportException) {
+-            selectorManager?.close()
+-            selectorManager = null
++            releaseSocket()
+             throw e
+         } catch (e: Exception) {
+-            selectorManager?.close()
+-            selectorManager = null
++            releaseSocket()
+             throw TransportException("Failed to connect to $host:$port", e)
+         }
+     }
+@@ -246,15 +244,28 @@
      override suspend fun close() {
          try {
              writeChannel?.flushAndClose()
+-            readChannel?.cancel()
+-            socket?.close()
+-            selectorManager?.close()
+         } finally {
+-            writeChannel = null
+-            readChannel = null
+-            socket = null
+-            remoteAddress = null
+-            selectorManager = null
++            releaseSocket()
++        }
++    }
++
++    private fun releaseSocket() {
++        val reader = readChannel
++        val connection = socket
++        val selector = selectorManager
++        writeChannel = null
++        readChannel = null
++        socket = null
++        remoteAddress = null
++        selectorManager = null
++        try {
++            reader?.cancel()
 +        } finally {
-             readChannel?.cancel()
-             socket?.close()
-             selectorManager?.close()
--        } finally {
-             writeChannel = null
-             readChannel = null
-             socket = null
++            try {
++                connection?.close()
++            } finally {
++                selector?.close()
++            }
+         }
+     }
+ }

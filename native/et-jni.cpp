@@ -18,11 +18,6 @@ class AndroidConsole final : public et::Console {
     grid_ = env->GetMethodID(env->GetObjectClass(bridge), "windowGrid", "()J");
   }
 
-  ~AndroidConsole() override {
-    close(fd_);
-    close(wake_);
-  }
-
   std::optional<et::TerminalInfo> getTerminalInfo() override {
     const auto value = static_cast<uint64_t>(env_->CallLongMethod(bridge_, grid_));
     et::TerminalInfo result;
@@ -60,6 +55,7 @@ class AndroidConsole final : public et::Console {
   }
 
  private:
+  // The client thread owns both descriptors until run() returns.
   const int fd_;
   const int wake_;
   JNIEnv* const env_;
