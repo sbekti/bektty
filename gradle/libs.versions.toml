@@ -18,7 +18,14 @@ material3-adaptive = "1.3.0"
 datastore = "1.3.0"
 coroutines = "1.11.0"
 serialization = "1.13.0"
+# sshlib is built from source with a patch (third_party/sshlib). These are its dependencies at its release.
 sshlib = "0.6.11"
+kstatemachine = "0.39.1"
+slf4j = "2.0.20"
+tink = "1.24.0"
+kyber = "2.1.0"
+keccak = "2.5.1"
+jbcrypt = "1.0.2"
 # Ktor's byte channels and WebSocket framing, at the version sshlib already uses.
 ktor = "3.6.2"
 junit = "4.13.2"
@@ -41,10 +48,18 @@ androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-ru
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-navigation3 = { module = "androidx.lifecycle:lifecycle-viewmodel-navigation3", version.ref = "lifecycle" }
 androidx-datastore = { module = "androidx.datastore:datastore", version.ref = "datastore" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
-connectbot-sshlib = { module = "org.connectbot.sshlib:sshlib", version.ref = "sshlib" }
+sshlib-protocol = { module = "org.connectbot.sshlib:protocol", version.ref = "sshlib" }
+kstatemachine = { module = "io.github.nsk90:kstatemachine-jvm", version.ref = "kstatemachine" }
+ktor-network = { module = "io.ktor:ktor-network", version.ref = "ktor" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+tink = { module = "com.google.crypto.tink:tink", version.ref = "tink" }
+kyber = { module = "asia.hombre:kyber-jvm", version.ref = "kyber" }
+keccak = { module = "asia.hombre:keccak-jvm", version.ref = "keccak" }
+jbcrypt = { module = "org.connectbot:jbcrypt", version.ref = "jbcrypt" }
 ktor-io = { module = "io.ktor:ktor-io", version.ref = "ktor" }
 ktor-websockets = { module = "io.ktor:ktor-websockets", version.ref = "ktor" }
 junit = { module = "junit:junit", version.ref = "junit" }

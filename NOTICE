@@ -28,7 +28,8 @@ This product includes software from these projects:
     github.com/google/btree, github.com/pires/go-proxyproto, and go4.org/mem.
   Exact versions are in native/tailscale/go.mod. The Go standard library is
   under the BSD 3-Clause License.
-- ConnectBot sshlib (https://github.com/connectbot/sshlib), Apache License 2.0.
+- ConnectBot sshlib 0.6.11 (https://github.com/connectbot/sshlib), Apache License 2.0,
+  built from source with the changes in third_party/sshlib/sshlib.patch.
 - Ktor's I/O and WebSockets (https://github.com/ktorio/ktor), Apache License 2.0.
 - Material Symbols (https://fonts.google.com/icons), Apache License 2.0.
 - JetBrains Mono NL Nerd Font Mono, Nerd Fonts 3.5.1

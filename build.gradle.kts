@@ -12,7 +12,7 @@ spotless {
         ktlint(libs.versions.ktlint.get())
     }
     kotlinGradle {
-        target("*.gradle.kts", "*/*.gradle.kts")
+        target("*.gradle.kts", "*/*.gradle.kts", "third_party/*/*.gradle.kts")
         ktlint(libs.versions.ktlint.get())
     }
 }

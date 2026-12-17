@@ -1,0 +1,103 @@
+Fixes in sshlib 0.6.11 that BekTTY builds with (third_party/sshlib/fetch).
+
+- Local and SOCKS forwards made a socket selector and never closed it, even when binding failed. Each
+  one left a coroutine polling twice a second for as long as the app ran. The forwarder now closes it
+  when it stops.
+- A transport whose connection had already failed skipped closing its socket and selector, because
+  flushing threw first. The rest of the close now runs anyway.
+
+diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt b/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt
+--- a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt
++++ b/sshlib/src/main/kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt
+@@ -40,6 +40,7 @@
+     private val connection: SshConnection,
+     private val socks5Handler: Socks5Handler,
+     private val serverSocket: ServerSocket,
++    private val selectorManager: SelectorManager,
+     override val boundHost: String,
+     override val boundPort: Int,
+ ) : PortForwarder {
+@@ -53,7 +54,12 @@
+             authenticator: Socks5Authenticator? = null,
+         ): DynamicPortForwarder {
+             val selectorManager = SelectorManager(Dispatchers.IO)
+-            val serverSocket = aSocket(selectorManager).tcp().bind(bindAddress.hostString, bindAddress.port)
++            val serverSocket = try {
++                aSocket(selectorManager).tcp().bind(bindAddress.hostString, bindAddress.port)
++            } catch (e: Throwable) {
++                selectorManager.close()
++                throw e
++            }
+             val actualAddress = serverSocket.localAddress.toJavaAddress() as InetSocketAddress
+ 
+             val handler = Socks5Handler(authenticator)
+@@ -62,6 +68,7 @@
+                 connection,
+                 handler,
+                 serverSocket,
++                selectorManager,
+                 actualAddress.hostString,
+                 actualAddress.port,
+             )
+@@ -145,5 +152,6 @@
+         try {
+             serverSocket.close()
+         } catch (_: Exception) {}
++        selectorManager.close()
+     }
+ }
+diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt b/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt
+--- a/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt
++++ b/sshlib/src/main/kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt
+@@ -40,6 +40,7 @@
+     private val remoteHost: String,
+     private val remotePort: Int,
+     private val serverSocket: ServerSocket,
++    private val selectorManager: SelectorManager,
+     override val boundHost: String,
+     override val boundPort: Int,
+ ) : PortForwarder {
+@@ -54,7 +55,12 @@
+             remotePort: Int,
+         ): LocalPortForwarder {
+             val selectorManager = SelectorManager(Dispatchers.IO)
+-            val serverSocket = aSocket(selectorManager).tcp().bind(bindAddress.hostString, bindAddress.port)
++            val serverSocket = try {
++                aSocket(selectorManager).tcp().bind(bindAddress.hostString, bindAddress.port)
++            } catch (e: Throwable) {
++                selectorManager.close()
++                throw e
++            }
+             val actualAddress = serverSocket.localAddress.toJavaAddress() as InetSocketAddress
+ 
+             val forwarder = LocalPortForwarder(
+@@ -63,6 +69,7 @@
+                 remoteHost,
+                 remotePort,
+                 serverSocket,
++                selectorManager,
+                 actualAddress.hostString,
+                 actualAddress.port,
+             )
+@@ -132,5 +139,6 @@
+         try {
+             serverSocket.close()
+         } catch (_: Exception) {}
++        selectorManager.close()
+     }
+ }
+diff -ru a/sshlib/src/main/kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt b/sshlib/src/main/kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt
+--- a/sshlib/src/main/kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt
++++ b/sshlib/src/main/kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt
+@@ -246,10 +246,10 @@
+     override suspend fun close() {
+         try {
+             writeChannel?.flushAndClose()
++        } finally {
+             readChannel?.cancel()
+             socket?.close()
+             selectorManager?.close()
+-        } finally {
+             writeChannel = null
+             readChannel = null
+             socket = null
