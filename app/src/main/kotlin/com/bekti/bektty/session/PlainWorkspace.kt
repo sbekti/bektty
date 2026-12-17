@@ -157,7 +157,7 @@ internal class PlainWorkspace(
             restoring -= pane.id
             save()
         }
-        val link = link(stream) { failed ->
+        val link = link(stream) { failed, _ ->
             // A live SSH session may still be running a program. Never replace it on a write error alone.
             val connected = owner != null && client === owner && answersProbe()
             if (links[pane.id] !== failed) return@link false

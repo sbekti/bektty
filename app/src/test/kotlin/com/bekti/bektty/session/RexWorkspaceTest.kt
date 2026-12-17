@@ -80,12 +80,28 @@ class RexWorkspaceTest {
         until { ended == 1 }
     }
 
-    @Test fun aWriteFailureRecoversEvenWhenTheControlSocketStillAnswers() = test {
+    @Test fun aRefusedWriteKeepsTheConnectionAndTakesTheNextKeys() = test {
         val workspace = workspace(SavedWorkspace(host.id, session = "session:1"))
         workspace.start()
         until { workspace.status == Status.Connected }
         val pane = workspace.tabs.single().panes.getValue("b1")
         rex.rejectNextWrite = true
+        pane.type("first")
+        until { workspace.inputIssue == InputIssue.Uncertain }
+        pane.type("second")
+        until { rex.written.isNotEmpty() }
+        assertEquals(listOf(1 to "second"), rex.written)
+        assertEquals(1, rex.connections)
+        workspace.disconnect()
+        until { ended == 1 }
+    }
+
+    @Test fun aWriteThatLosesTheConnectionReconnectsAndSendsOnlyNewInput() = test {
+        val workspace = workspace(SavedWorkspace(host.id, session = "session:1"))
+        workspace.start()
+        until { workspace.status == Status.Connected }
+        val pane = workspace.tabs.single().panes.getValue("b1")
+        rex.dropOnNextWrite = true
         pane.type("first")
         until { workspace.status == Status.Connected && rex.connections == 2 }
         assertEquals(InputIssue.Uncertain, workspace.inputIssue)

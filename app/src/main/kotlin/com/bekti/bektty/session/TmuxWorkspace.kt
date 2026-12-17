@@ -87,7 +87,7 @@ internal class TmuxWorkspace(
         } else {
             SshStream.open(sshClient(), columns, rows, command)
         }
-        val link = link(stream) { failed ->
+        val link = link(stream) { failed, _ ->
             if (this.link === failed) dropped(ConnectFailure(Reason.Lost, "tmux write failed"))
             false
         }

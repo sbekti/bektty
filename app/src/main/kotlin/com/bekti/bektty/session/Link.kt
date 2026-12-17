@@ -2,7 +2,6 @@ package com.bekti.bektty.session
 
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -22,7 +21,7 @@ internal class Link(
     private val stream: TerminalInput,
     private val scope: CoroutineScope,
     private val report: (InputIssue) -> Unit,
-    private val recover: suspend (Link) -> Boolean,
+    private val recover: suspend (Link, Exception) -> Boolean,
     private val writeContext: CoroutineContext = Dispatchers.IO
 ) {
     private val queue = ArrayDeque<ByteArray>()
@@ -42,10 +41,7 @@ internal class Link(
         }
         pendingBytes += bytes.size
         queue.addLast(bytes)
-        if (writer?.isActive != true) {
-            writer = scope.launch(start = CoroutineStart.LAZY) { flush() }
-            writer?.start()
-        }
+        if (writer?.isActive != true) writer = scope.launch { flush() }
         return true
     }
 
@@ -59,7 +55,7 @@ internal class Link(
                 accepting = false
                 discard()
                 report(InputIssue.Uncertain)
-                accepting = recover(this)
+                accepting = recover(this, failure)
                 return
             }
             pendingBytes -= batch.size

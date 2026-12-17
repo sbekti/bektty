@@ -116,11 +116,11 @@ abstract class Workspace internal constructor(
 
     internal var inputIssue by mutableStateOf<InputIssue?>(null)
 
-    internal fun link(stream: TerminalInput, recover: suspend (Link) -> Boolean) =
-        Link(stream, scope, ::reportInput, recover = { failed ->
+    internal fun link(stream: TerminalInput, recover: suspend (Link, Exception) -> Boolean) =
+        Link(stream, scope, ::reportInput, recover = { failed, failure ->
             // Initial resize and attach commands can fail before open() has returned.
             connecting?.join()
-            recover(failed)
+            recover(failed, failure)
         })
 
     internal fun send(link: Link?, bytes: ByteArray) {

@@ -33,6 +33,7 @@ internal class FakeRex(private val scope: CoroutineScope) {
     var pipeCloses = 0
     val resumes = mutableListOf<Boolean>()
     var rejectNextWrite = false
+    var dropOnNextWrite = false
 
     /** Holds the answer to every write until completed, as a slow or dropping connection does. */
     var holdWrites: CompletableDeferred<Unit>? = null
@@ -144,6 +145,11 @@ internal class FakeRex(private val scope: CoroutineScope) {
                         rejectNextWrite = false
                         sendText(output, """{"type":"response","id":"$id","error":{"code":"internal"}}""")
                         continue
+                    }
+                    if (dropOnNextWrite) {
+                        dropOnNextWrite = false
+                        output.cancel(IOException("dropped"))
+                        return
                     }
                     holdWrites?.await()
                     val args = (call["payload"] as JsonObject).getValue("args").jsonObject

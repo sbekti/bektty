@@ -96,7 +96,13 @@ internal class RexWorkspace(
         val current: Boolean get() = connection === this
 
         fun input(blockId: String): Link = inputs.getOrPut(blockId) {
-            link(RexInput(this, blockId)) { failed ->
+            link(RexInput(this, blockId)) { failed, failure ->
+                // Rex answered and refused, as for a block that just closed, so the connection still works.
+                // The view refreshes on its own, so typing goes on meanwhile.
+                if (failure is RexError) {
+                    scope.launch { refreshView(this@Connection) }
+                    return@link true
+                }
                 if (current && inputs[blockId] === failed) dropped(ConnectFailure(Reason.Lost, "Rex write failed"))
                 false
             }

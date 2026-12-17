@@ -32,7 +32,7 @@ class LinkTest {
     }
 
     private fun TestScope.link(recovered: Boolean = false) =
-        Link(stream, this, issues::add, { recovered }, StandardTestDispatcher(testScheduler))
+        Link(stream, this, issues::add, { _, _ -> recovered }, StandardTestDispatcher(testScheduler))
 
     @Test fun acceptsOnlyFreshInputAfterRecovery() = runTest {
         val link = link(recovered = true)
