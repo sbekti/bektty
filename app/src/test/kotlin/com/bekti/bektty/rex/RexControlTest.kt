@@ -107,6 +107,14 @@ class RexControlTest {
         assertEquals("not_found", (failing.await() as RexError).code)
     }
 
+    @Test fun refusesALimitThatCannotCarryOneUnicodeCharacter() = runTest {
+        val opening = async { runCatching { RexControl.open(pipe, "1.0", null, backgroundScope) }.exceptionOrNull() }
+        answerHandshake()
+        readJson()
+        sendJson("""{"type":"welcome","limits":{"max_message_bytes":1030}}""")
+        assertEquals(ConnectFailure.Reason.Rex, (opening.await() as ConnectFailure).reason)
+    }
+
     @Test fun saysWhyRexRefusedTheConnection() = runTest {
         val opening =
             async { runCatching { RexControl.open(pipe, "1.0", null, backgroundScope) }.exceptionOrNull() }

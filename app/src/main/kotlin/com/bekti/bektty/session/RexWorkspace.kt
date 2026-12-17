@@ -601,11 +601,14 @@ internal class RexWorkspace(
         // Each write waits for Rex's answer: Rex runs block methods side by side, so writes must not overlap.
         override suspend fun write(bytes: ByteArray) {
             val text = bytes.decodeToString()
-            // Each character takes at most six bytes once escaped in JSON, and the rest of the request fits
-            // in what is left of Rex's limit on one message.
-            val partChars = (connection.control.welcome.maxMessageBytes - REQUEST_OVERHEAD_BYTES) / JSON_ESCAPE_BYTES
-            for (part in text.parts(partChars)) {
+            val limit = connection.control.welcome.writeChars
+            var start = 0
+            while (start < text.length) {
+                var end = minOf(start + limit, text.length)
+                if (end < text.length && text[end - 1].isHighSurrogate()) end--
+                val part = text.substring(start, end)
                 blockCall(connection.control, blockId, "write") { put("data", part) }
+                start = end
             }
         }
 
@@ -829,22 +832,8 @@ internal class RexWorkspace(
         // Under Rex's limit on one reply, which is at least 64 KiB.
         const val MAX_REPLY_BYTES = 49_152
 
-        const val JSON_ESCAPE_BYTES = 6
-        const val REQUEST_OVERHEAD_BYTES = 1_024
-
         /** A window or split with one new shell. */
         val SHELL = buildJsonObject { putJsonObject("block") { put("flavor", "com.superlogical.terminal.shell") } }
-
-        /** This text in parts of at most [chars] characters, without splitting a surrogate pair. */
-        fun String.parts(chars: Int): Sequence<String> = sequence {
-            var start = 0
-            while (start < length) {
-                var end = minOf(start + chars, length)
-                if (end < length && this@parts[end - 1].isHighSurrogate()) end--
-                yield(substring(start, end))
-                start = end
-            }
-        }
     }
 }
 

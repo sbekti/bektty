@@ -33,7 +33,21 @@ internal data class Welcome(
     /** Whether this connection continued the client of the token it sent. */
     val resumed: Boolean,
     val maxMessageBytes: Int
-)
+) {
+    init {
+        // A chunk must always have room for a complete surrogate pair after JSON escaping.
+        if (maxMessageBytes < REQUEST_OVERHEAD_BYTES + 2 * JSON_ESCAPE_BYTES) {
+            throw ConnectFailure(Reason.Rex, "Rex advertised too small a message limit")
+        }
+    }
+
+    val writeChars = (maxMessageBytes - REQUEST_OVERHEAD_BYTES) / JSON_ESCAPE_BYTES
+
+    private companion object {
+        const val JSON_ESCAPE_BYTES = 6
+        const val REQUEST_OVERHEAD_BYTES = 1_024
+    }
+}
 
 /**
  * Rex's control connection: JSON requests, their responses, and the server's events, as the

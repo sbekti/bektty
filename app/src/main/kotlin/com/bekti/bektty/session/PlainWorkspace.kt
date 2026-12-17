@@ -87,6 +87,10 @@ internal class PlainWorkspace(
                 if (pane.id !in links && !pane.terminal.closed) attach(pane)
             }
         }
+        // An earlier pane may have dropped while a later one was opening.
+        if (tabs.any { tab -> tab.panes.keys.any { it !in links && it !in attaching } }) {
+            throw ConnectFailure(ConnectFailure.Reason.Lost)
+        }
     }
 
     private fun addTab(layout: LocalLayout): Tab {
@@ -123,7 +127,8 @@ internal class PlainWorkspace(
     private suspend fun attach(pane: TerminalPane) {
         val columns = pane.terminal.columns
         val rows = pane.terminal.rows
-        val stream = if (host.eternalTerminal) {
+        val owner = if (host.eternalTerminal) null else sshClient()
+        val stream = if (owner == null) {
             val resume = eternal[pane.id] ?: savedSession(pane.id)
             EternalStream.open(
                 connector,
@@ -136,7 +141,7 @@ internal class PlainWorkspace(
                 log
             )
         } else {
-            SshStream.open(sshClient(), columns, rows, null)
+            SshStream.open(owner, columns, rows, null)
         }
         // The pane may have closed, or another attach have finished first, while the stream opened.
         if (!currentCoroutineContext().isActive || ended || pane.terminal.closed || pane.id in links) {
@@ -154,15 +159,14 @@ internal class PlainWorkspace(
         }
         val link = link(stream) { failed ->
             // A live SSH session may still be running a program. Never replace it on a write error alone.
-            val healthy = stream is SshStream && stream.isOpen && client != null && answersProbe() && stream.isOpen
+            val connected = owner != null && client === owner && answersProbe()
             if (links[pane.id] !== failed) return@link false
-            if (!healthy) {
-                detach(pane.id)
-                droppedPanes += pane.id
-                if (!host.eternalTerminal) client = null
-                dropped(ConnectFailure(ConnectFailure.Reason.Lost, "Terminal write failed"))
+            if (connected && client === owner && stream is SshStream && stream.isOpen) return@link true
+            if (!connected && owner != null && client === owner) reset()
+            if (links[pane.id] === failed) {
+                lost(pane.id, ConnectFailure(ConnectFailure.Reason.Lost, "Terminal write failed"))
             }
-            healthy
+            false
         }
         links[pane.id] = link
         if (droppedPanes.remove(pane.id)) pane.receive("\r\n".toByteArray())
@@ -185,12 +189,15 @@ internal class PlainWorkspace(
                 throw cancel
             } catch (error: Exception) {
                 ensureActive()
-                detach(pane.id, byReader = true)
-                droppedPanes += pane.id
-                if (!host.eternalTerminal) client = null
-                dropped(ConnectFailure.from(error))
+                if (links[pane.id] === link) lost(pane.id, ConnectFailure.from(error), byReader = true)
             }
         }
+    }
+
+    private suspend fun lost(paneId: String, failure: ConnectFailure, byReader: Boolean = false) {
+        droppedPanes += paneId
+        detach(paneId, byReader)
+        dropped(failure)
     }
 
     private suspend fun savedSession(paneId: String): EternalSession? {
@@ -200,7 +207,9 @@ internal class PlainWorkspace(
 
     // One connection for every pane, even when several open at once.
     private suspend fun sshClient(): SshClient = clientLock.withLock {
-        client ?: connector.connect().also { client = it }
+        client?.takeIf { it.isAuthenticated }?.let { return it }
+        reset()
+        connector.connect().also { client = it }
     }
 
     /** Closes pane [paneId]'s stream. Its own reader passes [byReader] so it isn't canceled midway. */
@@ -349,13 +358,18 @@ internal class PlainWorkspace(
     override suspend fun probe(): Boolean {
         if (host.eternalTerminal) return true
         val client = client ?: return true
-        return withContext(Dispatchers.IO) { client.ping() } !is PingResult.Failure
+        return when (withContext(Dispatchers.IO) { client.ping() }) {
+            is PingResult.Success -> true
+            PingResult.NotSupported -> client.isAuthenticated
+            PingResult.NotAuthenticated, is PingResult.Failure -> false
+        }
     }
 
     // Closing the connection ends each pane's stream, which then reconnects as after any drop.
     override suspend fun reset() {
-        connector.disconnect(client)
+        val previous = client
         client = null
+        connector.disconnect(previous)
     }
 
     override suspend fun stopRemote() {
@@ -379,8 +393,7 @@ internal class PlainWorkspace(
         // Shells end with the connection, so each pane gets a new one, below the old one's screen.
         if (!host.eternalTerminal) droppedPanes += links.keys
         links.keys.toList().forEach { detach(it) }
-        connector.disconnect(client)
-        client = null
+        reset()
     }
 
     private fun id() = "$PREFIX${nextId++}"
