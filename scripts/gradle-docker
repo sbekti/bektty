@@ -5,9 +5,8 @@
 # installed app signed with the real one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-image=bektty-build:5
+image=$(scripts/build-image)
 signing="${XDG_DATA_HOME:-$HOME/.local/share}/bektty"
-docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" .
 if [[ ! -f "$signing/signing.p12" ]]; then
     if [[ "${CREATE_SIGNING_KEY:-}" != 1 ]]; then
         echo "No signing key in $signing. Restore it from its backup, or set CREATE_SIGNING_KEY=1." >&2

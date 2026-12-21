@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Builds the pinned build image when it is missing, and prints its name. The name comes from the Dockerfile's
+# contents, so a changed toolchain always gets a fresh image.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image="bektty-build:$(sha256sum Dockerfile | cut -c1-12)"
+docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" . >&2
+echo "$image"
