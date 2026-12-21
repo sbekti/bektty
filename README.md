@@ -14,13 +14,13 @@ signing certificate has this SHA-256 fingerprint, and do not install it if the
 fingerprint differs:
 
 ```sh
-apksigner verify --print-certs bektty-0.31.0.apk
+apksigner verify --print-certs bektty-0.31.1.apk
 ```
 
 SHA-256: `d2:dc:3c:cd:17:8a:5c:68:76:3f:c8:f9:83:c9:c6:51:78:c4:62:2a:5a:30:1a:e8:b5:6f:02:16:4d:66:70:63`
 
 To check that an APK was built from this repository by its release workflow,
-run `gh attestation verify bektty-0.31.0.apk -R sbekti/bektty`.
+run `gh attestation verify bektty-0.31.1.apk -R sbekti/bektty`.
 
 ## What it does
 
@@ -253,7 +253,7 @@ key.
 
 CI builds the release APK with a throwaway key on every push to `main` and
 every pull request, and keeps it as a build artifact. Pushing a tag such as
-`v0.31.0` that matches `versionName` publishes a release signed with the BekTTY
+`v0.31.1` that matches `versionName` publishes a release signed with the BekTTY
 key. CI reads the key from the `SIGNING_KEY` (the base64 `signing.p12`) and
 `SIGNING_PASSWORD` secrets of the `release` environment, which only `v*` tags
 can use. It checks the APK's certificate against the fingerprint above and
