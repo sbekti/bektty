@@ -634,7 +634,7 @@ class TerminalView(context: Context) : View(context) {
         leafAt(x, y)?.let { return it.id }
         val column = ((x - inset) / cellWidth).toInt()
         val row = ((y - inset) / cellHeight).toInt()
-        return tree?.leaves()?.minByOrNull { leaf ->
+        return leaves.minByOrNull { leaf ->
             // A tap on a divider or the margin goes to the nearest pane.
             val r = leaf.rect
             abs(column - (r.x + r.columns / 2)) + abs(row - (r.y + r.rows / 2))
@@ -642,15 +642,14 @@ class TerminalView(context: Context) : View(context) {
     }
 
     /** The pane under a point, if any. */
-    private fun leafAt(x: Float, y: Float): SplitTree.Leaf? =
-        tree?.leaves()?.firstOrNull { bounds(it.rect).contains(x, y) }
+    private fun leafAt(x: Float, y: Float): SplitTree.Leaf? = leaves.firstOrNull { bounds(it.rect).contains(x, y) }
 
     /**
      * The cell of pane [paneId] under a point, clamped to the pane. tmux resizes a pane's terminal
      * before the new layout reaches this view, so clamp to the terminal's screen too.
      */
     private fun cellAt(paneId: String, x: Float, y: Float): Cell? {
-        val leaf = tree?.leaves()?.firstOrNull { it.id == paneId } ?: return null
+        val leaf = leaves.firstOrNull { it.id == paneId } ?: return null
         val pane = panes[paneId] ?: return null
         val r = leaf.rect
         val columns = minOf(r.columns, pane.terminal.columns)
@@ -688,7 +687,7 @@ class TerminalView(context: Context) : View(context) {
         if (!handles) return null
         val reach = HANDLE_REACH_DP * density
         val radius = HANDLE_RADIUS_DP * density
-        for (leaf in tree?.leaves().orEmpty()) {
+        for (leaf in leaves) {
             val pane = panes[leaf.id] ?: continue
             val selection = pane.selection ?: continue
             for ((cell, fixed) in listOf(selection.start to selection.end, selection.end to selection.start)) {
@@ -1134,7 +1133,7 @@ class TerminalView(context: Context) : View(context) {
     private fun selectionBounds(): RectF? {
         val pane = selected() ?: return null
         val selection = pane.selection ?: return null
-        val leaf = tree?.leaves()?.firstOrNull { it.id == pane.id } ?: return null
+        val leaf = leaves.firstOrNull { it.id == pane.id } ?: return null
         val r = leaf.rect
         val first = (selection.start.row + pane.scrollback).coerceIn(0, r.rows - 1)
         val last = (selection.end.row + pane.scrollback).coerceIn(0, r.rows - 1)

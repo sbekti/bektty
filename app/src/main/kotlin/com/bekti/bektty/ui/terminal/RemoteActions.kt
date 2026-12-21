@@ -211,7 +211,6 @@ private fun ForwardRow(forward: Forward, onCopy: (String) -> Unit, onRemove: () 
     val address = forward.local?.let { "localhost:$it" }
     val stop = stringResource(R.string.port_stop, portAddress(forward.port, forward.target))
     ListItem(
-        headlineContent = { PortLabel(forward.port, forward.program ?: forward.target.takeUnless(::isServer)) },
         supportingContent = { Text(address ?: stringResource(R.string.port_reconnecting)) },
         trailingContent = {
             Row {
@@ -224,7 +223,9 @@ private fun ForwardRow(forward: Forward, onCopy: (String) -> Unit, onRemove: () 
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    )
+    ) {
+        PortLabel(forward.port, forward.program ?: forward.target.takeUnless(::isServer))
+    }
 }
 
 /** A port number, then what listens on it in a quieter color. */

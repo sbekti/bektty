@@ -25,9 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,11 +52,11 @@ import androidx.compose.ui.unit.dp
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Host
 import com.bekti.bektty.data.SshKey
+import com.bekti.bektty.ui.components.ChoiceRow
 import com.bekti.bektty.ui.components.FormDialog
 import com.bekti.bektty.ui.components.TooltipIconButton
 import com.bekti.bektty.ui.components.copyText
 import com.bekti.bektty.ui.keys.AddKeyMenuItems
-import com.bekti.bektty.ui.keys.KeyActions
 import com.bekti.bektty.ui.keys.KeyAdder
 import com.bekti.bektty.ui.keys.KeyAdderDialog
 import com.bekti.bektty.ui.keys.keyTypeLabel
@@ -77,7 +74,6 @@ fun HostFormDialog(
     isNew: Boolean,
     hosts: List<Host>,
     keys: List<SshKey>,
-    keyActions: KeyActions,
     onSave: (Host, String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -108,7 +104,6 @@ fun HostFormDialog(
     var submitted by rememberSaveable { mutableStateOf(false) }
     var keyError by rememberSaveable { mutableStateOf<Int?>(null) }
     val keyAdder = rememberKeyAdder(
-        actions = keyActions,
         onAdded = { key, _ ->
             keyId = key.id
             keyError = null
@@ -215,19 +210,10 @@ fun HostFormDialog(
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(top = 8.dp)
             )
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                Host.Auth.entries.forEachIndexed { index, option ->
-                    SegmentedButton(
-                        selected = auth == option,
-                        onClick = { auth = option },
-                        shape = SegmentedButtonDefaults.itemShape(index, Host.Auth.entries.size)
-                    ) {
-                        val label = when (option) {
-                            Host.Auth.Password -> R.string.auth_password
-                            Host.Auth.Key -> R.string.auth_key
-                        }
-                        Text(stringResource(label))
-                    }
+            ChoiceRow(Host.Auth.entries, auth, { option -> auth = option }) {
+                when (it) {
+                    Host.Auth.Password -> stringResource(R.string.auth_password)
+                    Host.Auth.Key -> stringResource(R.string.auth_key)
                 }
             }
             when (auth) {
@@ -390,16 +376,8 @@ private fun <T> Choices(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            choices.forEachIndexed { index, choice ->
-                SegmentedButton(
-                    selected = choice == selected,
-                    onClick = { onSelect(choice) },
-                    shape = SegmentedButtonDefaults.itemShape(index, choices.size)
-                ) {
-                    Text(stringResource(text(choice)))
-                }
-            }
+        ChoiceRow(choices, selected, onSelect) {
+            stringResource(text(it))
         }
         hint?.let {
             Text(

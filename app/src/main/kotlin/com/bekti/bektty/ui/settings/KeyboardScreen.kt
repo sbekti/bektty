@@ -65,12 +65,7 @@ fun KeyboardScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
 
     SettingsPage(stringResource(R.string.keyboard), onBack) {
         SectionTitle(stringResource(R.string.extra_keys))
-        Text(
-            stringResource(R.string.extra_keys_summary),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
+        HelpText(stringResource(R.string.extra_keys_summary))
         SwitchRow(
             stringResource(R.string.extra_keys_with_keyboard),
             stringResource(R.string.extra_keys_with_keyboard_summary),
@@ -93,12 +88,7 @@ fun KeyboardScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
         }
 
         SectionTitle(stringResource(R.string.custom_keys))
-        Text(
-            stringResource(R.string.custom_keys_summary),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
+        HelpText(stringResource(R.string.custom_keys_summary))
         settings.customKeys.forEach { custom ->
             ListItem(
                 supportingContent = { Text(custom.sequence, fontFamily = FontFamily.Monospace) },

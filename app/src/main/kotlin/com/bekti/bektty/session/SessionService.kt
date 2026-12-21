@@ -7,8 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
+import androidx.core.app.ServiceCompat
 import com.bekti.bektty.BekttyApplication
 import com.bekti.bektty.MainActivity
 import com.bekti.bektty.R
@@ -63,11 +63,12 @@ class SessionService : Service() {
      */
     private fun startForeground() {
         val current = notification(sessions.workspaces.value.map { it.host.displayName })
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, current, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, current)
-        }
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            current,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        )
     }
 
     private fun notification(hosts: List<String>): Notification {

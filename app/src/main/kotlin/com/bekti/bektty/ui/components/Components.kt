@@ -28,6 +28,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -82,6 +85,26 @@ fun TooltipIconButton(
     ) {
         IconButton(onClick = onClick, modifier = Modifier.focusProperties { canFocus = focusable }) {
             Icon(painterResource(icon), contentDescription = label)
+        }
+    }
+}
+
+/** Segmented buttons for one of a few [choices]. */
+@Composable
+fun <T> ChoiceRow(
+    choices: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    label: @Composable (T) -> String
+) {
+    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
+        choices.forEachIndexed { index, choice ->
+            SegmentedButton(
+                selected = choice == selected,
+                onClick = { onSelect(choice) },
+                shape = SegmentedButtonDefaults.itemShape(index, choices.size)
+            ) { Text(label(choice)) }
         }
     }
 }

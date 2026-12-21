@@ -13,17 +13,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
@@ -42,6 +42,7 @@ import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
 import com.bekti.bektty.terminal.TerminalScheme
 import com.bekti.bektty.terminal.TerminalView
+import com.bekti.bektty.ui.components.ChoiceRow
 import kotlin.math.roundToInt
 
 private val JetBrainsMono = FontFamily(Font(R.font.jetbrains_mono))
@@ -52,23 +53,18 @@ private fun Settings.TerminalFont.family(): FontFamily = when (this) {
 }
 
 /** The app's theme, and how terminals look: colors, font, text size, and dimming. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppearanceScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
     val settings = access.settings
     SettingsPage(stringResource(R.string.appearance), onBack) {
         SectionTitle(stringResource(R.string.app_theme))
-        val themes = Settings.AppTheme.entries
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            themes.forEachIndexed { index, theme ->
-                SegmentedButton(
-                    selected = settings.theme == theme,
-                    onClick = { access.update { it.copy(theme = theme) } },
-                    shape = SegmentedButtonDefaults.itemShape(index, themes.size)
-                ) {
-                    Text(stringResource(theme.label()))
-                }
-            }
-        }
+        ChoiceRow(
+            choices = Settings.AppTheme.entries,
+            selected = settings.theme,
+            onSelect = { theme -> access.update { it.copy(theme = theme) } },
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) { stringResource(it.label()) }
 
         SectionTitle(stringResource(R.string.terminal_preview))
         Preview(settings, Modifier.padding(horizontal = 16.dp))
@@ -101,64 +97,42 @@ fun AppearanceScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
         }
 
         SectionTitle(stringResource(R.string.cursor))
-        val styles = Settings.CursorStyle.entries
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            styles.forEachIndexed { index, style ->
-                SegmentedButton(
-                    selected = settings.cursorStyle == style,
-                    onClick = { access.update { it.copy(cursorStyle = style) } },
-                    shape = SegmentedButtonDefaults.itemShape(index, styles.size)
-                ) {
-                    Text(stringResource(style.label()))
-                }
-            }
-        }
+        ChoiceRow(
+            choices = Settings.CursorStyle.entries,
+            selected = settings.cursorStyle,
+            onSelect = { style -> access.update { it.copy(cursorStyle = style) } },
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) { stringResource(it.label()) }
         SwitchRow(stringResource(R.string.cursor_blink), null, settings.cursorBlink) { on ->
             access.update { it.copy(cursorBlink = on) }
         }
 
         SectionTitle(stringResource(R.string.text_size))
         // Moving the slider previews the size, and letting go saves it.
-        var size by remember(settings.fontSize) { mutableFloatStateOf(settings.fontSize.toFloat()) }
-        LabeledSlider(
-            value = size,
-            range = TerminalView.MIN_FONT_SP.toFloat()..TerminalView.MAX_FONT_SP.toFloat(),
-            steps = 0,
-            label = stringResource(R.string.text_size_value, size.roundToInt()),
-            onChange = { size = it },
-            onDone = { access.update { it.copy(fontSize = size.roundToInt()) } }
-        )
+        val sizes = TerminalView.MIN_FONT_SP.toFloat()..TerminalView.MAX_FONT_SP.toFloat()
+        val size = remember(settings.fontSize) { SliderState(settings.fontSize.toFloat(), 0, sizes) }
+        LabeledSlider(size, stringResource(R.string.text_size_value, size.value.roundToInt())) {
+            access.update { it.copy(fontSize = size.value.roundToInt()) }
+        }
 
         SectionTitle(stringResource(R.string.dim_inactive))
-        var dim by remember(settings.dimInactive) { mutableFloatStateOf(settings.dimInactive) }
-        LabeledSlider(
-            value = dim,
-            range = 0f..MAX_DIM,
-            steps = 0,
-            label = stringResource(R.string.percent, (dim * PERCENT).roundToInt()),
-            onChange = { dim = it },
-            onDone = { access.update { it.copy(dimInactive = dim) } }
-        )
+        val dim = remember(settings.dimInactive) { SliderState(settings.dimInactive, 0, 0f..MAX_DIM) }
+        LabeledSlider(dim, stringResource(R.string.percent, (dim.value * PERCENT).roundToInt())) {
+            access.update { it.copy(dimInactive = dim.value) }
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LabeledSlider(
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    steps: Int,
-    label: String,
-    onChange: (Float) -> Unit,
-    onDone: () -> Unit
-) {
+private fun LabeledSlider(state: SliderState, label: String, onDone: () -> Unit) {
     Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Slider(
-            value = value,
-            onValueChange = onChange,
+            state = state,
+            onValueChange = { state.value = it },
             onValueChangeFinished = onDone,
-            valueRange = range,
-            steps = steps,
-            modifier = Modifier.weight(1f)
+            // Read out as the value it stands for, not as a position.
+            modifier = Modifier.weight(1f).semantics { stateDescription = label }
         )
         Text(label, modifier = Modifier.width(64.dp).padding(start = 16.dp))
     }

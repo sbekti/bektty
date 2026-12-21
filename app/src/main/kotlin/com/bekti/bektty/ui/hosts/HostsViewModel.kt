@@ -3,12 +3,10 @@ package com.bekti.bektty.ui.hosts
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bekti.bektty.data.Host
-import com.bekti.bektty.data.KeyImport
 import com.bekti.bektty.data.SshKey
 import com.bekti.bektty.data.Vault
 import com.bekti.bektty.session.Sessions
 import com.bekti.bektty.session.Workspace
-import com.bekti.bektty.ui.keys.KeyActions
 import java.util.UUID
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,9 +22,7 @@ data class HostsState(
     val loaded: Boolean = false
 )
 
-class HostsViewModel(private val vault: Vault, private val sessions: Sessions) :
-    ViewModel(),
-    KeyActions {
+class HostsViewModel(private val vault: Vault, private val sessions: Sessions) : ViewModel() {
     val state: StateFlow<HostsState> = combine(vault.data, sessions.workspaces) { data, workspaces ->
         HostsState(
             hosts = data.hosts.sortedBy { it.displayName.lowercase() },
@@ -54,11 +50,6 @@ class HostsViewModel(private val vault: Vault, private val sessions: Sessions) :
         vault.saveHost(copy, password(host.id))
         return copy
     }
-
-    override suspend fun generateKey(name: String): SshKey = vault.generateKey(name)
-
-    override suspend fun importKey(name: String, text: String, passphrase: String?): KeyImport =
-        vault.importKey(name, text, passphrase)
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L

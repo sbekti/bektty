@@ -63,5 +63,5 @@ internal object Uploads {
     }
 
     /** [path] as a shell word: plain, or in single quotes when it has other characters. */
-    fun quote(path: String): String = if (PLAIN.matches(path)) path else "'" + path.replace("'", "'\\''") + "'"
+    fun quote(path: String): String = if (PLAIN.matches(path)) path else shellQuote(path)
 }

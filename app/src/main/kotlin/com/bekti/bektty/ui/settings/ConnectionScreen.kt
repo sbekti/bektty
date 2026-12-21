@@ -7,12 +7,8 @@ import android.content.Intent
 import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +26,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.bekti.bektty.R
 import com.bekti.bektty.data.Settings
+import com.bekti.bektty.ui.components.ChoiceRow
 import com.bekti.bektty.ui.components.ConfirmDialog
 
 /**
@@ -59,34 +56,22 @@ fun ConnectionScreen(access: SettingsAccess, saved: Int, onForget: () -> Unit, o
         ListItem(supportingContent = { Text(stringResource(R.string.disconnect_after_summary)) }) {
             Text(stringResource(R.string.disconnect_after))
         }
-        val disconnectChoices = Settings.DisconnectAfter.entries
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            disconnectChoices.forEachIndexed { index, choice ->
-                SegmentedButton(
-                    selected = settings.disconnectAfter == choice,
-                    onClick = { access.update { it.copy(disconnectAfter = choice) } },
-                    shape = SegmentedButtonDefaults.itemShape(index, disconnectChoices.size)
-                ) {
-                    Text(choice.label())
-                }
-            }
-        }
+        ChoiceRow(
+            choices = Settings.DisconnectAfter.entries,
+            selected = settings.disconnectAfter,
+            onSelect = { choice -> access.update { it.copy(disconnectAfter = choice) } },
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) { it.label() }
         BackgroundBatteryRow()
 
         SectionTitle(stringResource(R.string.eternal_terminal))
         HelpText(stringResource(R.string.eternal_timeout_summary))
-        val choices = Settings.ETERNAL_TIMEOUT_CHOICES
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
-            choices.forEachIndexed { index, hours ->
-                SegmentedButton(
-                    selected = settings.eternalTimeoutHours == hours,
-                    onClick = { access.update { it.copy(eternalTimeoutHours = hours) } },
-                    shape = SegmentedButtonDefaults.itemShape(index, choices.size)
-                ) {
-                    Text(timeoutLabel(hours))
-                }
-            }
-        }
+        ChoiceRow(
+            choices = Settings.ETERNAL_TIMEOUT_CHOICES,
+            selected = settings.eternalTimeoutHours,
+            onSelect = { hours -> access.update { it.copy(eternalTimeoutHours = hours) } },
+            modifier = Modifier.padding(16.dp)
+        ) { timeoutLabel(it) }
 
         SectionTitle(stringResource(R.string.saved_sessions))
         ListItem(

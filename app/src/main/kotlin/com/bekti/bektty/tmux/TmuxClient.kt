@@ -897,8 +897,13 @@ internal class TmuxClient(
         const val VISIBLE_LAYOUT_FIELD = 3
         val WINDOW_ID = Regex("@[0-9]+")
         val LAYOUT_EVENTS = setOf(
-            "%layout-change", "%window-add", "%window-close", "%window-renamed", "%unlinked-window-add",
-            "%unlinked-window-close", "%window-pane-changed", "%session-window-changed", "%session-changed"
+            "%window-add",
+            "%window-close",
+            "%window-renamed",
+            "%unlinked-window-add",
+            "%unlinked-window-close",
+            "%window-pane-changed",
+            "%session-window-changed"
         )
 
         // An index of tmux's alert-bell hook array that leaves the user's own hooks alone.

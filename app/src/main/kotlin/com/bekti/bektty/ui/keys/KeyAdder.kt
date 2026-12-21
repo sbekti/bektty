@@ -39,9 +39,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.bekti.bektty.BekttyApplication
 import com.bekti.bektty.R
 import com.bekti.bektty.data.KeyImport
 import com.bekti.bektty.data.SshKey
+import com.bekti.bektty.data.Vault
 import com.bekti.bektty.ui.components.MenuItem
 import com.bekti.bektty.ui.components.copyText
 import com.bekti.bektty.ui.components.displayName
@@ -50,12 +52,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** What the screen that adds keys does with them. */
-interface KeyActions {
-    suspend fun generateKey(name: String): SshKey
-    suspend fun importKey(name: String, text: String, passphrase: String?): KeyImport
-}
 
 /**
  * Adds SSH keys from a menu: generate one, paste one from the clipboard, or import a file.
@@ -67,7 +63,7 @@ class KeyAdder internal constructor(
     private val context: Context,
     private val scope: CoroutineScope,
     private val clipboard: Clipboard,
-    private val actions: KeyActions,
+    private val vault: Vault,
     private val onAdded: () -> (SshKey, Boolean) -> Unit,
     private val onError: () -> (Int) -> Unit
 ) {
@@ -78,7 +74,7 @@ class KeyAdder internal constructor(
 
     fun generate() {
         scope.launch {
-            onAdded()(actions.generateKey(context.getString(R.string.default_key_name, deviceName())), true)
+            onAdded()(vault.generateKey(context.getString(R.string.default_key_name, deviceName())), true)
         }
     }
 
@@ -112,7 +108,7 @@ class KeyAdder internal constructor(
     internal fun unlock(passphrase: String) {
         val key = locked ?: return
         scope.launch {
-            when (val result = actions.importKey(key.name, key.text, passphrase)) {
+            when (val result = vault.importKey(key.name, key.text, passphrase)) {
                 is KeyImport.Added -> {
                     locked = null
                     onAdded()(result.key, false)
@@ -125,7 +121,7 @@ class KeyAdder internal constructor(
 
     /** Adds the key in [text], or reports [notAKey] if it isn't one. */
     private suspend fun add(name: String, text: String, notAKey: Int) {
-        when (val result = actions.importKey(name, text, null)) {
+        when (val result = vault.importKey(name, text, null)) {
             is KeyImport.Added -> onAdded()(result.key, false)
             KeyImport.NeedsPassphrase -> locked = LockedKey(name, text)
             KeyImport.WrongPassphrase, KeyImport.Invalid -> onError()(notAKey)
@@ -159,13 +155,14 @@ class KeyAdder internal constructor(
 internal data class LockedKey(val name: String, val text: String, val wrongPassphrase: Boolean = false)
 
 @Composable
-fun rememberKeyAdder(actions: KeyActions, onAdded: (SshKey, Boolean) -> Unit, onError: (Int) -> Unit): KeyAdder {
+fun rememberKeyAdder(onAdded: (SshKey, Boolean) -> Unit, onError: (Int) -> Unit): KeyAdder {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val added by rememberUpdatedState(onAdded)
     val failed by rememberUpdatedState(onError)
-    val adder = remember(actions) { KeyAdder(context, scope, clipboard, actions, { added }, { failed }) }
+    val vault = (context.applicationContext as BekttyApplication).vault
+    val adder = remember { KeyAdder(context, scope, clipboard, vault, { added }, { failed }) }
     adder.openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(adder::onFile)
     }
