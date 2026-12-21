@@ -13,5 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "BekTTY"
-include(":app", ":sshlib")
-project(":sshlib").projectDir = file("third_party/sshlib")
+include(":app")

@@ -88,7 +88,7 @@ dependencies {
     implementation(libs.androidx.datastore)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    implementation(project(":sshlib"))
+    implementation(libs.connectbot.sshlib)
     implementation(libs.ktor.io)
     implementation(libs.ktor.websockets)
     debugImplementation(libs.androidx.compose.ui.tooling)

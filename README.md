@@ -273,7 +273,6 @@ device against SSH, tmux, Rex, and Eternal Terminal hosts.
 |---|---|
 | `app/` | The Android app |
 | `native/` | The builds of the Eternal Terminal client, Ghostty's terminal library, and the Tailscale library in `native/tailscale`, with their JNI bridges |
-| `third_party/sshlib/` | sshlib's fixes, applied to its pinned release at build time, and the module that compiles it |
 | `scripts/` | Build and deploy scripts |
 
 ## Acknowledgments

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Eternal Terminal, Tailscale, and Ghostty libraries, unpacks the patched sshlib sources, and
-# builds the APK, then runs unit tests.
+# Builds the Eternal Terminal, Tailscale, and Ghostty libraries and the APK, then runs unit tests.
 # A release build also checks formatting and runs lint, as CI does.
 # Usage: scripts/build-apk [release|debug] [arm64-v8a|x86_64]
 # x86_64 is for an emulator without ARM translation.
@@ -19,5 +18,4 @@ native() { docker run --rm --init --user "$(id -u):$(id -g)" -v "$PWD:/project" 
 for script in build-et build-tailscale build-ghostty; do native "$script" "$abi"; done
 # The unit tests run the Ghostty library on this machine.
 native build-ghostty host
-docker run --rm --init --user "$(id -u):$(id -g)" -v "$PWD:/project" bektty-build:5 /project/third_party/sshlib/fetch
 scripts/gradle-docker "-Pabi=$abi" "${tasks[@]}"
