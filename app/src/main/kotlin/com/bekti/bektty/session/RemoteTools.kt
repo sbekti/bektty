@@ -46,8 +46,14 @@ data class Forward(val port: Int, val target: String, val program: String?, val 
     fun isTo(port: Int, target: String) = this.port == port && sameHost(this.target, target)
 }
 
+/** The server answered, and [path] there can't be used. */
+sealed class PathProblem(val path: String, message: String) : IOException(message)
+
 /** [path] names a folder, or something else that isn't a file, such as a device. */
-class NotAFile(val path: String) : IOException("Not a file: $path")
+class NotAFile(path: String) : PathProblem(path, "Not a file: $path")
+
+/** There's no folder at [path] to upload into. */
+class NoFolder(path: String) : PathProblem(path, "No folder at $path")
 
 /** A file on the server: its full path, and its size when the server says. */
 data class RemoteFile(val path: String, val size: Long?) : Serializable
@@ -360,12 +366,8 @@ class RemoteTools internal constructor(private val connector: Connector, private
             val reused = client != null
             try {
                 attempt(block)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (refused: SftpException) {
-                throw refused
             } catch (error: Exception) {
-                if (!reused) throw error
+                if (!reused || error.sparesConnection) throw error
                 attempt(block)
             }
         }
@@ -375,24 +377,22 @@ class RemoteTools internal constructor(private val connector: Connector, private
         val current = client?.takeIf { it.isAuthenticated } ?: open()
         try {
             return block(current)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (refused: SftpException) {
-            // The server refused one file operation. The connection is fine.
-            throw refused
         } catch (error: Exception) {
-            closeClient()
+            if (!error.sparesConnection) closeClient()
             throw error
         }
     }
+
+    // The caller stopped, or the server answered that one file operation or path won't do.
+    private val Exception.sparesConnection
+        get() = this is CancellationException || this is SftpException || this is PathProblem
 
     private suspend fun open(): SshClient {
         closeClient()
         val opened = connector.connect()
         client = opened
-        // Forwards must stop when the connection drops. sshlib would fail the next connection an app
-        // opens to one, on a background thread, which ends the app. Then they start again, as the
-        // terminals may keep running over Eternal Terminal, which survives network changes.
+        // Forwards stop when the connection drops, as nothing can reach the server through them. Then they
+        // start again, as the terminals may keep running over Eternal Terminal, which survives network changes.
         scope.launch {
             opened.disconnectedFlow.first()
             lock.withLock { if (client === opened) closeClient() }

@@ -80,6 +80,19 @@ class RexWorkspaceTest {
         until { ended == 1 }
     }
 
+    @Test fun readsTheFolderAProgramReportsEvenWhenItIsNotEscaped() = test {
+        val workspace = workspace(SavedWorkspace(host.id, session = "session:1"))
+        workspace.start()
+        until { workspace.status == Status.Connected && workspace.tabs.isNotEmpty() }
+        val folders = listOf("/srv/a b", "file://host/srv/a%20b", "file://host/srv/a b").map {
+            rex.pwd = it
+            workspace.directory()
+        }
+        assertEquals(List(3) { "/srv/a b" }, folders)
+        workspace.disconnect()
+        until { ended == 1 }
+    }
+
     @Test fun aRefusedWriteKeepsTheConnectionAndTakesTheNextKeys() = test {
         val workspace = workspace(SavedWorkspace(host.id, session = "session:1"))
         workspace.start()

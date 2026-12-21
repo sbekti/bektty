@@ -35,6 +35,9 @@ internal class FakeRex(private val scope: CoroutineScope) {
     var rejectNextWrite = false
     var dropOnNextWrite = false
 
+    /** The folder block `b1` reports, as its program gave it. */
+    var pwd = "/home/me"
+
     /** Holds the answer to every write until completed, as a slow or dropping connection does. */
     var holdWrites: CompletableDeferred<Unit>? = null
 
@@ -139,6 +142,8 @@ internal class FakeRex(private val scope: CoroutineScope) {
                 "session.view" -> VIEW
 
                 "data.connect" -> """{"ticket":"${Base64.getUrlEncoder().encodeToString(ByteArray(TICKET_BYTES))}"}"""
+
+                "com.superlogical.terminal.pwd" -> """{"pwd":"$pwd"}"""
 
                 "com.superlogical.terminal.write" -> {
                     if (rejectNextWrite) {

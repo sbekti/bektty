@@ -1,14 +1,10 @@
 package com.bekti.bektty.session
 
-import java.io.IOException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /** What is at a path on the server. */
 enum class ServerEntry { Missing, Folder, File, Other }
-
-/** There's no folder at [path] to upload into. */
-class NoFolder(val path: String) : IOException("No folder at $path")
 
 /**
  * Pasted files go to the host's upload folder on the server, /tmp unless set, named with the time they

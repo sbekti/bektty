@@ -26,6 +26,7 @@ import com.bekti.bektty.terminal.leaves
 import com.bekti.bektty.terminal.splitRatio
 import java.io.ByteArrayOutputStream
 import java.net.URI
+import java.net.URISyntaxException
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -229,8 +230,13 @@ internal class RexWorkspace(
             put("block_id", pane)
             putJsonObject("args") {}
         }?.string("pwd") ?: return null
-        // Programs report it with OSC 7, as a file URL.
-        return if (reported.startsWith("file:")) URI(reported).path else reported
+        // Programs report it with OSC 7, as a file URL, which some don't escape.
+        if (!reported.startsWith("file:")) return reported
+        return try {
+            URI(reported).path
+        } catch (_: URISyntaxException) {
+            "/" + reported.removePrefix("file://").substringAfter('/')
+        }
     }
 
     /** Takes the shown tab's panes back from the client that took them. */
