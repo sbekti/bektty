@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSerializable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,14 +52,15 @@ import com.bekti.bektty.ui.components.TooltipIconButton
 import com.bekti.bektty.ui.terminal.Cap
 import com.bekti.bektty.ui.terminal.ExtraKey
 import com.bekti.bektty.ui.terminal.name
+import kotlinx.serialization.builtins.nullable
 
 /** The extra keys row, custom keys, and tmux's prefix key. */
 @Composable
 fun KeyboardScreen(access: SettingsAccess, onBack: (() -> Unit)?) {
     val settings = access.settings
     // A custom key being edited, or a new one, and one waiting for delete confirmation.
-    var editing by remember { mutableStateOf<CustomKey?>(null) }
-    var deleting by remember { mutableStateOf<CustomKey?>(null) }
+    var editing by rememberSerializable(stateSerializer = CustomKey.serializer().nullable) { mutableStateOf(null) }
+    var deleting by rememberSerializable(stateSerializer = CustomKey.serializer().nullable) { mutableStateOf(null) }
     var editingPrefix by rememberSaveable { mutableStateOf(false) }
 
     SettingsPage(stringResource(R.string.keyboard), onBack) {

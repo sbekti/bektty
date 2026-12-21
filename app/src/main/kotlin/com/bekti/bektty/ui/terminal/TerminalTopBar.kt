@@ -499,12 +499,10 @@ private fun TabSwitcher(workspace: Workspace, onCloseTab: (Tab) -> Unit) {
                         }
                     },
                     trailingIcon = {
-                        IconButton(onClick = {
+                        TooltipIconButton(R.drawable.ic_close, stringResource(R.string.close_tab, title), {
                             open = false
                             onCloseTab(tab)
-                        }) {
-                            Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close_tab, title))
-                        }
+                        })
                     }
                 )
             }

@@ -209,7 +209,7 @@ private fun HostsContent(
                     bottom = padding.calculateBottomPadding() + 88.dp
                 )
             ) {
-                items(state.hosts, key = Host::id) { host ->
+                items(state.hosts, key = Host::id, contentType = { "host" }) { host ->
                     HostRow(
                         host = host,
                         workspace = state.open[host.id],

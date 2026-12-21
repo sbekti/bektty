@@ -51,10 +51,10 @@ internal fun SettingsPage(title: String, onBack: (() -> Unit)?, content: @Compos
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .focusProperties { onEnter = { if (inputMode.inputMode == InputMode.Touch) cancelFocusChange() } }
                 .focusGroup()
                 .verticalScroll(rememberScrollState())
+                .padding(padding)
                 .padding(bottom = 16.dp),
             content = content
         )

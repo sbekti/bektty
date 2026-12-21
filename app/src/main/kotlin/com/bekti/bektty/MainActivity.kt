@@ -11,7 +11,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,10 +40,9 @@ class MainActivity : ComponentActivity() {
                 Settings.AppTheme.Dark -> true
             }
             // System bar icons follow the app's theme, which may differ from the system's.
-            DisposableEffect(dark) {
+            SideEffect(dark) {
                 val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
                 enableEdgeToEdge(style, style)
-                onDispose {}
             }
             BekttyTheme(darkTheme = dark) {
                 BekttyApp(hostToOpen = hostToOpen, onHostOpened = { hostToOpen = null })

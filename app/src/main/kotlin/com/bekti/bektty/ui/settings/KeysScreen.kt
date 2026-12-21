@@ -209,7 +209,7 @@ private fun <T> LazyListScope.section(
     key: (T) -> Any,
     row: @Composable (T) -> Unit
 ) {
-    item {
+    item(contentType = "title") {
         Text(
             stringResource(title),
             style = MaterialTheme.typography.titleSmall,
@@ -218,7 +218,7 @@ private fun <T> LazyListScope.section(
         )
     }
     if (items.isEmpty()) {
-        item {
+        item(contentType = "empty") {
             Text(
                 stringResource(empty),
                 style = MaterialTheme.typography.bodyMedium,
@@ -227,7 +227,7 @@ private fun <T> LazyListScope.section(
             )
         }
     } else {
-        items(items, key = key) { row(it) }
+        items(items, key = key, contentType = { title }) { row(it) }
     }
 }
 

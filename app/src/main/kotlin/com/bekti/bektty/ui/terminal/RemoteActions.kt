@@ -100,7 +100,7 @@ internal fun PortForwardingDialog(workspace: Workspace, onCopy: (String) -> Unit
     val scope = rememberCoroutineScope()
     var listening by remember { mutableStateOf(emptyList<ListeningPort>()) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         try {
